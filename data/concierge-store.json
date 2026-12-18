@@ -1,0 +1,18 @@
+{
+  "adminPasscodeHash": null,
+  "orders": [],
+  "threads": {
+    "p1": {
+      "messages": [
+        {
+          "id": "greet-p1",
+          "sender": "bot",
+          "text": "你好，很高兴认识你。可以聊聊你想在这座城市安排下午茶、看展还是晚餐见面。",
+          "ts": 1797614847040
+        }
+      ],
+      "userCount": 0,
+      "updatedAt": 1797614847120
+    }
+  }
+}

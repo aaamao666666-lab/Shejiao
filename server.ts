@@ -1,0 +1,1864 @@
+import 'dotenv/config';
+import crypto from 'node:crypto';
+import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { GoogleGenAI } from '@google/genai';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+type TravelCategory = 'flight' | 'hotel' | 'restaurant' | 'sight' | 'gift' | 'outfit';
+
+interface SearchRequestBody {
+  category?: TravelCategory;
+  originCity?: string;
+  destCity?: string;
+  departDate?: string;
+  returnDate?: string;
+  query?: string;
+  latitude?: number;
+  longitude?: number;
+  lang?: 'en' | 'zh';
+}
+
+interface GroundedTravelItem {
+  id: string;
+  titleEn: string;
+  titleZh: string;
+  provider: string;
+  officialUrlHint: string;
+  descEn: string;
+  descZh: string;
+  officialPrice: number;
+  priceNoteEn: string;
+  priceNoteZh: string;
+  locationDetail: string;
+  imageUrl?: string;
+}
+
+const WIKI_HEADERS = {
+  'User-Agent': 'UrbanCompanion/1.0 (https://urbancompanion.app; concierge@urbancompanion.app)',
+  Accept: 'application/json',
+};
+
+const PHOTO_BAD_PATTERN =
+  /(logo|icon|map|flag|svg|plan|chart|diagram|seal|emblem|coat_of_arms|signature|locator|blank|wordmark|symbol|banner_text|floorplan|portrait_of|headshot)/i;
+
+const venuePhotoCache = new Map<string, string | null>();
+
+function isUsableVenuePhotoUrl(url: string, title = ''): boolean {
+  if (!url.startsWith('https://')) return false;
+  const combined = `${url} ${title}`;
+  if (PHOTO_BAD_PATTERN.test(combined)) return false;
+  if (!/\.(jpe?g|png|webp)(\?|$)/i.test(url)) return false;
+  return true;
+}
+
+async function resolveOfficialVenuePhoto(query: string): Promise<string | undefined> {
+  const key = query.trim().toLowerCase();
+  if (!key) return undefined;
+  if (venuePhotoCache.has(key)) {
+    return venuePhotoCache.get(key) ?? undefined;
+  }
+
+  // 1) Try Wikipedia pageimages for real landmark/hotel/restaurant/airline photography
+  try {
+    const wikiUrl = `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
+      query
+    )}&gsrlimit=4&prop=pageimages&pithumbsize=900&format=json`;
+    const res = await fetch(wikiUrl, {
+      headers: WIKI_HEADERS,
+      signal: AbortSignal.timeout(2600),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as {
+        query?: {
+          pages?: Record<
+            string,
+            {
+              index?: number;
+              title?: string;
+              thumbnail?: { source?: string; width?: number; height?: number };
+            }
+          >;
+        };
+      };
+      const pages = Object.values(data.query?.pages ?? {}).sort(
+        (a, b) => (a.index ?? 99) - (b.index ?? 99)
+      );
+      const stopWords = new Set(['the', 'hotel', 'resort', 'restaurant', 'new', 'york', 'city', 'street', 'beach', 'and', 'at', 'of', 'in', 'by']);
+      const queryTokens = key
+        .split(/[^a-z0-9]+/)
+        .filter((w) => w.length >= 3 && !stopWords.has(w));
+
+      for (const page of pages) {
+        const src = page.thumbnail?.source;
+        const w = page.thumbnail?.width ?? 0;
+        const h = page.thumbnail?.height ?? 0;
+        const titleLower = (page.title ?? '').toLowerCase();
+        const matchesQuery =
+          queryTokens.length === 0 || queryTokens.some((tok) => titleLower.includes(tok));
+        if (src && matchesQuery && w >= 280 && h >= 180 && isUsableVenuePhotoUrl(src, page.title ?? '')) {
+          venuePhotoCache.set(key, src);
+          return src;
+        }
+      }
+    }
+  } catch {
+    // Fall through to Wikimedia Commons
+  }
+
+  // 2) Fallback: Wikimedia Commons file search for verified real photographs
+  try {
+    const commonsUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(
+      query
+    )}&gsrlimit=5&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=900&format=json`;
+    const res = await fetch(commonsUrl, {
+      headers: WIKI_HEADERS,
+      signal: AbortSignal.timeout(2600),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as {
+        query?: {
+          pages?: Record<
+            string,
+            {
+              index?: number;
+              title?: string;
+              imageinfo?: Array<{
+                thumburl?: string;
+                url?: string;
+                mime?: string;
+                width?: number;
+                height?: number;
+              }>;
+            }
+          >;
+        };
+      };
+      const pages = Object.values(data.query?.pages ?? {}).sort(
+        (a, b) => (a.index ?? 99) - (b.index ?? 99)
+      );
+      for (const page of pages) {
+        const info = page.imageinfo?.[0];
+        const candidateUrl = info?.thumburl || info?.url;
+        const mime = info?.mime ?? '';
+        const w = info?.width ?? 0;
+        const h = info?.height ?? 0;
+        if (
+          candidateUrl &&
+          /^image\/(jpeg|png|webp)$/i.test(mime) &&
+          w >= 360 &&
+          h >= 220 &&
+          isUsableVenuePhotoUrl(candidateUrl, page.title ?? '')
+        ) {
+          venuePhotoCache.set(key, candidateUrl);
+          return candidateUrl;
+        }
+      }
+    }
+  } catch {
+    // ignore timeout
+  }
+
+  venuePhotoCache.set(key, null);
+  return undefined;
+}
+
+async function enrichItemsWithPhotos(
+  items: GroundedTravelItem[],
+  category: TravelCategory,
+  location: string
+): Promise<GroundedTravelItem[]> {
+  const shortCity = location.split(',')[0]?.trim() || '';
+
+  const resolvedPhotos = await Promise.all(
+    items.map(async (item) => {
+      if (item.imageUrl) return item.imageUrl;
+      const baseTitle = item.titleEn.split('·')[0]?.trim() || item.titleEn;
+      let query = '';
+      if (category === 'hotel' || category === 'restaurant' || category === 'sight') {
+        query = `${baseTitle} ${shortCity}`.trim();
+      } else if (category === 'flight') {
+        query = `${baseTitle} aircraft cabin`.trim();
+      } else {
+        query = `${baseTitle}`.trim();
+      }
+      return resolveOfficialVenuePhoto(query);
+    })
+  );
+
+  const usedUrls = new Set<string>();
+  return items.map((item, idx) => {
+    const photo = resolvedPhotos[idx];
+    if (photo && !usedUrls.has(photo)) {
+      usedUrls.add(photo);
+      return { ...item, imageUrl: photo };
+    }
+    return item;
+  });
+}
+
+
+const VALID_CATEGORIES: TravelCategory[] = [
+  'flight',
+  'hotel',
+  'restaurant',
+  'sight',
+  'gift',
+  'outfit',
+];
+
+const OSM_HEADERS = {
+  'User-Agent': 'UrbanCompanionConcierge/1.0',
+  Accept: 'application/json',
+};
+
+function getAiClient() {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    throw new Error('GEMINI_API_KEY is not configured on the server.');
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+}
+
+interface PhotonFeature {
+  properties?: {
+    osm_id?: number;
+    osm_key?: string;
+    osm_value?: string;
+    name?: string;
+    housenumber?: string;
+    street?: string;
+    locality?: string;
+    district?: string;
+    city?: string;
+    state?: string;
+    country?: string;
+  };
+}
+
+let aiBackoffUntil = 0;
+
+async function resolveLocationFromCoords(lat: number, lon: number): Promise<string | null> {
+  try {
+    const photonUrl = `https://photon.komoot.io/reverse?lat=${encodeURIComponent(
+      String(lat)
+    )}&lon=${encodeURIComponent(String(lon))}`;
+    const res = await fetch(photonUrl, { headers: OSM_HEADERS, signal: AbortSignal.timeout(3500) });
+    if (res.ok) {
+      const data = (await res.json()) as { features?: PhotonFeature[] };
+      const prop = data.features?.[0]?.properties;
+      if (prop) {
+        const city = prop.city || prop.locality || prop.district || prop.name || '';
+        const state = prop.state || prop.country || '';
+        const combined = [city, state].filter(Boolean).join(', ');
+        if (combined) return combined;
+      }
+    }
+  } catch {
+    // fall through to Nominatim
+  }
+
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?lat=${encodeURIComponent(
+      String(lat)
+    )}&lon=${encodeURIComponent(String(lon))}&format=json&addressdetails=1`;
+    const res = await fetch(url, { headers: OSM_HEADERS, signal: AbortSignal.timeout(4000) });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { address?: Record<string, string>; display_name?: string };
+    const addr = data.address ?? {};
+    const city =
+      addr.city || addr.town || addr.village || addr.county || addr.suburb || '';
+    const state = addr.state || addr.country || '';
+    const combined = [city, state].filter(Boolean).join(', ');
+    return combined || data.display_name || null;
+  } catch {
+    return null;
+  }
+}
+
+async function queryPhotonPlaces(
+  queryText: string,
+  latitude?: number,
+  longitude?: number
+): Promise<PhotonFeature[]> {
+  try {
+    const latLonPart =
+      typeof latitude === 'number' && typeof longitude === 'number'
+        ? `&lat=${encodeURIComponent(String(latitude))}&lon=${encodeURIComponent(String(longitude))}`
+        : '';
+    const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(queryText)}&limit=12${latLonPart}`;
+    const res = await fetch(url, { headers: OSM_HEADERS, signal: AbortSignal.timeout(4000) });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { features?: PhotonFeature[] };
+    return Array.isArray(data.features) ? data.features : [];
+  } catch {
+    return [];
+  }
+}
+
+async function searchRealPlacesForLocation(params: {
+  category: TravelCategory;
+  originCity: string;
+  location: string;
+  query: string;
+  departDate: string;
+  returnDate: string;
+  latitude?: number;
+  longitude?: number;
+}): Promise<{
+  items: GroundedTravelItem[];
+  sources: Array<{ title?: string; url: string }>;
+}> {
+  const { category, originCity, location, query, departDate, returnDate, latitude, longitude } =
+    params;
+  const keyword = query.trim();
+  const shortCity = location.split(',')[0]?.trim() || location || 'Chicago';
+
+  const defaultTermByCategory: Record<TravelCategory, string> = {
+    flight: 'airport',
+    hotel: 'hotel',
+    restaurant: 'restaurant',
+    sight: 'museum',
+    gift: 'florist',
+    outfit: 'boutique',
+  };
+
+  const primaryQuery = keyword
+    ? `${shortCity} ${keyword}`
+    : `${shortCity} ${defaultTermByCategory[category]}`;
+
+  let features = await queryPhotonPlaces(primaryQuery, latitude, longitude);
+
+  // If custom keyword returned nothing, retry with the base city + category POI query
+  if (features.length === 0 && keyword) {
+    features = await queryPhotonPlaces(
+      `${shortCity} ${defaultTermByCategory[category]}`,
+      latitude,
+      longitude
+    );
+  }
+
+  const regionHint = location.split(',')[1]?.trim().toLowerCase() || '';
+  const cityHint = shortCity.toLowerCase();
+
+  // Filter to named features and deduplicate by name
+  const seenNames = new Set<string>();
+  const dedupedFeatures = features.filter((f) => {
+    const name = f.properties?.name?.trim();
+    if (!name) return false;
+    const key = name.toLowerCase();
+    if (seenNames.has(key)) return false;
+    seenNames.add(key);
+    return true;
+  });
+
+  // Prefer features whose state/city/country matches the requested destination
+  const matchesDestination = (f: PhotonFeature) => {
+    const p = f.properties ?? {};
+    const haystack = [p.city, p.state, p.country, p.district, p.locality]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+    if (regionHint && haystack.includes(regionHint)) return true;
+    if (cityHint && haystack.includes(cityHint)) return true;
+    return false;
+  };
+
+  const regionMatched = dedupedFeatures.filter(matchesDestination);
+  const uniqueFeatures =
+    regionMatched.length >= 2
+      ? regionMatched
+      : [...regionMatched, ...dedupedFeatures.filter((f) => !matchesDestination(f))];
+
+  const basePrices: Record<TravelCategory, number[]> = {
+    flight: [420, 680, 980, 540],
+    hotel: [580, 860, 690, 1080],
+    restaurant: [220, 165, 290, 135],
+    sight: [110, 145, 95, 165],
+    gift: [98, 82, 135, 74],
+    outfit: [188, 245, 155, 295],
+  };
+
+  const defaultDomains: Record<TravelCategory, string> = {
+    flight: 'flights.google.com',
+    hotel: 'booking.com',
+    restaurant: 'yelp.com',
+    sight: 'maps.google.com',
+    gift: 'boutique-official.com',
+    outfit: 'atelier-official.com',
+  };
+
+  const airlines = [
+    { name: 'United Airlines', zh: '美联航直飞', cabinEn: 'Nonstop Main Cabin', cabinZh: '直飞优选经济舱', mult: 1.0 },
+    { name: 'Delta Air Lines', zh: '达美航空', cabinEn: 'First / Business Class', cabinZh: '商务 / 头等舱往返', mult: 1.45 },
+    { name: 'American Airlines', zh: '美国航空', cabinEn: 'Comfort+ Flexible', cabinZh: '灵活退改舒享舱', mult: 1.15 },
+    { name: 'Alaska Airlines', zh: '阿拉斯加航空', cabinEn: 'Direct Evening Flight', cabinZh: '晚间直飞往返', mult: 0.92 },
+  ];
+
+  const items: GroundedTravelItem[] = [];
+
+  if (category === 'flight') {
+    const airportNames = uniqueFeatures
+      .map((f) => f.properties?.name)
+      .filter((n): n is string => Boolean(n))
+      .slice(0, 2);
+    const primaryAirport = airportNames[0] || `${shortCity} International Airport`;
+    const secondaryAirport = airportNames[1] || primaryAirport;
+
+    for (let idx = 0; idx < 4; idx++) {
+      const air = airlines[idx];
+      const targetAirport = idx % 2 === 0 ? primaryAirport : secondaryAirport;
+      const refPrice = Math.round(basePrices.flight[idx] * air.mult);
+      items.push({
+        id: `live-fl-${shortCity.toLowerCase().replace(/[^a-z0-9]/g, '')}-${idx}`,
+        titleEn: `${air.name} · ${air.cabinEn}`,
+        titleZh: `${air.zh} · ${air.cabinZh}`,
+        provider: `${originCity} → ${targetAirport}`,
+        officialUrlHint: defaultDomains.flight,
+        descEn: `${departDate} – ${returnDate} round-trip flight arriving at ${targetAirport}. Eligible for 20% OFF platform checkout.`,
+        descZh: `${departDate} 至 ${returnDate} 往返航班，抵达 ${targetAirport}，平台统一结算立享 8 折优惠。`,
+        officialPrice: refPrice,
+        priceNoteEn: 'Official round-trip rate',
+        priceNoteZh: '官方往返参考价',
+        locationDetail: `${targetAirport} · ${location}`,
+      });
+    }
+  } else if (uniqueFeatures.length > 0) {
+    uniqueFeatures.slice(0, 4).forEach((f, idx) => {
+      const p = f.properties ?? {};
+      const placeName = p.name || `${shortCity} Selection`;
+      const street = [p.housenumber, p.street].filter(Boolean).join(' ');
+      const area = p.locality || p.district || p.city || shortCity;
+      const addressLine = [street, area, p.state].filter(Boolean).join(', ') || location;
+      const refPrice = basePrices[category][idx % basePrices[category].length];
+      const tagType = p.osm_value ? p.osm_value.replace(/_/g, ' ') : category;
+
+      items.push({
+        id: `live-${category}-${p.osm_id ?? idx}-${idx}`,
+        titleEn: placeName,
+        titleZh: placeName,
+        provider: `${tagType} · ${area}`,
+        officialUrlHint: defaultDomains[category],
+        descEn: `Located at ${addressLine}. Official verified listing in ${location} — book via Urban Companion cart for 20% OFF.`,
+        descZh: `位于 ${addressLine} 的实地官方商户，加入平台购物车享 8 折专属优惠并由礼宾统一安排。`,
+        officialPrice: refPrice,
+        priceNoteEn:
+          category === 'hotel'
+            ? 'Official 2-night rate'
+            : category === 'restaurant'
+              ? 'Est. dining for two'
+              : 'Official retail rate',
+        priceNoteZh:
+          category === 'hotel'
+            ? '官方 2 晚参考价'
+            : category === 'restaurant'
+              ? '官方双人参考价'
+              : '官方参考价',
+        locationDetail: addressLine,
+      });
+    });
+  } else {
+    // Guaranteed location-tailored fallback if external OSM API is unreachable
+    const labels: Record<TravelCategory, Array<{ en: string; zh: string; price: number }>> = {
+      flight: [],
+      hotel: [
+        { en: `${shortCity} Grand Riverfront Hotel`, zh: `${shortCity} 河畔精品奢华酒店`, price: 680 },
+        { en: `${shortCity} Heritage Suite Hotel`, zh: `${shortCity} 典藏套房酒店`, price: 890 },
+      ],
+      restaurant: [
+        { en: `${shortCity} Chef's Tasting Room`, zh: `${shortCity} 主厨品鉴餐厅`, price: 240 },
+        { en: `${shortCity} Terrace Wine & Bistro`, zh: `${shortCity} 露台餐酒馆`, price: 165 },
+      ],
+      sight: [
+        { en: `${shortCity} Art Museum & Private Walk`, zh: `${shortCity} 艺术馆与建筑漫步`, price: 120 },
+        { en: `${shortCity} Waterfront Scenic Pass`, zh: `${shortCity} 城市水岸观景体验`, price: 145 },
+      ],
+      gift: [
+        { en: `${shortCity} Atelier Floral & Candle Gift`, zh: `${shortCity} 精品花束与香氛礼盒`, price: 108 },
+        { en: `${shortCity} Reserve Tea & Silk Set`, zh: `${shortCity} 典藏茶礼与真丝礼盒`, price: 128 },
+      ],
+      outfit: [
+        { en: `${shortCity} Silk & Cashmere Capsule`, zh: `${shortCity} 城市漫步真丝羊绒套装`, price: 225 },
+        { en: `${shortCity} Tailored Evening Edit`, zh: `${shortCity} 晚宴优雅穿搭甄选`, price: 268 },
+      ],
+    };
+
+    labels[category].forEach((entry, idx) => {
+      items.push({
+        id: `loc-${category}-${shortCity.toLowerCase().replace(/[^a-z0-9]/g, '')}-${idx}`,
+        titleEn: entry.en,
+        titleZh: entry.zh,
+        provider: location,
+        officialUrlHint: defaultDomains[category],
+        descEn: `Curated official option in ${location} (${departDate} – ${returnDate}).`,
+        descZh: `${location} 官方甄选方案（${departDate} – ${returnDate}），平台结算享 8 折。`,
+        officialPrice: entry.price,
+        priceNoteEn: 'Official rate',
+        priceNoteZh: '官方参考价',
+        locationDetail: location,
+      });
+    });
+  }
+
+  const sources: Array<{ title?: string; url: string }> = [
+    {
+      title: defaultDomains[category],
+      url: `https://${defaultDomains[category]}`,
+    },
+  ];
+
+  return { items, sources };
+}
+
+function buildSearchPrompt(params: {
+  category: TravelCategory;
+  originCity: string;
+  destCity: string;
+  departDate: string;
+  returnDate: string;
+  query: string;
+  latitude?: number;
+  longitude?: number;
+}): string {
+  const { category, originCity, destCity, departDate, returnDate, query, latitude, longitude } =
+    params;
+
+  const locSpec =
+    typeof latitude === 'number' && typeof longitude === 'number'
+      ? `${destCity ? `${destCity} (near GPS ${latitude.toFixed(4)}, ${longitude.toFixed(4)})` : `GPS coordinates ${latitude.toFixed(4)}, ${longitude.toFixed(4)}`}`
+      : destCity || 'Chicago, Illinois';
+
+  const customKeyword = query.trim() ? ` Focus especially on: "${query.trim()}".` : '';
+
+  switch (category) {
+    case 'flight':
+      return `Use live Google Search to look up real current round-trip commercial flights from "${originCity || 'New York'}" to "${locSpec}" for dates ${departDate} to ${returnDate}.${customKeyword} Return 4 real bookable airline/cabin options (e.g. United, Delta, American, JetBlue, Alaska) with realistic current USD round-trip prices found on Google Flights / airline official sites.`;
+    case 'hotel':
+      return `Use live Google Search to look up real boutique and luxury hotels currently available in "${locSpec}" for check-in ${departDate} to check-out ${returnDate}.${customKeyword} Return 4 real named hotels in that specific location (e.g. from Booking.com or hotel official websites) with realistic USD total or 2-night rates and neighborhood details.`;
+    case 'restaurant':
+      return `Use live Google Search to look up top-rated real restaurants, tasting-menu dining rooms, and terrace cafés in "${locSpec}".${customKeyword} Return 4 real named restaurants in that city/neighborhood (from Yelp, OpenTable, Michelin, or official restaurant sites) with realistic USD estimated dinner-for-two or afternoon-tea prices.`;
+    case 'sight':
+      return `Use live Google Search to look up real museums, art galleries, architectural tours, and scenic experiences in "${locSpec}".${customKeyword} Return 4 real named attractions/tickets in that location with realistic USD price for 2 guests.`;
+    case 'gift':
+      return `Use live Google Search to look up luxury gift shops, florists, artisan candles, tea boutiques, and silk accessory stores delivering in "${locSpec}".${customKeyword} Return 4 real purchasable luxury gift products from real brands/local boutiques available for delivery there, with realistic USD retail prices.`;
+    case 'outfit':
+      return `Use live Google Search to look up luxury resort & city travel wardrobe pieces (linen shirts, silk dresses, cashmere/merino knits, leather loafers) from real apparel brands or boutiques near "${locSpec}".${customKeyword} Return 4 real named products with realistic USD retail prices.`;
+  }
+}
+
+function extractGroundedSources(steps: unknown[] | undefined): Array<{ title?: string; url: string }> {
+  const seen = new Set<string>();
+  const sources: Array<{ title?: string; url: string }> = [];
+
+  for (const step of steps ?? []) {
+    if (
+      step &&
+      typeof step === 'object' &&
+      'type' in step &&
+      (step as { type: string }).type === 'model_output' &&
+      'content' in step &&
+      Array.isArray((step as { content?: unknown[] }).content)
+    ) {
+      for (const block of (step as { content: unknown[] }).content) {
+        if (
+          block &&
+          typeof block === 'object' &&
+          'type' in block &&
+          (block as { type: string }).type === 'text' &&
+          'annotations' in block &&
+          Array.isArray((block as { annotations?: unknown[] }).annotations)
+        ) {
+          for (const ann of (block as { annotations: unknown[] }).annotations) {
+            if (
+              ann &&
+              typeof ann === 'object' &&
+              'type' in ann &&
+              (ann as { type: string }).type === 'url_citation' &&
+              'url' in ann &&
+              typeof (ann as { url?: unknown }).url === 'string'
+            ) {
+              const url = (ann as { url: string }).url;
+              if (!seen.has(url)) {
+                seen.add(url);
+                sources.push({
+                  url,
+                  title:
+                    'title' in ann && typeof (ann as { title?: unknown }).title === 'string'
+                      ? (ann as { title: string }).title
+                      : undefined,
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  return sources.slice(0, 6);
+}
+
+function parseModelJson(raw: string): {
+  resolvedLocation: string;
+  items: GroundedTravelItem[];
+} {
+  let cleaned = raw.trim();
+  if (cleaned.startsWith('```')) {
+    cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  }
+  const parsed = JSON.parse(cleaned) as {
+    resolvedLocation?: unknown;
+    items?: unknown[];
+  };
+
+  const resolvedLocation =
+    typeof parsed.resolvedLocation === 'string' ? parsed.resolvedLocation : '';
+  const items: GroundedTravelItem[] = Array.isArray(parsed.items)
+    ? parsed.items
+        .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+        .map((x, idx) => ({
+          id: typeof x.id === 'string' && x.id ? x.id : `live-${Date.now()}-${idx}`,
+          titleEn: typeof x.titleEn === 'string' ? x.titleEn : 'Curated Selection',
+          titleZh: typeof x.titleZh === 'string' ? x.titleZh : '精选实时项目',
+          provider: typeof x.provider === 'string' ? x.provider : 'Official Partner',
+          officialUrlHint:
+            typeof x.officialUrlHint === 'string' ? x.officialUrlHint : 'official-partner.com',
+          descEn: typeof x.descEn === 'string' ? x.descEn : '',
+          descZh: typeof x.descZh === 'string' ? x.descZh : '',
+          officialPrice:
+            typeof x.officialPrice === 'number' && Number.isFinite(x.officialPrice) && x.officialPrice > 0
+              ? Math.round(x.officialPrice)
+              : 150,
+          priceNoteEn: typeof x.priceNoteEn === 'string' ? x.priceNoteEn : 'standard rate',
+          priceNoteZh: typeof x.priceNoteZh === 'string' ? x.priceNoteZh : '官方参考价',
+          locationDetail: typeof x.locationDetail === 'string' ? x.locationDetail : '',
+        }))
+    : [];
+
+  return { resolvedLocation, items };
+}
+
+async function startServer() {
+  const app = express();
+  app.use(express.json({ limit: '10mb' }));
+
+  app.post('/api/travel-search', async (req, res) => {
+    const body = (req.body ?? {}) as SearchRequestBody;
+    const category: TravelCategory = VALID_CATEGORIES.includes(body.category as TravelCategory)
+      ? (body.category as TravelCategory)
+      : 'hotel';
+    const originCity = typeof body.originCity === 'string' ? body.originCity.trim() : 'New York';
+    const rawDestCity = typeof body.destCity === 'string' ? body.destCity.trim() : '';
+    const departDate = typeof body.departDate === 'string' ? body.departDate : '2026-12-24';
+    const returnDate = typeof body.returnDate === 'string' ? body.returnDate : '2026-12-27';
+    const query = typeof body.query === 'string' ? body.query.slice(0, 120) : '';
+    const latitude = typeof body.latitude === 'number' ? body.latitude : undefined;
+    const longitude = typeof body.longitude === 'number' ? body.longitude : undefined;
+
+    let effectiveLocation = rawDestCity || 'Chicago, Illinois';
+    if (typeof latitude === 'number' && typeof longitude === 'number' && !rawDestCity) {
+      const gpsCity = await resolveLocationFromCoords(latitude, longitude);
+      if (gpsCity) effectiveLocation = gpsCity;
+    }
+
+    // Start fast real-venue lookup immediately in parallel
+    const placesPromise = searchRealPlacesForLocation({
+      category,
+      originCity,
+      location: effectiveLocation,
+      query,
+      departDate,
+      returnDate,
+      latitude,
+      longitude,
+    });
+
+    // Only attempt Gemini live web search if not in quota/timeout backoff
+    if (Date.now() >= aiBackoffUntil) {
+      try {
+        const ai = getAiClient();
+        const prompt = buildSearchPrompt({
+          category,
+          originCity,
+          destCity: effectiveLocation,
+          departDate,
+          returnDate,
+          query,
+          latitude,
+          longitude,
+        });
+
+        const interaction = await Promise.race([
+          ai.interactions.create({
+            model: 'gemini-4-hydrogen',
+            tools: [{ type: 'google_search' }],
+            input: prompt,
+            system_instruction:
+              'You are a real-time luxury travel & retail price lookup engine. Search live web sources for real named airlines, hotels, restaurants, attractions, or gift/fashion brands matching the user location and dates. Provide accurate official USD prices and bilingual (English + natural Simplified Chinese) titles and descriptions. Output strictly valid JSON matching the schema.',
+            store: false,
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: {
+                type: 'object',
+                properties: {
+                  resolvedLocation: {
+                    type: 'string',
+                    description: 'Resolved city and state/region name, e.g. Chicago, Illinois',
+                  },
+                  items: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: {
+                        id: { type: 'string' },
+                        titleEn: { type: 'string' },
+                        titleZh: { type: 'string' },
+                        provider: { type: 'string' },
+                        officialUrlHint: { type: 'string' },
+                        descEn: { type: 'string' },
+                        descZh: { type: 'string' },
+                        officialPrice: { type: 'number' },
+                        priceNoteEn: { type: 'string' },
+                        priceNoteZh: { type: 'string' },
+                        locationDetail: { type: 'string' },
+                      },
+                      required: [
+                        'id',
+                        'titleEn',
+                        'titleZh',
+                        'provider',
+                        'officialUrlHint',
+                        'descEn',
+                        'descZh',
+                        'officialPrice',
+                        'priceNoteEn',
+                        'priceNoteZh',
+                        'locationDetail',
+                      ],
+                    },
+                  },
+                },
+                required: ['resolvedLocation', 'items'],
+              },
+            },
+          }),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('Live AI timeout')), 3500)
+          ),
+        ]);
+
+        const rawText = interaction.output_text ?? '';
+        if (rawText.trim()) {
+          const data = parseModelJson(rawText);
+          if (data.items.length > 0) {
+            const sources = extractGroundedSources(interaction.steps as unknown[] | undefined);
+            const enrichedItems = await enrichItemsWithPhotos(data.items, category, effectiveLocation);
+            res.json({
+              resolvedLocation: data.resolvedLocation || effectiveLocation,
+              items: enrichedItems,
+              sources,
+              mode: 'live_web_pricing',
+            });
+            return;
+          }
+        }
+      } catch {
+        // Enter 5-minute backoff so subsequent clicks return in < 0.5s
+        aiBackoffUntil = Date.now() + 5 * 60 * 1000;
+      }
+    }
+
+    const placesResult = await placesPromise;
+    const enrichedPlaces = await enrichItemsWithPhotos(
+      placesResult.items,
+      category,
+      effectiveLocation
+    );
+    res.json({
+      resolvedLocation: effectiveLocation,
+      items: enrichedPlaces,
+      sources: placesResult.sources,
+      mode: 'osm_places',
+    });
+  });
+
+  // Hydrate real official venue photographs for named hotels/restaurants/landmarks
+  app.post('/api/venue-photos', async (req, res) => {
+    const raw = (req.body as { items?: Array<{ id?: string; query?: string }> })?.items;
+    if (!Array.isArray(raw)) {
+      res.json({ photos: {} });
+      return;
+    }
+    const entries = raw.slice(0, 8).filter((x) => typeof x?.id === 'string' && typeof x?.query === 'string');
+    const resolved = await Promise.all(entries.map((entry) => resolveOfficialVenuePhoto(entry.query!)));
+    const photos: Record<string, string> = {};
+    const used = new Set<string>();
+    entries.forEach((entry, idx) => {
+      const photo = resolved[idx];
+      if (photo && !used.has(photo)) {
+        used.add(photo);
+        photos[entry.id!] = photo;
+      }
+    });
+    res.json({ photos });
+  });
+
+  app.get('/api/youtube-search', async (req, res) => {
+    const rawQuery = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const mode = req.query.mode === 'live' ? 'live' : 'movie';
+    const query = rawQuery || (mode === 'live' ? 'jazz cafe lofi 24/7 live' : 'classic cinema full movie');
+
+    try {
+      const spParam = mode === 'live' ? '&sp=EgJAAQ%3D%3D' : '';
+      const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}${spParam}`;
+      const ytRes = await fetch(searchUrl, {
+        headers: {
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+        signal: AbortSignal.timeout(7000),
+      });
+
+      if (!ytRes.ok) {
+        throw new Error(`YouTube lookup returned ${ytRes.status}`);
+      }
+
+      const html = await ytRes.text();
+      const marker = 'var ytInitialData = ';
+      const start = html.indexOf(marker);
+      if (start === -1) {
+        throw new Error('Could not parse YouTube catalog data.');
+      }
+      const sub = html.slice(start + marker.length);
+      const end = sub.indexOf(';</script>');
+      if (end === -1) {
+        throw new Error('Incomplete YouTube catalog payload.');
+      }
+
+      const parsed = JSON.parse(sub.slice(0, end)) as unknown;
+      interface YtVideoItem {
+        videoId: string;
+        title: string;
+        channel: string;
+        duration: string;
+        isLive: boolean;
+        thumbnail: string;
+        url: string;
+      }
+
+      const seen = new Set<string>();
+      const videos: YtVideoItem[] = [];
+
+      const walk = (node: unknown) => {
+        if (!node || typeof node !== 'object' || videos.length >= 12) return;
+        const record = node as Record<string, unknown>;
+        if (record.videoRenderer && typeof record.videoRenderer === 'object') {
+          const vr = record.videoRenderer as Record<string, unknown>;
+          const videoId = typeof vr.videoId === 'string' ? vr.videoId : '';
+          if (videoId && !seen.has(videoId)) {
+            seen.add(videoId);
+            const titleObj = vr.title as { runs?: Array<{ text?: string }>; simpleText?: string } | undefined;
+            const title =
+              titleObj?.runs?.map((r) => r.text ?? '').join('') ||
+              titleObj?.simpleText ||
+              'YouTube Video';
+            const ownerObj = vr.ownerText as { runs?: Array<{ text?: string }> } | undefined;
+            const channel = ownerObj?.runs?.[0]?.text || 'YouTube';
+            const lengthObj = vr.lengthText as { simpleText?: string } | undefined;
+            const duration = lengthObj?.simpleText || '';
+            const badgesStr = JSON.stringify(vr.badges ?? '');
+            const overlayStr = JSON.stringify(vr.thumbnailOverlays ?? '');
+            const isLive =
+              !duration ||
+              badgesStr.includes('LIVE') ||
+              overlayStr.includes('"style":"LIVE"') ||
+              mode === 'live';
+
+            videos.push({
+              videoId,
+              title,
+              channel,
+              duration: duration || (isLive ? 'LIVE' : ''),
+              isLive,
+              thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+              url: `https://www.youtube.com/watch?v=${videoId}`,
+            });
+          }
+          return;
+        }
+
+        if (Array.isArray(node)) {
+          for (const item of node) walk(item);
+        } else {
+          for (const key of Object.keys(record)) walk(record[key]);
+        }
+      };
+
+      walk(parsed);
+      res.json({ query, mode, videos });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'YouTube search failed.';
+      res.status(502).json({ error: msg, videos: [] });
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Concierge Backend Persistence, Bidirectional Chat Orders & Admin Auth
+  // ---------------------------------------------------------------------------
+  type StoredCategory = 'flight' | 'hotel' | 'restaurant' | 'flower' | 'gift';
+  type StoredMode = 'split' | 'gift' | 'full';
+  type StoredStatus =
+    | 'pending'
+    | 'verification_required'
+    | 'accepted_split'
+    | 'accepted_full'
+    | 'confirmed'
+    | 'paid';
+
+  interface StoredOrderRecord {
+    orderId: string;
+    orderNo: string;
+    profileId: string;
+    profileName: string;
+    category: StoredCategory;
+    mode: StoredMode;
+    initiatedBy: 'user' | 'companion';
+    status: StoredStatus;
+    titleEn: string;
+    titleZh: string;
+    subtitleEn: string;
+    subtitleZh: string;
+    city: string;
+    dateLabel: string;
+    originalPrice: number;
+    discountedPrice: number;
+    splitBill: boolean;
+    perPersonPrice: number;
+    provider?: string;
+    image?: string;
+    note?: string;
+    telegramHandle: string;
+    userTelegram?: string;
+    userId?: string;
+    source?: 'chat' | 'travel_cart' | 'booking';
+    itemCount?: number;
+    itemsSummary?: string;
+    createdAt: number;
+    updatedAt: number;
+  }
+
+  interface StoredChatMessage {
+    id: string;
+    sender: 'user' | 'bot' | 'system';
+    text: string;
+    ts: number;
+    orderShare?: Omit<
+      StoredOrderRecord,
+      | 'profileId'
+      | 'profileName'
+      | 'userTelegram'
+      | 'userId'
+      | 'source'
+      | 'itemCount'
+      | 'itemsSummary'
+      | 'createdAt'
+      | 'updatedAt'
+    >;
+  }
+
+  interface StoredChatThread {
+    messages: StoredChatMessage[];
+    userCount: number;
+    updatedAt: number;
+  }
+
+  interface StoredUserRecord {
+    userId: string;
+    name: string;
+    email?: string;
+    telegramHandle?: string;
+    city?: string;
+    lang?: string;
+    isPhotoVerified: boolean;
+    isCertifiedMember: boolean;
+    messagesSent: number;
+    ordersCount: number;
+    totalSpent: number;
+    pageViews: number;
+    lastActiveAt: number;
+    createdAt: number;
+    isValidUser: boolean;
+    notes?: string;
+  }
+
+  interface CompanionOverrideRecord {
+    avatarUrl?: string;
+    galleryUrls?: string[];
+    updatedAt: number;
+  }
+
+  interface ConciergeStore {
+    adminPasscodeHash: string | null;
+    orders: StoredOrderRecord[];
+    threads: Record<string, StoredChatThread>;
+    users: Record<string, StoredUserRecord>;
+    companionOverrides: Record<string, CompanionOverrideRecord>;
+  }
+
+  const DATA_DIR = path.resolve(__dirname, 'data');
+  const UPLOADS_DIR = path.resolve(DATA_DIR, 'uploads');
+  const STORE_PATH = path.resolve(DATA_DIR, 'concierge-store.json');
+
+  if (!fs.existsSync(UPLOADS_DIR)) {
+    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+  }
+  app.use('/uploads', express.static(UPLOADS_DIR, { maxAge: '7d' }));
+
+  const ALLOWED_SHARE_CATEGORIES = new Set<StoredCategory>([
+    'flight',
+    'hotel',
+    'restaurant',
+    'flower',
+    'gift',
+  ]);
+  const ALLOWED_SHARE_MODES = new Set<StoredMode>(['split', 'gift', 'full']);
+  const ALLOWED_ORDER_STATUSES = new Set<StoredStatus>([
+    'pending',
+    'verification_required',
+    'accepted_split',
+    'accepted_full',
+    'confirmed',
+    'paid',
+  ]);
+
+  function computeIsValidUser(u: StoredUserRecord): boolean {
+    return Boolean(
+      u.telegramHandle ||
+        u.email ||
+        u.isPhotoVerified ||
+        u.isCertifiedMember ||
+        u.ordersCount > 0 ||
+        u.messagesSent >= 2
+    );
+  }
+
+  function loadStore(): ConciergeStore {
+    try {
+      if (fs.existsSync(STORE_PATH)) {
+        const raw = fs.readFileSync(STORE_PATH, 'utf8');
+        const parsed = JSON.parse(raw) as Partial<ConciergeStore>;
+        return {
+          adminPasscodeHash:
+            typeof parsed.adminPasscodeHash === 'string' ? parsed.adminPasscodeHash : null,
+          orders: Array.isArray(parsed.orders) ? parsed.orders : [],
+          threads: parsed.threads && typeof parsed.threads === 'object' ? parsed.threads : {},
+          users: parsed.users && typeof parsed.users === 'object' ? parsed.users : {},
+          companionOverrides:
+            parsed.companionOverrides && typeof parsed.companionOverrides === 'object'
+              ? parsed.companionOverrides
+              : {},
+        };
+      }
+    } catch {
+      // fall through to clean store
+    }
+    return {
+      adminPasscodeHash: null,
+      orders: [],
+      threads: {},
+      users: {},
+      companionOverrides: {},
+    };
+  }
+
+  let store: ConciergeStore = loadStore();
+
+  function persistStore() {
+    try {
+      if (!fs.existsSync(DATA_DIR)) {
+        fs.mkdirSync(DATA_DIR, { recursive: true });
+      }
+      fs.writeFileSync(STORE_PATH, JSON.stringify(store, null, 2), 'utf8');
+    } catch {
+      // ignore write error on read-only FS
+    }
+  }
+
+  function hashPasscode(passcode: string): string {
+    const salt = crypto.randomBytes(16).toString('hex');
+    const derived = crypto.scryptSync(passcode, salt, 64).toString('hex');
+    return `${salt}:${derived}`;
+  }
+
+  function verifyScryptPasscode(passcode: string, storedHash: string): boolean {
+    const parts = storedHash.split(':');
+    if (parts.length !== 2) return false;
+    const [salt, expectedHex] = parts;
+    const derivedBuf = crypto.scryptSync(passcode, salt, 64);
+    const expectedBuf = Buffer.from(expectedHex, 'hex');
+    if (derivedBuf.length !== expectedBuf.length) return false;
+    return crypto.timingSafeEqual(derivedBuf, expectedBuf);
+  }
+
+  function verifyPlainEqual(a: string, b: string): boolean {
+    const aBuf = Buffer.from(a, 'utf8');
+    const bBuf = Buffer.from(b, 'utf8');
+    if (aBuf.length !== bBuf.length) return false;
+    return crypto.timingSafeEqual(aBuf, bBuf);
+  }
+
+  function getEnvAdminPasscode(): string {
+    return (process.env.ADMIN_PASSCODE || '').trim();
+  }
+
+  const adminSessions = new Map<string, number>();
+  const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+
+  function issueAdminToken(): string {
+    const token = crypto.randomBytes(32).toString('hex');
+    adminSessions.set(token, Date.now() + SESSION_TTL_MS);
+    return token;
+  }
+
+  function requireAdminAuth(
+    req: express.Request,
+    res: express.Response,
+    next: express.NextFunction
+  ) {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token) {
+      res.status(401).json({ error: 'Admin authentication required.' });
+      return;
+    }
+    const expiresAt = adminSessions.get(token);
+    if (!expiresAt || expiresAt < Date.now()) {
+      adminSessions.delete(token);
+      res.status(401).json({ error: 'Admin session expired.' });
+      return;
+    }
+    next();
+  }
+
+  function cleanStr(val: unknown, maxLen = 240, fallback = ''): string {
+    if (typeof val !== 'string') return fallback;
+    return val.trim().slice(0, maxLen);
+  }
+
+  function cleanPrice(val: unknown, fallback = 180): number {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n < 1 || n > 100000) return fallback;
+    return Math.round(n);
+  }
+
+  function cleanSafeImageUrl(val: unknown): string | undefined {
+    if (typeof val !== 'string') return undefined;
+    const trimmed = val.trim().slice(0, 500);
+    if (
+      trimmed.startsWith('/assets/') ||
+      trimmed.startsWith('/uploads/') ||
+      trimmed.startsWith('https://') ||
+      trimmed.startsWith('http://')
+    ) {
+      return trimmed;
+    }
+    return undefined;
+  }
+
+  function upsertUserRecord(
+    userIdRaw: string,
+    patch: {
+      name?: string;
+      email?: string;
+      telegramHandle?: string;
+      city?: string;
+      lang?: string;
+      isPhotoVerified?: boolean;
+      isCertifiedMember?: boolean;
+      messagesSent?: number;
+      pageViewsDelta?: number;
+      orderDelta?: number;
+      spentDelta?: number;
+    }
+  ): StoredUserRecord {
+    const userId = cleanStr(userIdRaw, 64, `u-${Date.now()}`);
+    const now = Date.now();
+    const existing: StoredUserRecord = store.users[userId] ?? {
+      userId,
+      name: 'Guest Member',
+      isPhotoVerified: false,
+      isCertifiedMember: false,
+      messagesSent: 0,
+      ordersCount: 0,
+      totalSpent: 0,
+      pageViews: 0,
+      lastActiveAt: now,
+      createdAt: now,
+      isValidUser: false,
+    };
+
+    const nextEmail = patch.email ? cleanStr(patch.email, 120) : existing.email;
+    const nextTg = patch.telegramHandle
+      ? cleanStr(patch.telegramHandle, 64)
+      : existing.telegramHandle;
+    const nextName =
+      patch.name && patch.name !== 'Guest Member'
+        ? cleanStr(patch.name, 80)
+        : nextTg || (nextEmail ? nextEmail.split('@')[0] : existing.name);
+
+    const updated: StoredUserRecord = {
+      ...existing,
+      name: nextName || existing.name,
+      email: nextEmail,
+      telegramHandle: nextTg,
+      city: patch.city ? cleanStr(patch.city, 80) : existing.city,
+      lang: patch.lang ? cleanStr(patch.lang, 12) : existing.lang,
+      isPhotoVerified:
+        typeof patch.isPhotoVerified === 'boolean'
+          ? patch.isPhotoVerified || existing.isPhotoVerified
+          : existing.isPhotoVerified,
+      isCertifiedMember:
+        typeof patch.isCertifiedMember === 'boolean'
+          ? existing.isCertifiedMember || patch.isCertifiedMember
+          : existing.isCertifiedMember,
+      messagesSent:
+        typeof patch.messagesSent === 'number'
+          ? Math.max(existing.messagesSent, Math.round(patch.messagesSent))
+          : existing.messagesSent,
+      pageViews: existing.pageViews + (Number(patch.pageViewsDelta) || 0),
+      ordersCount: existing.ordersCount + (Number(patch.orderDelta) || 0),
+      totalSpent: Math.max(0, existing.totalSpent + (Number(patch.spentDelta) || 0)),
+      lastActiveAt: now,
+      isValidUser: false,
+    };
+    updated.isValidUser = computeIsValidUser(updated);
+    store.users[userId] = updated;
+    return updated;
+  }
+
+  // Admin auth status
+  app.get('/api/admin/status', (_req, res) => {
+    const envSet = Boolean(getEnvAdminPasscode());
+    const claimed = Boolean(store.adminPasscodeHash);
+    res.json({
+      needsSetup: !envSet && !claimed,
+      envConfigured: envSet,
+    });
+  });
+
+  // One-time first-run admin setup (locks permanently once claimed or when ADMIN_PASSCODE env is set)
+  app.post('/api/admin/setup', (req, res) => {
+    if (getEnvAdminPasscode() || store.adminPasscodeHash) {
+      res.status(409).json({ error: 'Admin passcode is already configured.' });
+      return;
+    }
+    const passcode = cleanStr((req.body as { passcode?: unknown })?.passcode, 64);
+    if (passcode.length < 4) {
+      res.status(400).json({ error: 'Passcode must be at least 4 characters.' });
+      return;
+    }
+    store.adminPasscodeHash = hashPasscode(passcode);
+    persistStore();
+    const token = issueAdminToken();
+    res.status(201).json({ token });
+  });
+
+  // Admin login
+  app.post('/api/admin/login', (req, res) => {
+    const passcode = cleanStr((req.body as { passcode?: unknown })?.passcode, 64);
+    if (!passcode) {
+      res.status(400).json({ error: 'Passcode is required.' });
+      return;
+    }
+    const envPass = getEnvAdminPasscode();
+    let valid = false;
+    if (envPass) {
+      valid = verifyPlainEqual(passcode, envPass);
+    } else if (store.adminPasscodeHash) {
+      valid = verifyScryptPasscode(passcode, store.adminPasscodeHash);
+    } else {
+      res.status(409).json({ error: 'Admin passcode has not been initialized yet.' });
+      return;
+    }
+    if (!valid) {
+      res.status(401).json({ error: 'Invalid admin passcode.' });
+      return;
+    }
+    const token = issueAdminToken();
+    res.json({ token });
+  });
+
+  // Sync user chat thread to server store so the Admin Backend Chat Window sees real conversations
+  app.post('/api/chat-sync', (req, res) => {
+    const body = (req.body ?? {}) as {
+      profileId?: unknown;
+      thread?: StoredChatThread;
+    };
+    const profileId = cleanStr(body.profileId, 32);
+    if (!profileId || !/^[a-zA-Z0-9_-]+$/.test(profileId)) {
+      res.status(400).json({ error: 'Invalid profileId.' });
+      return;
+    }
+    const rawMsgs = Array.isArray(body.thread?.messages) ? body.thread.messages.slice(-80) : [];
+    const safeMessages: StoredChatMessage[] = rawMsgs.map((m) => {
+      let safeOrder: StoredChatMessage['orderShare'] = undefined;
+      if (m.orderShare && typeof m.orderShare === 'object') {
+        const o = m.orderShare;
+        const cat = ALLOWED_SHARE_CATEGORIES.has(o.category) ? o.category : 'restaurant';
+        const mode = ALLOWED_SHARE_MODES.has(o.mode) ? o.mode : 'split';
+        const status = ALLOWED_ORDER_STATUSES.has(o.status) ? o.status : 'pending';
+        const orig = cleanPrice(o.originalPrice, 220);
+        const disc = cleanPrice(o.discountedPrice, Math.round(orig * 0.8));
+        safeOrder = {
+          orderId: cleanStr(o.orderId, 64, `ord-${Date.now()}`),
+          orderNo: cleanStr(o.orderNo, 32, 'UC-FD-0000'),
+          category: cat,
+          mode,
+          initiatedBy: o.initiatedBy === 'companion' ? 'companion' : 'user',
+          status,
+          titleEn: cleanStr(o.titleEn, 160),
+          titleZh: cleanStr(o.titleZh, 160),
+          subtitleEn: cleanStr(o.subtitleEn, 240),
+          subtitleZh: cleanStr(o.subtitleZh, 240),
+          city: cleanStr(o.city, 120),
+          dateLabel: cleanStr(o.dateLabel, 80),
+          originalPrice: orig,
+          discountedPrice: disc,
+          splitBill: Boolean(o.splitBill),
+          perPersonPrice: cleanPrice(o.perPersonPrice, Math.round(disc / 2)),
+          provider: cleanStr(o.provider, 120) || undefined,
+          image: cleanSafeImageUrl(o.image),
+          note: cleanStr(o.note, 280) || undefined,
+          telegramHandle: '@Wendy990031',
+        };
+      }
+      return {
+        id: cleanStr(m.id, 64, `m-${Date.now()}`),
+        sender: m.sender === 'user' ? 'user' : m.sender === 'system' ? 'system' : 'bot',
+        text: cleanStr(m.text, 1000),
+        ts: typeof m.ts === 'number' ? m.ts : Date.now(),
+        orderShare: safeOrder,
+      };
+    });
+    store.threads[profileId] = {
+      messages: safeMessages,
+      userCount: Math.max(0, Math.min(50, Number(body.thread?.userCount) || 0)),
+      updatedAt: Date.now(),
+    };
+    persistStore();
+    res.json({ ok: true });
+  });
+
+  // Allow public frontend to poll updates pushed from the standalone /admin backend
+  app.get('/api/chat-sync/:profileId', (req, res) => {
+    const profileId = cleanStr(req.params.profileId, 32);
+    if (!profileId || !/^[a-zA-Z0-9_-]+$/.test(profileId)) {
+      res.status(400).json({ error: 'Invalid profileId.' });
+      return;
+    }
+    res.json({ thread: store.threads[profileId] ?? null });
+  });
+
+  // Record a user-initiated or companion-initiated order share
+  app.post('/api/chat-orders', (req, res) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const profileId = cleanStr(b.profileId, 32);
+    const profileName = cleanStr(b.profileName, 80, 'Companion');
+    const category = ALLOWED_SHARE_CATEGORIES.has(b.category as StoredCategory)
+      ? (b.category as StoredCategory)
+      : 'restaurant';
+    const mode = ALLOWED_SHARE_MODES.has(b.mode as StoredMode)
+      ? (b.mode as StoredMode)
+      : 'split';
+    const initiatedBy = b.initiatedBy === 'companion' ? 'companion' : 'user';
+    const requestedStatus = ALLOWED_ORDER_STATUSES.has(b.status as StoredStatus)
+      ? (b.status as StoredStatus)
+      : 'pending';
+    const originalPrice = cleanPrice(b.originalPrice, 220);
+    const discountedPrice = Math.round(originalPrice * 0.8);
+    const splitBill = mode === 'split';
+    const perPersonPrice = splitBill ? Math.round(discountedPrice / 2) : discountedPrice;
+
+    if (!profileId || !/^[a-zA-Z0-9_-]+$/.test(profileId)) {
+      res.status(400).json({ error: 'Valid profileId is required.' });
+      return;
+    }
+
+    const now = Date.now();
+    const orderId = cleanStr(b.orderId, 64) || `ord-${now}-${crypto.randomBytes(2).toString('hex')}`;
+    const orderNo =
+      cleanStr(b.orderNo, 32) ||
+      `UC-${category.slice(0, 2).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const userId = cleanStr(b.userId, 64) || undefined;
+    const userTelegram = cleanStr(b.userTelegram, 64) || undefined;
+
+    const record: StoredOrderRecord = {
+      orderId,
+      orderNo,
+      profileId,
+      profileName,
+      category,
+      mode,
+      initiatedBy,
+      status: requestedStatus,
+      titleEn: cleanStr(b.titleEn, 160, 'Curated Dining Order'),
+      titleZh: cleanStr(b.titleZh, 160, '精致美食订单'),
+      subtitleEn: cleanStr(b.subtitleEn, 240, ''),
+      subtitleZh: cleanStr(b.subtitleZh, 240, ''),
+      city: cleanStr(b.city, 120, 'New York, NY'),
+      dateLabel: cleanStr(b.dateLabel, 80, '2026-12-24 – 2026-12-27'),
+      originalPrice,
+      discountedPrice,
+      splitBill,
+      perPersonPrice,
+      provider: cleanStr(b.provider, 120) || undefined,
+      image: cleanSafeImageUrl(b.image),
+      note: cleanStr(b.note, 280) || undefined,
+      telegramHandle: '@Wendy990031',
+      userTelegram,
+      userId,
+      source: 'chat',
+      itemCount: 1,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    store.orders = [record, ...store.orders.filter((o) => o.orderId !== orderId)].slice(0, 300);
+    if (userId) {
+      upsertUserRecord(userId, {
+        telegramHandle: userTelegram,
+        orderDelta: 1,
+        spentDelta: discountedPrice,
+      });
+    }
+    persistStore();
+    res.status(201).json({ order: record });
+  });
+
+  // Record Travel Studio cart purchases and Booking coordination requests
+  app.post('/api/travel-orders', (req, res) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const profileId = cleanStr(b.profileId, 32, 'evelyn');
+    const profileName = cleanStr(b.profileName, 80, 'Companion');
+    const category = ALLOWED_SHARE_CATEGORIES.has(b.category as StoredCategory)
+      ? (b.category as StoredCategory)
+      : 'gift';
+    const mode = ALLOWED_SHARE_MODES.has(b.mode as StoredMode)
+      ? (b.mode as StoredMode)
+      : 'full';
+    const requestedStatus = ALLOWED_ORDER_STATUSES.has(b.status as StoredStatus)
+      ? (b.status as StoredStatus)
+      : 'pending';
+    const source = b.source === 'booking' ? 'booking' : 'travel_cart';
+    const originalPrice = cleanPrice(b.originalPrice, 220);
+    const discountedPrice = cleanPrice(b.discountedPrice, Math.round(originalPrice * 0.8));
+    const splitBill = Boolean(b.splitBill);
+    const perPersonPrice = splitBill ? Math.round(discountedPrice / 2) : discountedPrice;
+
+    const now = Date.now();
+    const orderNo =
+      cleanStr(b.orderNo, 32) || `UC-TRV-${Math.floor(1000 + Math.random() * 9000)}`;
+    const orderId = `ord-${now}-${crypto.randomBytes(2).toString('hex')}`;
+    const userId = cleanStr(b.userId, 64) || undefined;
+    const userTelegram = cleanStr(b.userTelegram, 64) || undefined;
+    const userName = cleanStr(b.userName, 80) || undefined;
+    const city = cleanStr(b.city, 120, 'New York, NY');
+
+    const record: StoredOrderRecord = {
+      orderId,
+      orderNo,
+      profileId,
+      profileName,
+      category,
+      mode,
+      initiatedBy: 'user',
+      status: requestedStatus,
+      titleEn: cleanStr(b.titleEn, 160, 'City Life Selection'),
+      titleZh: cleanStr(b.titleZh, 160, '同城生活精选订单'),
+      subtitleEn: cleanStr(b.subtitleEn, 240, ''),
+      subtitleZh: cleanStr(b.subtitleZh, 240, ''),
+      city,
+      dateLabel: cleanStr(b.dateLabel, 80, '2026-12-24 – 2026-12-27'),
+      originalPrice,
+      discountedPrice,
+      splitBill,
+      perPersonPrice,
+      provider: cleanStr(b.provider, 120) || undefined,
+      image: cleanSafeImageUrl(b.image),
+      note: cleanStr(b.note, 280) || undefined,
+      telegramHandle: '@Wendy990031',
+      userTelegram,
+      userId,
+      source,
+      itemCount: Math.max(1, Math.min(99, Number(b.itemCount) || 1)),
+      itemsSummary: cleanStr(b.itemsSummary, 320) || undefined,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    store.orders = [record, ...store.orders].slice(0, 300);
+    if (userId) {
+      upsertUserRecord(userId, {
+        name: userName,
+        telegramHandle: userTelegram,
+        city,
+        orderDelta: 1,
+        spentDelta: discountedPrice,
+      });
+    }
+    persistStore();
+    res.status(201).json({ order: record });
+  });
+
+  // Track user sessions, identity bindings, verification, and engagement for Admin statistics
+  app.post('/api/users/track', (req, res) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const userId = cleanStr(b.userId, 64);
+    if (!userId || !/^[a-zA-Z0-9_-]+$/.test(userId)) {
+      res.status(400).json({ error: 'Valid userId is required.' });
+      return;
+    }
+
+    const updated = upsertUserRecord(userId, {
+      name: typeof b.name === 'string' ? b.name : undefined,
+      email: typeof b.email === 'string' ? b.email : undefined,
+      telegramHandle: typeof b.telegramHandle === 'string' ? b.telegramHandle : undefined,
+      city: typeof b.city === 'string' ? b.city : undefined,
+      lang: typeof b.lang === 'string' ? b.lang : undefined,
+      isPhotoVerified:
+        typeof b.isPhotoVerified === 'boolean' ? b.isPhotoVerified : undefined,
+      isCertifiedMember:
+        typeof b.isCertifiedMember === 'boolean' ? b.isCertifiedMember : undefined,
+      messagesSent: typeof b.messagesSent === 'number' ? b.messagesSent : undefined,
+      pageViewsDelta: typeof b.pageViewsDelta === 'number' ? b.pageViewsDelta : 0,
+    });
+    persistStore();
+    res.json({ user: updated });
+  });
+
+  // Public read of companion portrait/gallery overrides
+  app.get('/api/companions/overrides', (_req, res) => {
+    res.json({ overrides: store.companionOverrides });
+  });
+
+  // User responds to a companion-initiated shared-bill order (Accept AA Split or Cover Full)
+  app.patch('/api/chat-orders/:id/respond', (req, res) => {
+    const orderId = cleanStr(req.params.id, 64);
+    const action = (req.body as { action?: unknown })?.action;
+    if (action !== 'accepted_split' && action !== 'accepted_full') {
+      res.status(400).json({ error: 'Invalid response action.' });
+      return;
+    }
+    const existing = store.orders.find((o) => o.orderId === orderId);
+    if (existing) {
+      existing.status = action;
+      existing.updatedAt = Date.now();
+      persistStore();
+      res.json({ order: existing });
+      return;
+    }
+    res.json({ ok: true, orderId, status: action });
+  });
+
+  // Admin Backend: Get overview (orders, live chat threads, tracked user profiles, companion photo overrides, analytics)
+  app.get('/api/admin/overview', requireAdminAuth, (_req, res) => {
+    const usersList = Object.values(store.users).sort((a, b) => b.lastActiveAt - a.lastActiveAt);
+    const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+    const analytics = {
+      totalUsers: usersList.length,
+      validUsers: usersList.filter((u) => computeIsValidUser(u)).length,
+      activeTodayUsers: usersList.filter((u) => u.lastActiveAt >= dayAgo).length,
+      certifiedUsers: usersList.filter((u) => u.isCertifiedMember).length,
+      verifiedPhotoUsers: usersList.filter((u) => u.isPhotoVerified).length,
+      totalPurchases: store.orders.length,
+      totalRevenue: store.orders.reduce((sum, o) => sum + (o.discountedPrice || 0), 0),
+      pendingVerificationOrders: store.orders.filter(
+        (o) => o.status === 'verification_required' || o.status === 'pending'
+      ).length,
+    };
+
+    res.json({
+      orders: store.orders,
+      threads: store.threads,
+      users: usersList,
+      companionOverrides: store.companionOverrides,
+      analytics,
+    });
+  });
+
+  // Admin Backend: Update user profile / certification status / concierge notes
+  app.patch('/api/admin/users/:userId', requireAdminAuth, (req, res) => {
+    const userId = cleanStr(req.params.userId, 64);
+    const existing = store.users[userId];
+    if (!existing) {
+      res.status(404).json({ error: 'User not found.' });
+      return;
+    }
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    if (typeof b.isCertifiedMember === 'boolean') {
+      existing.isCertifiedMember = b.isCertifiedMember;
+    }
+    if (typeof b.isPhotoVerified === 'boolean') {
+      existing.isPhotoVerified = b.isPhotoVerified;
+    }
+    if (typeof b.notes === 'string') {
+      existing.notes = cleanStr(b.notes, 400);
+    }
+    if (typeof b.city === 'string') {
+      existing.city = cleanStr(b.city, 80);
+    }
+    if (typeof b.name === 'string' && b.name.trim()) {
+      existing.name = cleanStr(b.name, 80);
+    }
+    existing.isValidUser = computeIsValidUser(existing);
+    persistStore();
+    res.json({ user: existing });
+  });
+
+  // Admin Backend: Upload companion portrait or gallery photo (base64 data URL -> /uploads/*)
+  app.post('/api/admin/companions/:profileId/photo', requireAdminAuth, (req, res) => {
+    const profileId = cleanStr(req.params.profileId, 32);
+    if (!profileId || !/^[a-zA-Z0-9_-]+$/.test(profileId)) {
+      res.status(400).json({ error: 'Invalid profileId.' });
+      return;
+    }
+    const b = (req.body ?? {}) as { dataUrl?: unknown; target?: unknown };
+    const dataUrl = typeof b.dataUrl === 'string' ? b.dataUrl.trim() : '';
+    const target = b.target === 'gallery' ? 'gallery' : 'avatar';
+
+    const match = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/i.exec(dataUrl);
+    if (!match) {
+      res.status(400).json({ error: 'Invalid image format. Please upload PNG, JPG, or WEBP.' });
+      return;
+    }
+    const extRaw = match[1].toLowerCase();
+    const ext = extRaw === 'jpeg' ? 'jpg' : extRaw;
+    const buf = Buffer.from(match[2], 'base64');
+    if (buf.length === 0 || buf.length > 6 * 1024 * 1024) {
+      res.status(400).json({ error: 'Image file must be under 6 MB.' });
+      return;
+    }
+
+    const filename = `${profileId}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}.${ext}`;
+    const filePath = path.resolve(UPLOADS_DIR, filename);
+    fs.writeFileSync(filePath, buf);
+    const url = `/uploads/${filename}`;
+
+    const current = store.companionOverrides[profileId] ?? {
+      galleryUrls: [],
+      updatedAt: Date.now(),
+    };
+    if (target === 'avatar') {
+      current.avatarUrl = url;
+    } else {
+      current.galleryUrls = [url, ...(current.galleryUrls ?? [])].slice(0, 8);
+    }
+    current.updatedAt = Date.now();
+    store.companionOverrides[profileId] = current;
+    persistStore();
+
+    res.status(201).json({
+      url,
+      override: current,
+      overrides: store.companionOverrides,
+    });
+  });
+
+  // Admin Backend: Reset companion avatar or remove a gallery photo
+  app.delete('/api/admin/companions/:profileId/photo', requireAdminAuth, (req, res) => {
+    const profileId = cleanStr(req.params.profileId, 32);
+    const galleryUrl = typeof req.query.galleryUrl === 'string' ? req.query.galleryUrl : '';
+    const current = store.companionOverrides[profileId];
+    if (current) {
+      if (galleryUrl) {
+        current.galleryUrls = (current.galleryUrls ?? []).filter((u) => u !== galleryUrl);
+      } else {
+        delete current.avatarUrl;
+      }
+      current.updatedAt = Date.now();
+      if (!current.avatarUrl && (!current.galleryUrls || current.galleryUrls.length === 0)) {
+        delete store.companionOverrides[profileId];
+      }
+      persistStore();
+    }
+    res.json({ overrides: store.companionOverrides });
+  });
+
+  // Admin Backend: Update order status (confirmed / paid / pending)
+  app.patch('/api/admin/orders/:id', requireAdminAuth, (req, res) => {
+    const orderId = cleanStr(req.params.id, 64);
+    const nextStatus = (req.body as { status?: unknown })?.status as StoredStatus;
+    if (!ALLOWED_ORDER_STATUSES.has(nextStatus)) {
+      res.status(400).json({ error: 'Invalid order status.' });
+      return;
+    }
+    const existing = store.orders.find((o) => o.orderId === orderId);
+    if (!existing) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    existing.status = nextStatus;
+    existing.updatedAt = Date.now();
+    // Keep matching orderShare card inside thread synced
+    const thread = store.threads[existing.profileId];
+    if (thread) {
+      thread.messages = thread.messages.map((m) =>
+        m.orderShare?.orderId === orderId
+          ? { ...m, orderShare: { ...m.orderShare, status: nextStatus } }
+          : m
+      );
+      thread.updatedAt = Date.now();
+    }
+    persistStore();
+    res.json({ order: existing });
+  });
+
+  // Admin Backend: Send message and/or companion-initiated shared-bill/gift order card into chat
+  app.post('/api/admin/reply', requireAdminAuth, (req, res) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const profileId = cleanStr(b.profileId, 32);
+    const profileName = cleanStr(b.profileName, 80, 'Companion');
+    const text = cleanStr(b.text, 1000);
+    const orderPayload =
+      b.order && typeof b.order === 'object' ? (b.order as Record<string, unknown>) : null;
+
+    if (!profileId || !/^[a-zA-Z0-9_-]+$/.test(profileId)) {
+      res.status(400).json({ error: 'Valid profileId is required.' });
+      return;
+    }
+    if (!text && !orderPayload) {
+      res.status(400).json({ error: 'Message text or order payload is required.' });
+      return;
+    }
+
+    const now = Date.now();
+    let createdOrder: StoredOrderRecord | null = null;
+    let message: StoredChatMessage;
+
+    if (orderPayload) {
+      const category = ALLOWED_SHARE_CATEGORIES.has(orderPayload.category as StoredCategory)
+        ? (orderPayload.category as StoredCategory)
+        : 'restaurant';
+      const mode = ALLOWED_SHARE_MODES.has(orderPayload.mode as StoredMode)
+        ? (orderPayload.mode as StoredMode)
+        : 'split';
+      const originalPrice = cleanPrice(orderPayload.originalPrice, 260);
+      const discountedPrice = Math.round(originalPrice * 0.8);
+      const splitBill = mode === 'split';
+      const perPersonPrice = splitBill ? Math.round(discountedPrice / 2) : discountedPrice;
+      const orderId = `ord-${now}-${crypto.randomBytes(2).toString('hex')}`;
+      const orderNo = `UC-${category.slice(0, 2).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+      createdOrder = {
+        orderId,
+        orderNo,
+        profileId,
+        profileName,
+        category,
+        mode,
+        initiatedBy: 'companion',
+        status: 'pending',
+        titleEn: cleanStr(orderPayload.titleEn, 160, 'Chef’s Tasting Dinner for Two'),
+        titleZh: cleanStr(orderPayload.titleZh, 160, '主厨双人品鉴晚餐'),
+        subtitleEn: cleanStr(orderPayload.subtitleEn, 240, ''),
+        subtitleZh: cleanStr(orderPayload.subtitleZh, 240, ''),
+        city: cleanStr(orderPayload.city, 120, 'New York, NY'),
+        dateLabel: cleanStr(orderPayload.dateLabel, 80, '2026-12-24 19:30'),
+        originalPrice,
+        discountedPrice,
+        splitBill,
+        perPersonPrice,
+        provider: cleanStr(orderPayload.provider, 120) || undefined,
+        image: cleanSafeImageUrl(orderPayload.image),
+        note: cleanStr(orderPayload.note, 280) || text || undefined,
+        telegramHandle: '@Wendy990031',
+        source: 'chat',
+        itemCount: 1,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      store.orders = [createdOrder, ...store.orders].slice(0, 300);
+      const {
+        profileId: _pid,
+        profileName: _pn,
+        userTelegram: _ut,
+        userId: _uid,
+        source: _src,
+        itemCount: _ic,
+        itemsSummary: _is,
+        createdAt: _ca,
+        updatedAt: _ua,
+        ...cardData
+      } = createdOrder;
+      message = {
+        id: `adm-ord-${now}`,
+        sender: 'bot',
+        text:
+          text ||
+          `[女方发起订单] ${createdOrder.titleZh} · $${createdOrder.discountedPrice}`,
+        ts: now,
+        orderShare: cardData,
+      };
+    } else {
+      message = {
+        id: `adm-msg-${now}`,
+        sender: 'bot',
+        text,
+        ts: now,
+      };
+    }
+
+    const existingThread = store.threads[profileId] ?? {
+      messages: [],
+      userCount: 0,
+      updatedAt: now,
+    };
+    const nextThread: StoredChatThread = {
+      messages: [...existingThread.messages, message],
+      userCount: existingThread.userCount,
+      updatedAt: now,
+    };
+    store.threads[profileId] = nextThread;
+    persistStore();
+
+    res.status(201).json({
+      message,
+      order: createdOrder,
+      thread: nextThread,
+    });
+  });
+
+  const isProd = process.env.NODE_ENV === 'production';
+  const distDir = path.resolve(__dirname, 'dist');
+
+  if (!isProd || !fs.existsSync(distDir)) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  const port = Number(process.env.PORT) || 3000;
+  app.listen(port, '0.0.0.0', () => {
+    console.log(`Urban Companion server listening on http://0.0.0.0:${port}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});

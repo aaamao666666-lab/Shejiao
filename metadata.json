@@ -1,0 +1,6 @@
+{
+  "name": "Urban Companion",
+  "description": "Private, relaxed social appointments and curated local travel planning for mature professionals.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

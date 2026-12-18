@@ -1,0 +1,1944 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  BarChart3,
+  Building2,
+  Calendar,
+  Camera,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Flower2,
+  Gift,
+  Globe,
+  ImagePlus,
+  KeyRound,
+  Loader2,
+  MessageSquare,
+  Plane,
+  ReceiptText,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Send,
+  ShieldCheck,
+  ShoppingBag,
+  Tag,
+  Trash2,
+  UserCheck,
+  Users,
+  Utensils,
+  X,
+} from 'lucide-react';
+import { SUPPORTED_LANGUAGES, pickLang, type Lang } from '../data/i18n';
+import {
+  PROFILES,
+  TRAVEL_FLIGHTS,
+  TRAVEL_FLOWERS,
+  TRAVEL_GIFTS,
+  getHotelsForCity,
+  getRestaurantsForCity,
+  profileJob,
+  type CompanionProfile,
+} from '../data/profiles';
+import type {
+  AdminAnalyticsSummary,
+  AdminUserRecord,
+  BackendOrderRecord,
+  ChatMessage,
+  ChatThread,
+  CompanionOverridesMap,
+  ShareOrderCategory,
+  ShareOrderMode,
+  ShareOrderStatus,
+} from '../types';
+import { EditorialPortrait } from './EditorialPortrait';
+import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';
+import { setCompanionOverrides } from '../lib/companionOverrides';
+
+interface AdminConsoleModalProps {
+  lang: Lang;
+  open: boolean;
+  standalone?: boolean;
+  onSelectLang?: (lang: Lang) => void;
+  localThreads: Record<string, ChatThread>;
+  onClose: () => void;
+  onAdminDispatchedMessage: (
+    profile: CompanionProfile,
+    nextThread: ChatThread,
+    latestMessage: ChatMessage
+  ) => void;
+  onAdminOrderStatusChanged: (
+    profileId: string,
+    orderId: string,
+    nextStatus: ShareOrderStatus
+  ) => void;
+}
+
+type AdminTab = 'analytics' | 'orders' | 'chat' | 'companions';
+
+interface OrderPresetItem {
+  id: string;
+  en: string;
+  zh: string;
+  descEn: string;
+  descZh: string;
+  price: number;
+  image?: string;
+  provider?: string;
+}
+
+async function compressImageFileToDataUrl(file: File, maxDim = 1200): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Failed to read file'));
+    reader.onload = () => {
+      const rawUrl = typeof reader.result === 'string' ? reader.result : '';
+      const img = new Image();
+      img.onerror = () => resolve(rawUrl);
+      img.onload = () => {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        if (!w || !h) {
+          resolve(rawUrl);
+          return;
+        }
+        const scale = Math.min(1, maxDim / Math.max(w, h));
+        const targetW = Math.max(1, Math.round(w * scale));
+        const targetH = Math.max(1, Math.round(h * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(rawUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+        const outputType = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+        resolve(canvas.toDataURL(outputType, 0.88));
+      };
+      img.src = rawUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function formatShortDateTime(ts: number): string {
+  if (!ts) return '—';
+  try {
+    return new Date(ts).toLocaleString(undefined, {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '—';
+  }
+}
+
+export function AdminConsoleModal({
+  lang,
+  open,
+  standalone = false,
+  onSelectLang,
+  localThreads,
+  onClose,
+  onAdminDispatchedMessage,
+  onAdminOrderStatusChanged,
+}: AdminConsoleModalProps) {
+  const [token, setToken] = useState<string | null>(null);
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [checkingAuth, setCheckingAuth] = useState(false);
+  const [passcodeInput, setPasscodeInput] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+
+  const [langMenuOpen, setLangMenuOpen] = useState(false);
+  const langMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // Console tabs & data
+  const [activeTab, setActiveTab] = useState<AdminTab>('analytics');
+  const [selectedProfileId, setSelectedProfileId] = useState<string>(PROFILES[0].id);
+  const [orders, setOrders] = useState<BackendOrderRecord[]>([]);
+  const [serverThreads, setServerThreads] = useState<Record<string, ChatThread>>({});
+  const [users, setUsers] = useState<AdminUserRecord[]>([]);
+  const [analytics, setAnalytics] = useState<AdminAnalyticsSummary>({
+    totalUsers: 0,
+    validUsers: 0,
+    activeTodayUsers: 0,
+    certifiedUsers: 0,
+    verifiedPhotoUsers: 0,
+    totalPurchases: 0,
+    totalRevenue: 0,
+    pendingVerificationOrders: 0,
+  });
+  const [overrides, setOverrides] = useState<CompanionOverridesMap>({});
+  const [loadingData, setLoadingData] = useState(false);
+
+  // Users filter & notes editor
+  const [userSearch, setUserSearch] = useState('');
+  const [userFilter, setUserFilter] = useState<'all' | 'valid' | 'certified'>('all');
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [savingUserId, setSavingUserId] = useState<string | null>(null);
+
+  // Orders filter
+  const [orderSourceFilter, setOrderSourceFilter] = useState<
+    'all' | 'travel_cart' | 'chat' | 'booking' | 'verify'
+  >('all');
+
+  // Chat composer + identical product order sharing sheet
+  const [replyText, setReplyText] = useState('');
+  const [sendingReply, setSendingReply] = useState(false);
+  const [orderPanelOpen, setOrderPanelOpen] = useState(false);
+  const [orderCat, setOrderCat] = useState<ShareOrderCategory>('restaurant');
+  const [orderMode, setOrderMode] = useState<ShareOrderMode>('split');
+  const [selectedPresetIdx, setSelectedPresetIdx] = useState(0);
+  const [customTitle, setCustomTitle] = useState('');
+  const [customPrice, setCustomPrice] = useState('260');
+  const [orderDateLabel, setOrderDateLabel] = useState('2026-12-24 19:30');
+  const [orderNote, setOrderNote] = useState('');
+
+  // Companion photo upload state
+  const [uploadingPhotoKey, setUploadingPhotoKey] = useState<string | null>(null);
+  const [photoFeedback, setPhotoFeedback] = useState<string>('');
+
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const { sheetStyle, handleProps } = useBottomSheetDrag({ onDismiss: onClose });
+  const isZh = lang === 'zh';
+
+  const selectedProfile =
+    PROFILES.find((p) => p.id === selectedProfileId) ?? PROFILES[0];
+
+  const mergedThread =
+    (serverThreads[selectedProfile.id]?.messages.length ?? 0) >=
+    (localThreads[selectedProfile.id]?.messages.length ?? 0)
+      ? serverThreads[selectedProfile.id] ?? localThreads[selectedProfile.id]
+      : localThreads[selectedProfile.id];
+
+  const messages = mergedThread?.messages ?? [];
+
+  const presets = useMemo<OrderPresetItem[]>(() => {
+    const cityLabel = `${selectedProfile.city}, ${selectedProfile.state}`;
+    if (orderCat === 'restaurant') {
+      return getRestaurantsForCity(selectedProfile.city).map((r) => ({
+        id: r.id,
+        en: r.en,
+        zh: r.zh,
+        descEn: r.descEn,
+        descZh: r.descZh,
+        price: r.price,
+        image: r.image,
+        provider: cityLabel,
+      }));
+    }
+    if (orderCat === 'hotel') {
+      return getHotelsForCity(selectedProfile.city).map((h) => ({
+        id: h.id,
+        en: h.en,
+        zh: h.zh,
+        descEn: h.descEn,
+        descZh: h.descZh,
+        price: h.price,
+        image: h.image,
+        provider: cityLabel,
+      }));
+    }
+    if (orderCat === 'flower') {
+      return TRAVEL_FLOWERS.map((f) => ({
+        id: f.id,
+        en: f.en,
+        zh: f.zh,
+        descEn: f.descEn,
+        descZh: f.descZh,
+        price: f.price,
+        image: f.image,
+        provider: isZh ? f.shopZh : f.shopEn,
+      }));
+    }
+    if (orderCat === 'flight') {
+      return TRAVEL_FLIGHTS.map((fl) => ({
+        id: fl.id,
+        en: fl.en,
+        zh: fl.zh,
+        descEn: fl.descEn,
+        descZh: fl.descZh,
+        price: fl.price,
+        image: fl.image,
+        provider: fl.officialBrand,
+      }));
+    }
+    return TRAVEL_GIFTS.map((g) => ({
+      id: g.id,
+      en: g.en,
+      zh: g.zh,
+      descEn: g.descEn,
+      descZh: g.descZh,
+      price: g.price,
+      image: g.image,
+      provider: g.officialBrand,
+    }));
+  }, [orderCat, selectedProfile.city, selectedProfile.state, isZh]);
+
+  const fetchOverview = useCallback(async (authToken: string) => {
+    setLoadingData(true);
+    try {
+      const res = await fetch('/api/admin/overview', {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (res.status === 401) {
+        setToken(null);
+        return;
+      }
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        orders?: BackendOrderRecord[];
+        threads?: Record<string, ChatThread>;
+        users?: AdminUserRecord[];
+        companionOverrides?: CompanionOverridesMap;
+        analytics?: AdminAnalyticsSummary;
+      };
+      if (Array.isArray(data.orders)) setOrders(data.orders);
+      if (data.threads && typeof data.threads === 'object') setServerThreads(data.threads);
+      if (Array.isArray(data.users)) setUsers(data.users);
+      if (data.analytics) setAnalytics(data.analytics);
+      if (data.companionOverrides) {
+        setOverrides(data.companionOverrides);
+        setCompanionOverrides(data.companionOverrides);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setLoadingData(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    if (token) {
+      void fetchOverview(token);
+      return;
+    }
+    setCheckingAuth(true);
+    setAuthError('');
+    fetch('/api/admin/status')
+      .then((r) => r.json())
+      .then((d: { needsSetup?: boolean }) => {
+        setNeedsSetup(Boolean(d.needsSetup));
+      })
+      .catch(() => {
+        setNeedsSetup(false);
+      })
+      .finally(() => setCheckingAuth(false));
+  }, [open, token, fetchOverview]);
+
+  useEffect(() => {
+    const preset = presets[selectedPresetIdx] ?? presets[0];
+    if (preset) {
+      setCustomTitle(isZh ? preset.zh : preset.en);
+      setCustomPrice(String(preset.price));
+    }
+  }, [presets, selectedPresetIdx, isZh]);
+
+  useEffect(() => {
+    if (chatScrollRef.current) {
+      chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+    }
+  }, [messages.length, selectedProfileId, activeTab]);
+
+  useEffect(() => {
+    if (!langMenuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (langMenuRef.current && !langMenuRef.current.contains(e.target as Node)) {
+        setLangMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [langMenuOpen]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (langMenuOpen) {
+          setLangMenuOpen(false);
+        } else {
+          onClose();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, langMenuOpen, onClose]);
+
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    return users.filter((u) => {
+      if (userFilter === 'valid' && !u.isValidUser) return false;
+      if (userFilter === 'certified' && !u.isCertifiedMember) return false;
+      if (!q) return true;
+      return (
+        u.name.toLowerCase().includes(q) ||
+        u.userId.toLowerCase().includes(q) ||
+        (u.telegramHandle || '').toLowerCase().includes(q) ||
+        (u.email || '').toLowerCase().includes(q) ||
+        (u.city || '').toLowerCase().includes(q)
+      );
+    });
+  }, [users, userSearch, userFilter]);
+
+  const filteredOrders = useMemo(() => {
+    return orders.filter((o) => {
+      if (orderSourceFilter === 'all') return true;
+      if (orderSourceFilter === 'verify') {
+        return o.status === 'verification_required' || o.status === 'pending';
+      }
+      return (o.source ?? 'chat') === orderSourceFilter;
+    });
+  }, [orders, orderSourceFilter]);
+
+  if (!open) return null;
+
+  const activeLangMeta =
+    SUPPORTED_LANGUAGES.find((item) => item.code === lang) ?? SUPPORTED_LANGUAGES[0];
+
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = passcodeInput.trim();
+    if (cleaned.length < 4) {
+      setAuthError(
+        pickLang(lang, {
+          en: 'Please enter at least 4 characters',
+          zh: '请输入至少 4 位管理密码',
+          ko: '최소 4자 이상 입력하세요',
+          ja: '4文字以上で入力してください',
+          fr: 'Veuillez saisir au moins 4 caractères',
+        })
+      );
+      return;
+    }
+    setAuthSubmitting(true);
+    setAuthError('');
+    try {
+      const endpoint = needsSetup ? '/api/admin/setup' : '/api/admin/login';
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passcode: cleaned }),
+      });
+      const data = (await res.json()) as { token?: string; error?: string };
+      if (!res.ok || !data.token) {
+        setAuthError(data.error || (isZh ? '验证失败，请检查密码' : 'Authentication failed'));
+        return;
+      }
+      setToken(data.token);
+      setNeedsSetup(false);
+      setPasscodeInput('');
+      void fetchOverview(data.token);
+    } catch {
+      setAuthError(isZh ? '连接服务器失败' : 'Unable to reach server');
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleToggleUserCertified = async (u: AdminUserRecord) => {
+    if (!token) return;
+    setSavingUserId(u.userId);
+    try {
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(u.userId)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ isCertifiedMember: !u.isCertifiedMember }),
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { user: AdminUserRecord };
+      setUsers((prev) => prev.map((x) => (x.userId === u.userId ? data.user : x)));
+      void fetchOverview(token);
+    } finally {
+      setSavingUserId(null);
+    }
+  };
+
+  const handleSaveUserNote = async (u: AdminUserRecord) => {
+    if (!token) return;
+    setSavingUserId(u.userId);
+    try {
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(u.userId)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ notes: noteDraft }),
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { user: AdminUserRecord };
+      setUsers((prev) => prev.map((x) => (x.userId === u.userId ? data.user : x)));
+      setEditingNoteId(null);
+    } finally {
+      setSavingUserId(null);
+    }
+  };
+
+  const handleSendTextReply = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token || !replyText.trim() || sendingReply) return;
+    setSendingReply(true);
+    try {
+      const res = await fetch('/api/admin/reply', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          profileId: selectedProfile.id,
+          profileName: selectedProfile.name,
+          text: replyText.trim(),
+        }),
+      });
+      if (res.status === 401) {
+        setToken(null);
+        return;
+      }
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        message: ChatMessage;
+        thread: ChatThread;
+      };
+      setReplyText('');
+      setServerThreads((prev) => ({ ...prev, [selectedProfile.id]: data.thread }));
+      onAdminDispatchedMessage(selectedProfile, data.thread, data.message);
+    } finally {
+      setSendingReply(false);
+    }
+  };
+
+  const handlePushCompanionOrder = async (overrideOrder?: BackendOrderRecord) => {
+    if (!token || sendingReply) return;
+    const preset = presets[selectedPresetIdx] ?? presets[0];
+
+    const targetProfile = overrideOrder
+      ? PROFILES.find((p) => p.id === overrideOrder.profileId) ?? selectedProfile
+      : selectedProfile;
+
+    const category = overrideOrder ? overrideOrder.category : orderCat;
+    const mode = overrideOrder ? overrideOrder.mode : orderMode;
+    const titleEnVal = overrideOrder
+      ? overrideOrder.titleEn
+      : preset
+        ? preset.en
+        : customTitle.trim() || 'Chef’s Tasting Dinner for Two';
+    const titleZhVal = overrideOrder
+      ? overrideOrder.titleZh
+      : customTitle.trim() || preset?.zh || '主厨双人品鉴晚餐';
+    const origPrice = overrideOrder
+      ? overrideOrder.originalPrice
+      : Math.max(20, Math.round(Number(customPrice) || preset?.price || 240));
+    const noteVal = overrideOrder
+      ? overrideOrder.note ||
+        (isZh
+          ? `为你同步这份商品订单分享「${titleZhVal}」，平台享 8 折！`
+          : `Sharing "${titleEnVal}" with 20% platform savings!`)
+      : orderNote.trim() ||
+        replyText.trim() ||
+        (mode === 'split'
+          ? isZh
+            ? `我选了这家「${titleZhVal}」，平台 8 折，我们一起买单去体验一下好不好？`
+            : `I picked "${titleEnVal}" at 20% OFF — want to split the bill together?`
+          : isZh
+            ? `这份「${titleZhVal}」送给你，希望你喜欢～`
+            : `A little gift for you: "${titleEnVal}"!`);
+
+    setSendingReply(true);
+    try {
+      const res = await fetch('/api/admin/reply', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          profileId: targetProfile.id,
+          profileName: targetProfile.name,
+          text: noteVal,
+          order: {
+            category,
+            mode,
+            titleEn: titleEnVal,
+            titleZh: titleZhVal,
+            subtitleEn: overrideOrder?.subtitleEn || preset?.descEn || `${targetProfile.city} Curated Selection`,
+            subtitleZh: overrideOrder?.subtitleZh || preset?.descZh || `${targetProfile.city} 精选商户`,
+            city: overrideOrder?.city || `${targetProfile.city}, ${targetProfile.state}`,
+            dateLabel: overrideOrder?.dateLabel || orderDateLabel.trim() || '2026-12-24 19:30',
+            originalPrice: origPrice,
+            provider: overrideOrder?.provider || preset?.provider || `${targetProfile.city} Official`,
+            image: overrideOrder?.image || preset?.image,
+            note: noteVal,
+          },
+        }),
+      });
+      if (res.status === 401) {
+        setToken(null);
+        return;
+      }
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        message: ChatMessage;
+        order?: BackendOrderRecord;
+        thread: ChatThread;
+      };
+      setReplyText('');
+      setOrderNote('');
+      setOrderPanelOpen(false);
+      setSelectedProfileId(targetProfile.id);
+      setActiveTab('chat');
+      setServerThreads((prev) => ({ ...prev, [targetProfile.id]: data.thread }));
+      if (data.order) {
+        setOrders((prev) => [data.order!, ...prev.filter((o) => o.orderId !== data.order!.orderId)]);
+      }
+      onAdminDispatchedMessage(targetProfile, data.thread, data.message);
+    } finally {
+      setSendingReply(false);
+    }
+  };
+
+  const handleUpdateOrderStatus = async (order: BackendOrderRecord, nextStatus: ShareOrderStatus) => {
+    if (!token) return;
+    const res = await fetch(`/api/admin/orders/${encodeURIComponent(order.orderId)}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ status: nextStatus }),
+    });
+    if (res.status === 401) {
+      setToken(null);
+      return;
+    }
+    if (!res.ok) return;
+    setOrders((prev) =>
+      prev.map((o) => (o.orderId === order.orderId ? { ...o, status: nextStatus } : o))
+    );
+    onAdminOrderStatusChanged(order.profileId, order.orderId, nextStatus);
+  };
+
+  const handleCompanionPhotoUpload = async (
+    profileId: string,
+    target: 'avatar' | 'gallery',
+    file: File | null
+  ) => {
+    if (!token || !file) return;
+    const opKey = `${profileId}-${target}`;
+    setUploadingPhotoKey(opKey);
+    setPhotoFeedback('');
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file, 1200);
+      const res = await fetch(`/api/admin/companions/${encodeURIComponent(profileId)}/photo`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ dataUrl, target }),
+      });
+      const data = (await res.json()) as {
+        overrides?: CompanionOverridesMap;
+        error?: string;
+      };
+      if (!res.ok || !data.overrides) {
+        setPhotoFeedback(data.error || (isZh ? '上传失败，请重试' : 'Upload failed'));
+        return;
+      }
+      setOverrides(data.overrides);
+      setCompanionOverrides(data.overrides);
+      setPhotoFeedback(
+        isZh
+          ? `已更新照片并同步至前台全站展示`
+          : `Photo uploaded and synced live across the site`
+      );
+    } catch {
+      setPhotoFeedback(isZh ? '上传处理失败' : 'Failed to process image');
+    } finally {
+      setUploadingPhotoKey(null);
+    }
+  };
+
+  const handleResetCompanionPhoto = async (profileId: string, galleryUrl?: string) => {
+    if (!token) return;
+    const opKey = `${profileId}-reset`;
+    setUploadingPhotoKey(opKey);
+    try {
+      const qs = galleryUrl ? `?galleryUrl=${encodeURIComponent(galleryUrl)}` : '';
+      const res = await fetch(`/api/admin/companions/${encodeURIComponent(profileId)}/photo${qs}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { overrides?: CompanionOverridesMap };
+      if (data.overrides) {
+        setOverrides(data.overrides);
+        setCompanionOverrides(data.overrides);
+      }
+    } finally {
+      setUploadingPhotoKey(null);
+    }
+  };
+
+  const statusBadge = (status: ShareOrderStatus) => {
+    const map: Record<ShareOrderStatus, { zh: string; en: string; cls: string }> = {
+      pending: { zh: '待确认', en: 'Pending', cls: 'bg-[#FEF3C7] text-[#92400E]' },
+      verification_required: {
+        zh: '需会员验证',
+        en: 'Verify Required',
+        cls: 'bg-[#FEF3C7] text-[#B45309]',
+      },
+      accepted_split: {
+        zh: '已同意一起买单',
+        en: 'Agreed AA',
+        cls: 'bg-[#D1FAE5] text-[#065F46]',
+      },
+      accepted_full: { zh: '全额买单', en: 'Covered Full', cls: 'bg-[#E0F2FE] text-[#075985]' },
+      confirmed: { zh: '客服已确认', en: 'Confirmed', cls: 'bg-[#EDE9FE] text-[#5B21B6]' },
+      paid: { zh: '已支付完成', en: 'Paid', cls: 'bg-[#10B981] text-white' },
+    };
+    const item = map[status] ?? map.pending;
+    return (
+      <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${item.cls}`}>
+        {isZh ? item.zh : item.en}
+      </span>
+    );
+  };
+
+  const activePreset = presets[selectedPresetIdx] ?? presets[0];
+
+  const consoleShell = (
+    <div
+      onClick={(e) => e.stopPropagation()}
+      style={standalone ? undefined : sheetStyle}
+      className={
+        standalone
+          ? 'w-full h-dvh bg-[#F8F7F4] overflow-hidden flex flex-col'
+          : 'w-full sm:max-w-[1160px] h-[95dvh] sm:h-[92dvh] max-h-[920px] bg-[#F8F7F4] rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col border border-[#E6E1D8] animate-sheet-up'
+      }
+    >
+      {/* Top Header */}
+      <div
+        {...(standalone ? {} : handleProps)}
+        className={`bg-[#171614] text-white px-4 sm:px-6 ${
+          standalone ? 'py-3.5' : 'pt-2 pb-3.5 cursor-grab active:cursor-grabbing select-none'
+        } shrink-0`}
+      >
+        {!standalone && (
+          <div className="flex flex-col items-center mb-2">
+            <span className="w-12 h-1.5 rounded-full bg-white/30" />
+            <span className="mt-1 text-[10px] text-white/45">
+              {isZh ? '向下滑动可隐藏管理后台' : 'Swipe down to hide backend console'}
+            </span>
+          </div>
+        )}
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-8.5 h-8.5 rounded-xl bg-[#8A7452]/25 border border-[#C5AE87]/40 flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-4.5 h-4.5 text-[#E5D4B3]" />
+            </span>
+            <div className="min-w-0">
+              <h3 className="text-[16px] sm:text-[18px] font-semibold tracking-tight truncate">
+                {pickLang(lang, {
+                  en: 'City Life · Operations & Concierge Backend',
+                  zh: '同城生活 · 运营与礼宾管理后台',
+                  ko: 'City Life · 운영 및 컨시어지 백엔드',
+                  ja: 'City Life · 運営・コンシェルジュ管理',
+                  fr: 'City Life · Console Opérations & Conciergerie',
+                })}
+              </h3>
+              <p className="text-[11.5px] text-white/60 truncate">
+                {pickLang(lang, {
+                  en: 'Valid user analytics, purchase ledger, companion photo uploads & live chat order sharing',
+                  zh: '有效用户统计、用户资料、商品购买记录、聊天同款订单分享与人物照片上传',
+                  ko: '유효 사용자 통계, 프로필, 상품 구매 기록, 채팅 상품 공유 및 사진 업로드',
+                  ja: '有効ユーザー統計・プロフィール・購入履歴・チャット商品共有・写真アップロード',
+                  fr: 'Statistiques utilisateurs valides, achats, chat et import photo des profils',
+                })}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {onSelectLang && (
+              <div ref={langMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setLangMenuOpen((v) => !v)}
+                  className="h-8.5 px-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-[12px] font-medium text-white inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Globe className="w-3.5 h-3.5 text-[#E5D4B3]" />
+                  <span>{activeLangMeta.short}</span>
+                  <ChevronDown className="w-3 h-3" />
+                </button>
+                {langMenuOpen && (
+                  <div
+                    role="listbox"
+                    className="absolute right-0 mt-1.5 w-36 rounded-xl bg-white border border-[#E6E1D8] shadow-xl py-1 z-50 text-[#171614]"
+                  >
+                    {SUPPORTED_LANGUAGES.map((opt) => (
+                      <button
+                        key={opt.code}
+                        type="button"
+                        onClick={() => {
+                          onSelectLang(opt.code);
+                          setLangMenuOpen(false);
+                        }}
+                        className={`w-full px-3 py-1.5 text-left text-[12.5px] flex items-center justify-between hover:bg-[#F4EFE6] cursor-pointer ${
+                          opt.code === lang ? 'font-semibold text-[#171614]' : 'text-[#4D4943]'
+                        }`}
+                      >
+                        <span>{opt.label}</span>
+                        {opt.code === lang && <Check className="w-3.5 h-3.5 text-[#8A7452]" />}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            {token && (
+              <button
+                type="button"
+                disabled={loadingData}
+                onClick={() => void fetchOverview(token)}
+                className="h-8.5 px-3 rounded-lg bg-white/10 hover:bg-white/20 text-[12px] font-medium text-white inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">{isZh ? '刷新同步' : 'Sync'}</span>
+              </button>
+            )}
+            {standalone ? (
+              <a
+                href="/"
+                className="h-8.5 px-3 rounded-lg border border-white/20 hover:bg-white/10 text-[12px] font-medium text-white/85 inline-flex items-center whitespace-nowrap"
+              >
+                {isZh ? '打开前台' : 'Public Site'}
+              </a>
+            ) : (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close admin console"
+                className="w-8.5 h-8.5 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/80 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Auth Gate */}
+      {!token ? (
+        <div className="flex-1 flex items-center justify-center p-6">
+          <div className="w-full max-w-[400px] bg-white rounded-2xl border border-[#E6E1D8] p-6 shadow-sm space-y-4">
+            <div className="w-11 h-11 rounded-xl bg-[#F4EFE6] border border-[#8A7452]/30 flex items-center justify-center text-[#8A7452]">
+              <KeyRound className="w-5 h-5" />
+            </div>
+            <div>
+              <h4 className="text-[18px] font-semibold text-[#171614]">
+                {needsSetup
+                  ? isZh
+                    ? '首次设置后台管理密码'
+                    : 'Set Initial Admin Passcode'
+                  : isZh
+                    ? '登录管理后台'
+                    : 'Unlock Admin Backend'}
+              </h4>
+              <p className="mt-1 text-[13px] text-[#5C564E] leading-relaxed">
+                {needsSetup
+                  ? isZh
+                    ? '请设置一个不少于 4 位的管理员密码（服务器加密保存），即可进入后台统计、订单与照片上传系统。'
+                    : 'Create a 4+ character passcode (hashed on the server) to claim and open the backend console.'
+                  : isZh
+                    ? '请输入管理员密码以进入用户统计、购买记录、聊天分享与照片管理。'
+                    : 'Enter your admin passcode to access analytics, orders, live chats & media uploads.'}
+              </p>
+            </div>
+
+            {checkingAuth ? (
+              <div className="py-4 flex items-center justify-center gap-2 text-[13px] text-[#7C766D]">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>{isZh ? '正在校验后台状态…' : 'Checking backend status…'}</span>
+              </div>
+            ) : (
+              <form onSubmit={handleAuthSubmit} className="space-y-3">
+                <input
+                  type="password"
+                  autoFocus
+                  value={passcodeInput}
+                  onChange={(e) => setPasscodeInput(e.target.value)}
+                  placeholder={
+                    needsSetup
+                      ? isZh
+                        ? '设置后台密码（至少 4 位）'
+                        : 'Choose admin passcode (4+ chars)'
+                      : isZh
+                        ? '输入后台管理密码'
+                        : 'Enter admin passcode'
+                  }
+                  className="w-full h-11 px-4 rounded-xl border border-[#D7D1C6] bg-[#F8F7F4] text-[14px] text-[#171614] focus:outline-none focus:border-[#171614]"
+                />
+                {authError && (
+                  <p className="text-[12.5px] font-medium text-[#DC2626]">{authError}</p>
+                )}
+                <button
+                  type="submit"
+                  disabled={authSubmitting}
+                  className="w-full h-11 rounded-xl bg-[#171614] hover:bg-[#2E2C28] text-white text-[14px] font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                >
+                  {authSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>
+                    {needsSetup
+                      ? isZh
+                        ? '完成设置并进入后台'
+                        : 'Save & Enter Console'
+                      : isZh
+                        ? '进入管理后台'
+                        : 'Unlock Console'}
+                  </span>
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* 4-Module Navigation Bar */}
+          <div className="px-4 sm:px-6 py-2.5 bg-white border-b border-[#E6E1D8] flex items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveTab('analytics')}
+              className={`h-9 px-3.5 rounded-xl text-[13px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                activeTab === 'analytics'
+                  ? 'bg-[#171614] text-white'
+                  : 'bg-[#F4EFE6] text-[#4D4943] hover:text-[#171614]'
+              }`}
+            >
+              <BarChart3 className="w-4 h-4" />
+              <span>{isZh ? '用户统计与资料' : 'Users & Analytics'}</span>
+              <span className="px-1.5 py-0.5 rounded-md bg-[#059669] text-white font-mono-tabular text-[11px]">
+                {analytics.validUsers}/{analytics.totalUsers}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('orders')}
+              className={`h-9 px-3.5 rounded-xl text-[13px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                activeTab === 'orders'
+                  ? 'bg-[#171614] text-white'
+                  : 'bg-[#F4EFE6] text-[#4D4943] hover:text-[#171614]'
+              }`}
+            >
+              <ShoppingBag className="w-4 h-4" />
+              <span>{isZh ? '商品购买记录' : 'Purchase Records'}</span>
+              <span className="px-1.5 py-0.5 rounded-md bg-[#8A7452] text-white font-mono-tabular text-[11px]">
+                {orders.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('chat')}
+              className={`h-9 px-3.5 rounded-xl text-[13px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                activeTab === 'chat'
+                  ? 'bg-[#171614] text-white'
+                  : 'bg-[#F4EFE6] text-[#4D4943] hover:text-[#171614]'
+              }`}
+            >
+              <MessageSquare className="w-4 h-4" />
+              <span>{isZh ? '聊天窗 · 商品订单分享' : 'Live Chat & Share'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('companions')}
+              className={`h-9 px-3.5 rounded-xl text-[13px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                activeTab === 'companions'
+                  ? 'bg-[#171614] text-white'
+                  : 'bg-[#F4EFE6] text-[#4D4943] hover:text-[#171614]'
+              }`}
+            >
+              <Camera className="w-4 h-4" />
+              <span>{isZh ? '人物照片上传' : 'Companion Photos'}</span>
+              <span className="px-1.5 py-0.5 rounded-md bg-[#171614]/15 text-current font-mono-tabular text-[11px]">
+                {Object.keys(overrides).length}/{PROFILES.length}
+              </span>
+            </button>
+          </div>
+
+          {/* TAB 1: USER ANALYTICS, VALID USERS & PROFILE DIRECTORY */}
+          {activeTab === 'analytics' && (
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-5">
+              {/* Top KPI Metrics */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="p-4 rounded-2xl bg-white border border-[#E6E1D8]">
+                  <p className="text-[11.5px] font-medium text-[#7C766D]">
+                    {isZh ? '总访问统计用户' : 'Total Tracked Users'}
+                  </p>
+                  <p className="mt-1 font-mono-tabular text-[26px] font-bold text-[#171614]">
+                    {analytics.totalUsers}
+                  </p>
+                  <p className="mt-1 text-[11px] text-[#059669] font-medium">
+                    {isZh
+                      ? `24h 活跃 ${analytics.activeTodayUsers} 人`
+                      : `${analytics.activeTodayUsers} active in 24h`}
+                  </p>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-white border border-[#059669]/35">
+                  <p className="text-[11.5px] font-medium text-[#065F46]">
+                    {isZh ? '有效统计用户 (高质量)' : 'Valid Engaged Users'}
+                  </p>
+                  <p className="mt-1 font-mono-tabular text-[26px] font-bold text-[#059669]">
+                    {analytics.validUsers}
+                  </p>
+                  <p className="mt-1 text-[11px] text-[#5C564E]">
+                    {isZh
+                      ? '已绑定账号/拍照核验/下单或深度互动'
+                      : 'Bound account, photo-verified, ordered or 2+ msgs'}
+                  </p>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-white border border-[#E6E1D8]">
+                  <p className="text-[11.5px] font-medium text-[#7C766D]">
+                    {isZh ? '认证会员 / 已拍照' : 'Certified / Photo Verified'}
+                  </p>
+                  <p className="mt-1 font-mono-tabular text-[26px] font-bold text-[#8A7452]">
+                    {analytics.certifiedUsers}{' '}
+                    <span className="text-[16px] font-normal text-[#7C766D]">
+                      / {analytics.verifiedPhotoUsers}
+                    </span>
+                  </p>
+                  <p className="mt-1 text-[11px] text-[#5C564E]">
+                    {isZh ? '可在下方一键开通或取消认证' : 'Toggle member tier directly below'}
+                  </p>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-white border border-[#E6E1D8]">
+                  <p className="text-[11.5px] font-medium text-[#7C766D]">
+                    {isZh ? '累计商品订单 / 成交额' : 'Purchases / Gross Value'}
+                  </p>
+                  <p className="mt-1 font-mono-tabular text-[26px] font-bold text-[#171614]">
+                    {analytics.totalPurchases}{' '}
+                    <span className="text-[16px] font-semibold text-[#8A7452]">
+                      · ${analytics.totalRevenue.toLocaleString()}
+                    </span>
+                  </p>
+                  <p className="mt-1 text-[11px] text-[#B45309]">
+                    {isZh
+                      ? `待验证/待确认 ${analytics.pendingVerificationOrders} 笔`
+                      : `${analytics.pendingVerificationOrders} awaiting verification`}
+                  </p>
+                </div>
+              </div>
+
+              {/* Filter & Search Toolbar */}
+              <div className="p-3.5 rounded-2xl bg-white border border-[#E6E1D8] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: 'all', label: isZh ? `全部用户 (${users.length})` : `All (${users.length})` },
+                      {
+                        id: 'valid',
+                        label: isZh
+                          ? `有效用户 (${analytics.validUsers})`
+                          : `Valid Only (${analytics.validUsers})`,
+                      },
+                      {
+                        id: 'certified',
+                        label: isZh
+                          ? `认证会员 (${analytics.certifiedUsers})`
+                          : `Certified (${analytics.certifiedUsers})`,
+                      },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setUserFilter(f.id)}
+                      className={`h-8 px-3 rounded-lg text-[12px] font-semibold cursor-pointer ${
+                        userFilter === f.id
+                          ? 'bg-[#171614] text-white'
+                          : 'bg-[#F4EFE6] text-[#4D4943] hover:text-[#171614]'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="relative w-full sm:w-64">
+                  <Search className="w-3.5 h-3.5 text-[#7C766D] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    placeholder={isZh ? '搜索昵称、Telegram、邮箱、城市…' : 'Search name, Telegram, city…'}
+                    className="w-full h-9 pl-8 pr-3 rounded-xl border border-[#D7D1C6] bg-[#F8F7F4] text-[12.5px] text-[#171614] focus:outline-none focus:border-[#171614]"
+                  />
+                </div>
+              </div>
+
+              {/* User Profiles List */}
+              {filteredUsers.length === 0 ? (
+                <div className="p-10 rounded-2xl bg-white border border-dashed border-[#D7D1C6] text-center space-y-2">
+                  <Users className="w-8 h-8 text-[#C5AE87] mx-auto" />
+                  <p className="text-[14px] text-[#5C564E]">
+                    {isZh
+                      ? '暂无符合条件的用户记录。用户访问前台、验证拍照、聊天或下单后会自动统计进入此列表。'
+                      : 'No tracked users match this filter yet. Public visitors, logins, chats & purchases sync automatically.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+                  {filteredUsers.map((u) => (
+                    <div
+                      key={u.userId}
+                      className="p-4 rounded-2xl bg-white border border-[#E6E1D8] space-y-3"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-11 h-11 rounded-full bg-[#171614] text-[#E5D4B3] font-display text-[18px] font-semibold flex items-center justify-center shrink-0">
+                            {u.name.charAt(0).toUpperCase()}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[14.5px] font-semibold text-[#171614] truncate">
+                                {u.name}
+                              </span>
+                              {u.isValidUser && (
+                                <span className="px-1.5 py-0.5 rounded bg-[#D1FAE5] text-[#065F46] text-[10px] font-bold">
+                                  {isZh ? '有效用户' : 'VALID'}
+                                </span>
+                              )}
+                              {u.isCertifiedMember ? (
+                                <span className="px-1.5 py-0.5 rounded bg-[#171614] text-[#E5D4B3] text-[10px] font-bold">
+                                  {isZh ? '认证会员' : 'CERTIFIED'}
+                                </span>
+                              ) : (
+                                <span className="px-1.5 py-0.5 rounded bg-[#FEF3C7] text-[#92400E] text-[10px] font-semibold">
+                                  {isZh ? '未认证' : 'UNVERIFIED'}
+                                </span>
+                              )}
+                              {u.isPhotoVerified && (
+                                <span className="px-1.5 py-0.5 rounded bg-[#E0F2FE] text-[#075985] text-[10px] font-semibold">
+                                  {isZh ? '已拍照核验' : 'Photo OK'}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11.5px] text-[#7C766D] font-mono-tabular truncate mt-0.5">
+                              ID: {u.userId}
+                              {u.telegramHandle ? ` · TG: ${u.telegramHandle}` : ''}
+                              {u.email && u.email !== u.telegramHandle ? ` · ${u.email}` : ''}
+                            </p>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={savingUserId === u.userId}
+                          onClick={() => void handleToggleUserCertified(u)}
+                          className={`h-8 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
+                            u.isCertifiedMember
+                              ? 'border border-[#D7D1C6] bg-[#F8F7F4] text-[#4D4943] hover:border-[#171614]'
+                              : 'bg-[#059669] hover:bg-[#047857] text-white'
+                          }`}
+                        >
+                          <UserCheck className="w-3.5 h-3.5" />
+                          <span>
+                            {u.isCertifiedMember
+                              ? isZh
+                                ? '取消认证'
+                                : 'Revoke'
+                              : isZh
+                                ? '开通认证会员'
+                                : 'Grant VIP'}
+                          </span>
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-4 gap-2 p-2.5 rounded-xl bg-[#F8F7F4] text-center">
+                        <div>
+                          <span className="block text-[10px] text-[#7C766D]">
+                            {isZh ? '消息数' : 'Msgs'}
+                          </span>
+                          <span className="font-mono-tabular text-[13px] font-bold text-[#171614]">
+                            {u.messagesSent}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] text-[#7C766D]">
+                            {isZh ? '订单数' : 'Orders'}
+                          </span>
+                          <span className="font-mono-tabular text-[13px] font-bold text-[#171614]">
+                            {u.ordersCount}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] text-[#7C766D]">
+                            {isZh ? '消费总额' : 'Spent'}
+                          </span>
+                          <span className="font-mono-tabular text-[13px] font-bold text-[#8A7452]">
+                            ${u.totalSpent}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] text-[#7C766D]">
+                            {isZh ? '最近活跃' : 'Last Seen'}
+                          </span>
+                          <span className="font-mono-tabular text-[11px] font-medium text-[#4D4943]">
+                            {formatShortDateTime(u.lastActiveAt)}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Concierge Profile Notes */}
+                      {editingNoteId === u.userId ? (
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={noteDraft}
+                            onChange={(e) => setNoteDraft(e.target.value)}
+                            placeholder={isZh ? '填写用户偏好或客服对接备注…' : 'Add concierge note…'}
+                            className="flex-1 h-8 px-2.5 rounded-lg border border-[#D7D1C6] bg-[#F8F7F4] text-[12px] text-[#171614]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handleSaveUserNote(u)}
+                            className="h-8 px-3 rounded-lg bg-[#171614] text-white text-[11.5px] font-semibold cursor-pointer"
+                          >
+                            {isZh ? '保存' : 'Save'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingNoteId(null)}
+                            className="h-8 px-2.5 rounded-lg border border-[#E6E1D8] text-[11.5px] text-[#5C564E] cursor-pointer"
+                          >
+                            {isZh ? '取消' : 'Cancel'}
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center justify-between gap-2 text-[12px]">
+                          <p className="text-[#5C564E] truncate">
+                            <span className="text-[#8A7452] font-medium">
+                              {isZh ? '资料备注：' : 'Note: '}
+                            </span>
+                            {u.notes || (u.city ? `${u.city} (${u.lang || 'en'})` : isZh ? '暂无备注' : 'None')}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingNoteId(u.userId);
+                              setNoteDraft(u.notes || '');
+                            }}
+                            className="text-[11.5px] font-semibold text-[#171614] hover:text-[#8A7452] shrink-0 cursor-pointer"
+                          >
+                            {isZh ? '编辑资料备注' : 'Edit Note'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 2: PRODUCT PURCHASE & ORDER RECORDS */}
+          {activeTab === 'orders' && (
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="p-3.5 rounded-xl bg-white border border-[#E6E1D8]">
+                  <p className="text-[11.5px] text-[#7C766D]">{isZh ? '全部购买记录' : 'All Purchases'}</p>
+                  <p className="mt-1 font-mono-tabular text-[22px] font-bold text-[#171614]">
+                    {orders.length}
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-xl bg-white border border-[#E6E1D8]">
+                  <p className="text-[11.5px] text-[#7C766D]">{isZh ? '行程商城商品单' : 'Travel Store Orders'}</p>
+                  <p className="mt-1 font-mono-tabular text-[22px] font-bold text-[#8A7452]">
+                    {orders.filter((o) => o.source === 'travel_cart').length}
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-xl bg-white border border-[#E6E1D8]">
+                  <p className="text-[11.5px] text-[#7C766D]">{isZh ? '聊天赠送/AA买单' : 'Chat Orders'}</p>
+                  <p className="mt-1 font-mono-tabular text-[22px] font-bold text-[#059669]">
+                    {orders.filter((o) => !o.source || o.source === 'chat').length}
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-xl bg-white border border-[#E6E1D8]">
+                  <p className="text-[11.5px] text-[#7C766D]">{isZh ? '需会员验证/待处理' : 'Verify Required'}</p>
+                  <p className="mt-1 font-mono-tabular text-[22px] font-bold text-[#B45309]">
+                    {
+                      orders.filter(
+                        (o) => o.status === 'verification_required' || o.status === 'pending'
+                      ).length
+                    }
+                  </p>
+                </div>
+              </div>
+
+              {/* Filter Chips */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: 'all', label: isZh ? '全部记录' : 'All' },
+                    { id: 'travel_cart', label: isZh ? '旅行商城购买' : 'Store Cart' },
+                    { id: 'chat', label: isZh ? '聊天窗订单' : 'Chat Orders' },
+                    { id: 'booking', label: isZh ? '预约协调单' : 'Bookings' },
+                    { id: 'verify', label: isZh ? '待验证 / 待确认' : 'Needs Verify' },
+                  ] as const
+                ).map((chip) => (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => setOrderSourceFilter(chip.id)}
+                    className={`h-8 px-3 rounded-lg text-[12px] font-semibold cursor-pointer ${
+                      orderSourceFilter === chip.id
+                        ? 'bg-[#171614] text-white'
+                        : 'bg-white border border-[#E6E1D8] text-[#4D4943] hover:border-[#171614]'
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+
+              {filteredOrders.length === 0 ? (
+                <div className="p-10 rounded-2xl bg-white border border-dashed border-[#D7D1C6] text-center space-y-2">
+                  <ReceiptText className="w-8 h-8 text-[#C5AE87] mx-auto" />
+                  <p className="text-[14px] font-medium text-[#4D4943]">
+                    {isZh
+                      ? '暂无商品购买记录。用户在旅行行程选购付款、聊天窗赠送或提交预约后，都会实时记录在此。'
+                      : 'No purchase records match this filter yet.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {filteredOrders.map((order) => (
+                    <div
+                      key={order.orderId}
+                      className="p-4 rounded-2xl bg-white border border-[#E6E1D8] flex flex-col md:flex-row md:items-center justify-between gap-3.5"
+                    >
+                      <div className="flex items-start gap-3 min-w-0">
+                        {order.image && (
+                          <img
+                            src={order.image}
+                            alt={isZh ? order.titleZh : order.titleEn}
+                            referrerPolicy="no-referrer"
+                            className="w-16 h-16 rounded-xl object-cover border border-[#E6E1D8] shrink-0"
+                          />
+                        )}
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono-tabular text-[12px] font-bold text-[#171614]">
+                              {order.orderNo}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-md bg-[#F4EFE6] text-[#8A7452] text-[10.5px] font-semibold">
+                              {order.source === 'travel_cart'
+                                ? isZh
+                                  ? '商城选购单'
+                                  : 'Store Purchase'
+                                : order.source === 'booking'
+                                  ? isZh
+                                    ? '预约单'
+                                    : 'Booking'
+                                  : order.initiatedBy === 'companion'
+                                    ? isZh
+                                      ? `女方 (${order.profileName}) 发起`
+                                      : `From ${order.profileName}`
+                                    : isZh
+                                      ? `聊天下单 · ${order.profileName}`
+                                      : `Chat · ${order.profileName}`}
+                            </span>
+                            {statusBadge(order.status)}
+                          </div>
+                          <p className="text-[15px] font-semibold text-[#171614] truncate">
+                            {isZh ? order.titleZh : order.titleEn}
+                          </p>
+                          {(order.itemsSummary || order.subtitleZh || order.subtitleEn) && (
+                            <p className="text-[12px] text-[#5C564E] line-clamp-1">
+                              {order.itemsSummary || (isZh ? order.subtitleZh : order.subtitleEn)}
+                            </p>
+                          )}
+                          <p className="text-[12px] text-[#5C564E] font-mono-tabular">
+                            {order.city} · {order.dateLabel} ·{' '}
+                            <span className="line-through text-[#8D867B]">${order.originalPrice}</span>{' '}
+                            <strong className="text-[#8A7452]">${order.discountedPrice}</strong>
+                            {order.userTelegram ? ` · TG: ${order.userTelegram}` : ''}
+                            {order.userId ? ` · ID: ${order.userId}` : ''}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void handlePushCompanionOrder(order)}
+                          className="h-8.5 px-3 rounded-lg bg-[#171614] hover:bg-[#2E2C28] text-white text-[12px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Send className="w-3.5 h-3.5 text-[#E5D4B3]" />
+                          <span>{isZh ? '分享到聊天窗' : 'Share in Chat'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleUpdateOrderStatus(order, 'confirmed')}
+                          className="h-8.5 px-3 rounded-lg border border-[#D7D1C6] hover:border-[#171614] text-[12px] font-semibold text-[#171614] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5 text-[#8A7452]" />
+                          <span>{isZh ? '确认接单' : 'Confirm'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleUpdateOrderStatus(order, 'paid')}
+                          className="h-8.5 px-3 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[12px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>{isZh ? '标记已支付' : 'Paid'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: LIVE BACKEND CHAT CONSOLE WITH IDENTICAL PRODUCT ORDER SHARING */}
+          {activeTab === 'chat' && (
+            <div className="flex-1 min-h-0 flex flex-col md:grid md:grid-cols-12 overflow-hidden">
+              {/* Left Companion Switcher */}
+              <div className="md:col-span-4 border-b md:border-b-0 md:border-r border-[#E6E1D8] bg-white flex md:flex-col overflow-x-auto md:overflow-y-auto shrink-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {PROFILES.map((p) => {
+                  const active = p.id === selectedProfile.id;
+                  const thread = serverThreads[p.id] ?? localThreads[p.id];
+                  const msgCount = thread?.messages.length ?? 0;
+                  const pOrders = orders.filter((o) => o.profileId === p.id).length;
+                  const preview =
+                    thread?.messages[thread.messages.length - 1]?.text ??
+                    (isZh ? p.greetingZh : p.greeting);
+
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setSelectedProfileId(p.id)}
+                      className={`p-3 sm:px-4 md:py-3.5 text-left border-r md:border-r-0 md:border-b border-[#EFECE6] flex items-center gap-2.5 shrink-0 md:w-full transition-colors cursor-pointer ${
+                        active ? 'bg-[#F4EFE6]' : 'hover:bg-[#F8F7F4]'
+                      }`}
+                    >
+                      <div className="relative w-10 h-10 rounded-full overflow-hidden border border-[#E6E1D8] shrink-0">
+                        <EditorialPortrait profile={p} compact className="w-full h-full" />
+                      </div>
+                      <div className="min-w-0 flex-1 max-w-[120px] md:max-w-none">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <p className="text-[13.5px] font-semibold text-[#171614] truncate">
+                            {p.name}
+                          </p>
+                          {pOrders > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-[#10B981] text-white font-mono-tabular text-[10px] font-bold shrink-0">
+                              {pOrders}
+                            </span>
+                          )}
+                        </div>
+                        <p className="hidden md:block mt-0.5 text-[11.5px] text-[#6B655D] truncate">
+                          {preview}
+                        </p>
+                        <p className="text-[10.5px] text-[#8A7452] font-mono-tabular">
+                          {p.city} · {msgCount} {isZh ? '条消息' : 'msgs'}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Right Pane: Conversation Stream + Identical Order Share Sheet */}
+              <div className="md:col-span-8 flex-1 min-h-0 flex flex-col bg-[#F8F7F4] overflow-hidden">
+                <div className="px-4 py-2.5 bg-white border-b border-[#E6E1D8] flex items-center justify-between gap-2 shrink-0">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-full overflow-hidden border border-[#E6E1D8] shrink-0">
+                      <EditorialPortrait
+                        profile={selectedProfile}
+                        compact
+                        className="w-full h-full"
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-[13.5px] font-semibold text-[#171614] truncate">
+                        {isZh
+                          ? `当前代管账号：${selectedProfile.name}`
+                          : `Operating as: ${selectedProfile.name}`}
+                      </p>
+                      <p className="text-[11px] text-[#059669] truncate">
+                        {isZh
+                          ? '可发送与用户端完全一致的商品订单分享卡片（含官方实拍图与 8 折价格）'
+                          : 'Send rich product order share cards identical to the user chat drawer'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setOrderPanelOpen((v) => !v)}
+                    className={`h-8.5 px-3 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      orderPanelOpen
+                        ? 'bg-[#8A7452] text-white'
+                        : 'bg-[#171614] text-white hover:bg-[#2E2C28]'
+                    }`}
+                  >
+                    <ShoppingBag className="w-3.5 h-3.5" />
+                    <span>{isZh ? '发送同款商品订单分享' : 'Share Product Order'}</span>
+                  </button>
+                </div>
+
+                {/* Messages Stream */}
+                <div
+                  ref={chatScrollRef}
+                  className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-2.5"
+                >
+                  {messages.length === 0 ? (
+                    <div className="h-full flex flex-col items-center justify-center text-center py-10 text-[#7C766D]">
+                      <MessageSquare className="w-8 h-8 mb-2 text-[#C5AE87]" />
+                      <p className="text-[13.5px]">
+                        {isZh
+                          ? `与 ${selectedProfile.name} 暂无历史消息，可直接在下方发消息或推送同款商品订单卡片。`
+                          : `No messages yet with ${selectedProfile.name}. Send a message or order card below.`}
+                      </p>
+                    </div>
+                  ) : (
+                    messages.map((m) => (
+                      <div
+                        key={m.id}
+                        className={`flex flex-col ${
+                          m.sender === 'bot'
+                            ? 'items-end'
+                            : m.sender === 'system'
+                              ? 'items-center'
+                              : 'items-start'
+                        }`}
+                      >
+                        {m.sender !== 'system' && (
+                          <span className="text-[10px] text-[#7C766D] mb-0.5 px-1">
+                            {m.sender === 'bot'
+                              ? `${selectedProfile.firstName} (${isZh ? '女方/后台' : 'Companion'})`
+                              : isZh
+                                ? '男方用户'
+                                : 'User'}
+                          </span>
+                        )}
+                        <div
+                          className={`max-w-[85%] px-3.5 py-2.5 rounded-2xl text-[13.5px] leading-relaxed ${
+                            m.orderShare
+                              ? 'bg-white border border-[#8A7452]/45 text-[#171614] shadow-xs'
+                              : m.sender === 'system'
+                                ? 'bg-[#FEF3C7] border border-[#F59E0B]/40 text-[#92400E] text-[12px] text-center'
+                                : m.sender === 'bot'
+                                  ? 'bg-[#171614] text-white rounded-br-sm'
+                                  : 'bg-white border border-[#E6E1D8] text-[#171614] rounded-bl-sm'
+                          }`}
+                        >
+                          {m.orderShare ? (
+                            <div className="space-y-2 min-w-[230px]">
+                              <div className="flex items-center justify-between gap-3">
+                                <span className="text-[11px] font-bold text-[#8A7452] inline-flex items-center gap-1">
+                                  <Tag className="w-3 h-3" />
+                                  {m.orderShare.orderNo}
+                                </span>
+                                {statusBadge(m.orderShare.status)}
+                              </div>
+                              <div className="flex items-center gap-2.5">
+                                {m.orderShare.image && (
+                                  <img
+                                    src={m.orderShare.image}
+                                    alt={isZh ? m.orderShare.titleZh : m.orderShare.titleEn}
+                                    referrerPolicy="no-referrer"
+                                    className="w-12 h-12 rounded-lg object-cover border border-[#E6E1D8] shrink-0"
+                                  />
+                                )}
+                                <div className="min-w-0">
+                                  <p className="font-semibold text-[13.5px] truncate">
+                                    {isZh ? m.orderShare.titleZh : m.orderShare.titleEn}
+                                  </p>
+                                  <p className="text-[11.5px] text-[#5C564E] font-mono-tabular">
+                                    ${m.orderShare.discountedPrice}{' '}
+                                    {m.orderShare.splitBill
+                                      ? `(${isZh ? 'AA 每人' : 'AA'} $${m.orderShare.perPersonPrice})`
+                                      : `(${isZh ? '全额赠送' : 'Gift'})`}
+                                  </p>
+                                </div>
+                              </div>
+                              {m.orderShare.note && (
+                                <p className="text-[12px] text-[#5C564E] bg-[#F8F7F4] rounded-lg px-2.5 py-1.5">
+                                  “{m.orderShare.note}”
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            m.text
+                          )}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                {/* Identical Product Order Share Sheet inside Admin Chat */}
+                {orderPanelOpen && (
+                  <div className="px-4 py-3 bg-[#F4EFE6] border-t border-[#8A7452]/30 space-y-2.5 shrink-0 max-h-[340px] overflow-y-auto">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 overflow-x-auto">
+                        {(
+                          [
+                            { id: 'restaurant', label: isZh ? '美食餐厅' : 'Dining', icon: Utensils },
+                            { id: 'flower', label: isZh ? '鲜花花店' : 'Florists', icon: Flower2 },
+                            { id: 'gift', label: isZh ? '精选礼物' : 'Gift', icon: Gift },
+                            { id: 'hotel', label: isZh ? '奢华酒店' : 'Hotel', icon: Building2 },
+                            { id: 'flight', label: isZh ? '往返机票' : 'Flight', icon: Plane },
+                          ] as const
+                        ).map((tab) => {
+                          const Icon = tab.icon;
+                          return (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              onClick={() => {
+                                setOrderCat(tab.id);
+                                setSelectedPresetIdx(0);
+                              }}
+                              className={`h-7.5 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${
+                                orderCat === tab.id
+                                  ? 'bg-[#171614] text-white'
+                                  : 'bg-white text-[#4D4943] border border-[#E6E1D8]'
+                              }`}
+                            >
+                              <Icon className="w-3 h-3" />
+                              <span>{tab.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setOrderMode('split')}
+                          className={`h-7.5 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                            orderMode === 'split'
+                              ? 'bg-[#059669] text-white'
+                              : 'bg-white text-[#4D4943] border border-[#E6E1D8]'
+                          }`}
+                        >
+                          <Users className="w-3 h-3" />
+                          <span>{isZh ? 'AA 一起买单' : 'Split 50/50'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setOrderMode('gift')}
+                          className={`h-7.5 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                            orderMode === 'gift'
+                              ? 'bg-[#8A7452] text-white'
+                              : 'bg-white text-[#4D4943] border border-[#E6E1D8]'
+                          }`}
+                        >
+                          <Gift className="w-3 h-3" />
+                          <span>{isZh ? '赠送请客' : 'Gift'}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Visual Product Cards with Official Thumbnails */}
+                    <div className="flex items-stretch gap-2 overflow-x-auto pb-1">
+                      {presets.map((p, idx) => {
+                        const selected = selectedPresetIdx === idx;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => setSelectedPresetIdx(idx)}
+                            className={`flex items-center gap-2 p-2 rounded-xl border text-left shrink-0 w-[220px] cursor-pointer transition-all ${
+                              selected
+                                ? 'bg-white border-[#171614] ring-1 ring-[#171614]/25'
+                                : 'bg-white/90 border-[#E6E1D8] hover:border-[#8A7452]'
+                            }`}
+                          >
+                            {p.image && (
+                              <img
+                                src={p.image}
+                                alt={isZh ? p.zh : p.en}
+                                className="w-11 h-11 rounded-lg object-cover shrink-0 border border-[#E6E1D8]"
+                              />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <p className="text-[12px] font-semibold text-[#171614] truncate">
+                                {isZh ? p.zh : p.en}
+                              </p>
+                              <p className="text-[11px] font-mono-tabular text-[#8A7452] font-bold">
+                                ${Math.round(p.price * 0.8)}{' '}
+                                <span className="line-through text-[#8D867B] font-normal">
+                                  ${p.price}
+                                </span>
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                      <input
+                        type="text"
+                        value={customTitle}
+                        onChange={(e) => setCustomTitle(e.target.value)}
+                        placeholder={isZh ? '商品/订单标题' : 'Order title'}
+                        className="sm:col-span-5 h-8.5 px-2.5 rounded-lg border border-[#D7D1C6] bg-white text-[12px] text-[#171614]"
+                      />
+                      <div className="sm:col-span-3 relative">
+                        <Calendar className="w-3.5 h-3.5 text-[#8A7452] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={orderDateLabel}
+                          onChange={(e) => setOrderDateLabel(e.target.value)}
+                          placeholder="2026-12-24 19:30"
+                          className="w-full h-8.5 pl-8 pr-2 rounded-lg border border-[#D7D1C6] bg-white text-[11.5px] font-mono-tabular text-[#171614]"
+                        />
+                      </div>
+                      <input
+                        type="number"
+                        min={20}
+                        max={50000}
+                        value={customPrice}
+                        onChange={(e) => setCustomPrice(e.target.value)}
+                        placeholder="260"
+                        className="sm:col-span-2 h-8.5 px-2.5 rounded-lg border border-[#D7D1C6] bg-white text-[12px] font-mono-tabular text-[#171614]"
+                      />
+                      <span className="sm:col-span-2 h-8.5 px-2 rounded-lg bg-white border border-[#E6E1D8] flex items-center justify-center text-[11.5px] font-mono-tabular font-bold text-[#059669]">
+                        8折 ${Math.round((Number(customPrice) || activePreset?.price || 240) * 0.8)}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        value={orderNote}
+                        onChange={(e) => setOrderNote(e.target.value)}
+                        placeholder={
+                          isZh
+                            ? '附言 / 贺卡内容（例如：这家很适合一起晚餐，8折 AA 好吗？）'
+                            : 'Optional invitation or greeting card message…'
+                        }
+                        className="flex-1 h-9 px-3 rounded-lg border border-[#D7D1C6] bg-white text-[12px] text-[#171614]"
+                      />
+                      <button
+                        type="button"
+                        disabled={sendingReply}
+                        onClick={() => void handlePushCompanionOrder()}
+                        className="h-9 px-4 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>{isZh ? '发送同款商品订单卡片' : 'Send Order Card'}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Text Reply Bar */}
+                <div className="px-4 py-3 bg-white border-t border-[#E6E1D8] shrink-0">
+                  <form onSubmit={handleSendTextReply} className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={replyText}
+                      onChange={(e) => setReplyText(e.target.value)}
+                      placeholder={
+                        isZh
+                          ? `以 ${selectedProfile.firstName} 身份给用户发消息…`
+                          : `Reply to user as ${selectedProfile.firstName}…`
+                      }
+                      className="flex-1 h-10.5 px-3.5 rounded-xl border border-[#D7D1C6] bg-[#F8F7F4] text-[13.5px] text-[#171614] focus:outline-none focus:border-[#171614]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={sendingReply || !replyText.trim()}
+                      className="h-10.5 px-4 rounded-xl bg-[#171614] hover:bg-[#2E2C28] text-white text-[13px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-45 cursor-pointer"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>{isZh ? '发送回复' : 'Send'}</span>
+                    </button>
+                  </form>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 4: COMPANION PORTRAIT & GALLERY PHOTO UPLOAD */}
+          {activeTab === 'companions' && (
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4">
+              <div className="p-4 rounded-2xl bg-white border border-[#E6E1D8] flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h4 className="text-[15px] font-semibold text-[#171614]">
+                    {isZh ? '人物照片上传与全站实时同步' : 'Companion Portrait & Gallery Manager'}
+                  </h4>
+                  <p className="text-[12.5px] text-[#5C564E] mt-0.5">
+                    {isZh
+                      ? '支持 PNG / JPG / WEBP，上传后自动压缩保存至服务器，并立即同步替换前台首页、发现页、详情页与聊天头像。'
+                      : 'Upload PNG/JPG/WEBP portraits or lifestyle album photos; updates sync immediately across Home, Discover, Profile & Chat.'}
+                  </p>
+                </div>
+                {photoFeedback && (
+                  <span className="px-3 py-1.5 rounded-xl bg-[#D1FAE5] text-[#065F46] text-[12px] font-semibold">
+                    {photoFeedback}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                {PROFILES.map((p) => {
+                  const ov = overrides[p.id];
+                  const isBusyAvatar = uploadingPhotoKey === `${p.id}-avatar`;
+                  const isBusyGallery = uploadingPhotoKey === `${p.id}-gallery`;
+
+                  return (
+                    <div
+                      key={p.id}
+                      className="p-4 rounded-2xl bg-white border border-[#E6E1D8] flex flex-col gap-3.5"
+                    >
+                      <div className="flex items-start gap-3.5">
+                        <div className="w-20 h-24 rounded-xl overflow-hidden border border-[#E6E1D8] bg-[#F4EFE6] shrink-0">
+                          <EditorialPortrait profile={p} className="w-full h-full" />
+                        </div>
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <h5 className="text-[15.5px] font-semibold text-[#171614] truncate">
+                              {p.name}
+                            </h5>
+                            {ov?.avatarUrl && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#D1FAE5] text-[#065F46] text-[10px] font-bold shrink-0">
+                                {isZh ? '已上传主图' : 'Custom'}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[12px] text-[#5C564E] truncate">
+                            {profileJob(p, lang)} · {p.city}, {p.state}
+                          </p>
+                          <p className="text-[11px] text-[#8A7452]">
+                            {isZh
+                              ? `已上传相册：${ov?.galleryUrls?.length ?? 0} 张`
+                              : `Gallery photos: ${ov?.galleryUrls?.length ?? 0}`}
+                          </p>
+
+                          <div className="pt-1.5 flex flex-wrap items-center gap-1.5">
+                            <label className="h-8 px-2.5 rounded-lg bg-[#171614] hover:bg-[#2E2C28] text-white text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer">
+                              {isBusyAvatar ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Camera className="w-3.5 h-3.5 text-[#E5D4B3]" />
+                              )}
+                              <span>{isZh ? '上传头像主图' : 'Upload Avatar'}</span>
+                              <input
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0] ?? null;
+                                  e.target.value = '';
+                                  void handleCompanionPhotoUpload(p.id, 'avatar', f);
+                                }}
+                              />
+                            </label>
+
+                            <label className="h-8 px-2.5 rounded-lg border border-[#D7D1C6] bg-[#F8F7F4] hover:border-[#171614] text-[#171614] text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer">
+                              {isBusyGallery ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <ImagePlus className="w-3.5 h-3.5 text-[#8A7452]" />
+                              )}
+                              <span>{isZh ? '添加生活照' : '+ Gallery'}</span>
+                              <input
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0] ?? null;
+                                  e.target.value = '';
+                                  void handleCompanionPhotoUpload(p.id, 'gallery', f);
+                                }}
+                              />
+                            </label>
+
+                            {ov?.avatarUrl && (
+                              <button
+                                type="button"
+                                onClick={() => void handleResetCompanionPhoto(p.id)}
+                                title={isZh ? '恢复默认肖像' : 'Reset default portrait'}
+                                className="h-8 px-2 rounded-lg border border-[#E6E1D8] text-[#7C766D] hover:text-[#B3402F] hover:border-[#B3402F] inline-flex items-center gap-1 text-[11px] cursor-pointer"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Uploaded Gallery Thumbnails */}
+                      {(ov?.galleryUrls?.length ?? 0) > 0 && (
+                        <div className="pt-2 border-t border-[#EFECE6] flex items-center gap-2 overflow-x-auto">
+                          {ov?.galleryUrls?.map((url) => (
+                            <div
+                              key={url}
+                              className="relative w-14 h-16 rounded-lg overflow-hidden border border-[#E6E1D8] shrink-0 group"
+                            >
+                              <img
+                                src={url}
+                                alt={p.firstName}
+                                className="w-full h-full object-cover"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => void handleResetCompanionPhoto(p.id, url)}
+                                aria-label="Remove photo"
+                                className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-black/65 text-white flex items-center justify-center opacity-85 hover:bg-[#B3402F] cursor-pointer"
+                              >
+                                <Trash2 className="w-2.5 h-2.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+
+  if (standalone) {
+    return consoleShell;
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-[60] flex items-end justify-center p-0 sm:p-4 bg-[#171614]/65 backdrop-blur-xs"
+      onClick={onClose}
+    >
+      {consoleShell}
+    </div>
+  );
+}
