@@ -51,6 +51,12 @@ export interface AdminUserRecord {
   name: string;
   email?: string;
   telegramHandle?: string;
+  loginProvider?: 'google' | 'telegram' | 'email';
+  avatarUrl?: string;
+  telegramMessagedSupport?: boolean;
+  telegramSupportMessage?: string;
+  telegramVerifiedByAdmin?: boolean;
+  telegramSubmittedAt?: number;
   city?: string;
   lang?: string;
   isPhotoVerified: boolean;
@@ -65,6 +71,21 @@ export interface AdminUserRecord {
   notes?: string;
 }
 
+export interface TelegramSubmissionRecord {
+  submissionId: string;
+  userId: string;
+  telegramHandle: string;
+  supportMessage: string;
+  hasMessagedSupport: boolean;
+  canLogin: boolean;
+  verifiedByAdmin: boolean;
+  targetProfileId?: string;
+  targetProfileName?: string;
+  source: 'login' | 'application' | 'chat';
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface AdminAnalyticsSummary {
   totalUsers: number;
   validUsers: number;
@@ -74,6 +95,8 @@ export interface AdminAnalyticsSummary {
   totalPurchases: number;
   totalRevenue: number;
   pendingVerificationOrders: number;
+  submittedTelegramsCount?: number;
+  verifiedTelegramsCount?: number;
 }
 
 export interface CompanionPhotoOverride {
@@ -84,12 +107,20 @@ export interface CompanionPhotoOverride {
 
 export type CompanionOverridesMap = Record<string, CompanionPhotoOverride>;
 
+export interface VoiceMessageData {
+  durationSec: number;
+  audioUrl?: string;
+  waveform: number[];
+  transcript?: string;
+}
+
 export interface ChatMessage {
   id: string;
   sender: 'user' | 'bot' | 'system';
   text: string;
   ts: number;
   orderShare?: SharedOrderCardData;
+  voice?: VoiceMessageData;
 }
 
 export interface ChatThread {

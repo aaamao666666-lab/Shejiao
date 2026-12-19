@@ -12,7 +12,7 @@ import {
 import { EditorialPortrait } from './EditorialPortrait';
 import { InterestsDrawer } from './InterestsDrawer';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';
-import { useCompanionOverrides } from '../lib/companionOverrides';
+import { getWabotChatAttrs, useCompanionOverrides } from '../lib/companionOverrides';
 
 interface ProfileDetailModalProps {
   lang: Lang;
@@ -391,6 +391,7 @@ export function ProfileDetailModal({
           </p>
           <button
             type="button"
+            {...getWabotChatAttrs(profile, overrides)}
             onClick={() => {
               onClose();
               onStartChat(profile);

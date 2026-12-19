@@ -17,6 +17,7 @@ import { PROFILES, profileJob, type CompanionProfile } from '../data/profiles';
 import type { AppPage, EntertainmentTab } from '../types';
 import { EditorialPortrait } from './EditorialPortrait';
 import { YouTubeLogo } from './BrandLogos';
+import { getWabotChatAttrs, useCompanionOverrides } from '../lib/companionOverrides';
 
 interface HeroSectionProps {
   lang: Lang;
@@ -43,6 +44,7 @@ export function HeroSection({
   const [activeIndex, setActiveIndex] = useState(0);
   const [paused, setPaused] = useState(false);
   const touchStartX = useRef<number | null>(null);
+  const overrides = useCompanionOverrides();
   const current = featured[activeIndex] ?? featured[0];
 
   useEffect(() => {
@@ -269,6 +271,7 @@ export function HeroSection({
                   </button>
                   <button
                     type="button"
+                    {...getWabotChatAttrs(current, overrides)}
                     onClick={() => onStartChat(current)}
                     className="h-9 px-3.5 rounded-lg bg-white text-[#171614] text-[12.5px] font-semibold hover:bg-[#F1EFEA] transition-colors whitespace-nowrap cursor-pointer inline-flex items-center gap-1"
                   >

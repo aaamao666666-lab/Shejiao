@@ -3,6 +3,7 @@ import { translate, type Lang } from '../data/i18n';
 import { PROFILES, profileJob, type CompanionProfile } from '../data/profiles';
 import type { AppPage, ChatThread, SavedOrder } from '../types';
 import { EditorialPortrait } from './EditorialPortrait';
+import { getWabotChatAttrs, useCompanionOverrides } from '../lib/companionOverrides';
 
 interface MessagesHubProps {
   lang: Lang;
@@ -31,6 +32,7 @@ export function MessagesHub({
 }: MessagesHubProps) {
   const t = (k: string, vars?: Record<string, string | number>) =>
     translate(lang, k, vars);
+  const overrides = useCompanionOverrides();
 
   // Enforce 1-on-1 exclusive slot at the top of inbox
   const activeProfileIds = exclusiveCompanionId
@@ -76,6 +78,7 @@ export function MessagesHub({
           {lockedProfile && (
             <button
               type="button"
+              {...getWabotChatAttrs(lockedProfile, overrides)}
               onClick={() => onStartChat(lockedProfile)}
               className="h-9 px-4 rounded-lg bg-[#171614] text-white text-[12.5px] font-semibold hover:bg-[#2E2C28] whitespace-nowrap shrink-0 cursor-pointer"
             >
@@ -121,6 +124,7 @@ export function MessagesHub({
                     </button>
 
                     <div
+                      {...getWabotChatAttrs(profile, overrides)}
                       onClick={() => onStartChat(profile)}
                       role="button"
                       tabIndex={0}
@@ -154,6 +158,7 @@ export function MessagesHub({
 
                     <button
                       type="button"
+                      {...getWabotChatAttrs(profile, overrides)}
                       onClick={() => onStartChat(profile)}
                       className={`h-9 px-3.5 rounded-lg text-[12.5px] font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                         exclusiveCompanionId === profile.id
@@ -248,6 +253,7 @@ export function MessagesHub({
                       </button>
                       <button
                         type="button"
+                        {...getWabotChatAttrs(p, overrides)}
                         onClick={() => onStartChat(p)}
                         className="h-8 px-3 rounded-lg bg-[#171614] text-white text-[12px] font-semibold cursor-pointer"
                       >

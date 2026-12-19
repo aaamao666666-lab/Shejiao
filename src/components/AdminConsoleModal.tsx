@@ -7,19 +7,24 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  Copy,
+  ExternalLink,
   Flower2,
   Gift,
   Globe,
   ImagePlus,
   KeyRound,
   Loader2,
+  LogOut,
   MessageSquare,
+  Pencil,
   Plane,
   ReceiptText,
   RefreshCw,
   RotateCcw,
   Search,
   Send,
+  ShieldAlert,
   ShieldCheck,
   ShoppingBag,
   Tag,
@@ -50,10 +55,12 @@ import type {
   ShareOrderCategory,
   ShareOrderMode,
   ShareOrderStatus,
+  TelegramSubmissionRecord,
 } from '../types';
 import { EditorialPortrait } from './EditorialPortrait';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';
 import { setCompanionOverrides } from '../lib/companionOverrides';
+import { getTelegramUrlForHandle } from '../lib/telegramAuth';
 
 interface AdminConsoleModalProps {
   lang: Lang;
@@ -74,7 +81,7 @@ interface AdminConsoleModalProps {
   ) => void;
 }
 
-type AdminTab = 'analytics' | 'orders' | 'chat' | 'companions';
+type AdminTab = 'analytics' | 'telegrams' | 'orders' | 'chat' | 'companions';
 
 interface OrderPresetItem {
   id: string;
@@ -137,6 +144,28 @@ function formatShortDateTime(ts: number): string {
   }
 }
 
+const ADMIN_TOKEN_STORAGE_KEY = 'uc_admin_token';
+
+function readAdminToken(): string | null {
+  try {
+    return sessionStorage.getItem(ADMIN_TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeAdminToken(nextToken: string | null) {
+  try {
+    if (nextToken) {
+      sessionStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, nextToken);
+    } else {
+      sessionStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function AdminConsoleModal({
   lang,
   open,
@@ -147,7 +176,7 @@ export function AdminConsoleModal({
   onAdminDispatchedMessage,
   onAdminOrderStatusChanged,
 }: AdminConsoleModalProps) {
-  const [token, setToken] = useState<string | null>(null);
+  const [token, setToken] = useState<string | null>(readAdminToken);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [checkingAuth, setCheckingAuth] = useState(false);
   const [passcodeInput, setPasscodeInput] = useState('');
@@ -163,6 +192,10 @@ export function AdminConsoleModal({
   const [orders, setOrders] = useState<BackendOrderRecord[]>([]);
   const [serverThreads, setServerThreads] = useState<Record<string, ChatThread>>({});
   const [users, setUsers] = useState<AdminUserRecord[]>([]);
+  const [telegramSubmissions, setTelegramSubmissions] = useState<TelegramSubmissionRecord[]>([]);
+  const [telegramSearch, setTelegramSearch] = useState('');
+  const [copiedTgId, setCopiedTgId] = useState<string | null>(null);
+  const [updatingTgId, setUpdatingTgId] = useState<string | null>(null);
   const [analytics, setAnalytics] = useState<AdminAnalyticsSummary>({
     totalUsers: 0,
     validUsers: 0,
@@ -172,18 +205,23 @@ export function AdminConsoleModal({
     totalPurchases: 0,
     totalRevenue: 0,
     pendingVerificationOrders: 0,
+    submittedTelegramsCount: 0,
+    verifiedTelegramsCount: 0,
   });
   const [overrides, setOverrides] = useState<CompanionOverridesMap>({});
   const [loadingData, setLoadingData] = useState(false);
 
-  // Users filter & notes editor
+  // Users filter & profile editor
   const [userSearch, setUserSearch] = useState('');
   const [userFilter, setUserFilter] = useState<'all' | 'valid' | 'certified'>('all');
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [nameDraft, setNameDraft] = useState('');
+  const [cityDraft, setCityDraft] = useState('');
   const [noteDraft, setNoteDraft] = useState('');
   const [savingUserId, setSavingUserId] = useState<string | null>(null);
 
-  // Orders filter
+  // Orders filter & search
+  const [orderSearch, setOrderSearch] = useState('');
   const [orderSourceFilter, setOrderSourceFilter] = useState<
     'all' | 'travel_cart' | 'chat' | 'booking' | 'verify'
   >('all');
@@ -281,13 +319,14 @@ export function AdminConsoleModal({
     }));
   }, [orderCat, selectedProfile.city, selectedProfile.state, isZh]);
 
-  const fetchOverview = useCallback(async (authToken: string) => {
-    setLoadingData(true);
+  const fetchOverview = useCallback(async (authToken: string, silent = false) => {
+    if (!silent) setLoadingData(true);
     try {
       const res = await fetch('/api/admin/overview', {
         headers: { Authorization: `Bearer ${authToken}` },
       });
       if (res.status === 401) {
+        writeAdminToken(null);
         setToken(null);
         return;
       }
@@ -296,12 +335,16 @@ export function AdminConsoleModal({
         orders?: BackendOrderRecord[];
         threads?: Record<string, ChatThread>;
         users?: AdminUserRecord[];
+        telegramSubmissions?: TelegramSubmissionRecord[];
         companionOverrides?: CompanionOverridesMap;
         analytics?: AdminAnalyticsSummary;
       };
       if (Array.isArray(data.orders)) setOrders(data.orders);
       if (data.threads && typeof data.threads === 'object') setServerThreads(data.threads);
       if (Array.isArray(data.users)) setUsers(data.users);
+      if (Array.isArray(data.telegramSubmissions)) {
+        setTelegramSubmissions(data.telegramSubmissions);
+      }
       if (data.analytics) setAnalytics(data.analytics);
       if (data.companionOverrides) {
         setOverrides(data.companionOverrides);
@@ -310,7 +353,7 @@ export function AdminConsoleModal({
     } catch {
       // ignore
     } finally {
-      setLoadingData(false);
+      if (!silent) setLoadingData(false);
     }
   }, []);
 
@@ -318,7 +361,10 @@ export function AdminConsoleModal({
     if (!open) return;
     if (token) {
       void fetchOverview(token);
-      return;
+      const timer = window.setInterval(() => {
+        void fetchOverview(token, true);
+      }, 5000);
+      return () => window.clearInterval(timer);
     }
     setCheckingAuth(true);
     setAuthError('');
@@ -383,21 +429,46 @@ export function AdminConsoleModal({
         u.name.toLowerCase().includes(q) ||
         u.userId.toLowerCase().includes(q) ||
         (u.telegramHandle || '').toLowerCase().includes(q) ||
+        (u.telegramSupportMessage || '').toLowerCase().includes(q) ||
         (u.email || '').toLowerCase().includes(q) ||
+        (u.loginProvider || '').toLowerCase().includes(q) ||
         (u.city || '').toLowerCase().includes(q)
       );
     });
   }, [users, userSearch, userFilter]);
 
+  const filteredTelegrams = useMemo(() => {
+    const q = telegramSearch.trim().toLowerCase();
+    if (!q) return telegramSubmissions;
+    return telegramSubmissions.filter(
+      (s) =>
+        s.telegramHandle.toLowerCase().includes(q) ||
+        (s.supportMessage || '').toLowerCase().includes(q) ||
+        (s.targetProfileName || '').toLowerCase().includes(q) ||
+        s.userId.toLowerCase().includes(q)
+    );
+  }, [telegramSubmissions, telegramSearch]);
+
   const filteredOrders = useMemo(() => {
+    const q = orderSearch.trim().toLowerCase();
     return orders.filter((o) => {
-      if (orderSourceFilter === 'all') return true;
       if (orderSourceFilter === 'verify') {
-        return o.status === 'verification_required' || o.status === 'pending';
+        if (o.status !== 'verification_required' && o.status !== 'pending') return false;
+      } else if (orderSourceFilter !== 'all') {
+        if ((o.source ?? 'chat') !== orderSourceFilter) return false;
       }
-      return (o.source ?? 'chat') === orderSourceFilter;
+      if (!q) return true;
+      return (
+        o.orderNo.toLowerCase().includes(q) ||
+        o.titleZh.toLowerCase().includes(q) ||
+        o.titleEn.toLowerCase().includes(q) ||
+        o.city.toLowerCase().includes(q) ||
+        o.profileName.toLowerCase().includes(q) ||
+        (o.userTelegram || '').toLowerCase().includes(q) ||
+        (o.userId || '').toLowerCase().includes(q)
+      );
     });
-  }, [orders, orderSourceFilter]);
+  }, [orders, orderSourceFilter, orderSearch]);
 
   if (!open) return null;
 
@@ -433,6 +504,7 @@ export function AdminConsoleModal({
         setAuthError(data.error || (isZh ? '验证失败，请检查密码' : 'Authentication failed'));
         return;
       }
+      writeAdminToken(data.token);
       setToken(data.token);
       setNeedsSetup(false);
       setPasscodeInput('');
@@ -442,6 +514,11 @@ export function AdminConsoleModal({
     } finally {
       setAuthSubmitting(false);
     }
+  };
+
+  const handleAdminSignOut = () => {
+    writeAdminToken(null);
+    setToken(null);
   };
 
   const handleToggleUserCertified = async (u: AdminUserRecord) => {
@@ -459,13 +536,13 @@ export function AdminConsoleModal({
       if (!res.ok) return;
       const data = (await res.json()) as { user: AdminUserRecord };
       setUsers((prev) => prev.map((x) => (x.userId === u.userId ? data.user : x)));
-      void fetchOverview(token);
+      void fetchOverview(token, true);
     } finally {
       setSavingUserId(null);
     }
   };
 
-  const handleSaveUserNote = async (u: AdminUserRecord) => {
+  const handleToggleUserPhotoVerified = async (u: AdminUserRecord) => {
     if (!token) return;
     setSavingUserId(u.userId);
     try {
@@ -475,14 +552,98 @@ export function AdminConsoleModal({
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ notes: noteDraft }),
+        body: JSON.stringify({ isPhotoVerified: !u.isPhotoVerified }),
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { user: AdminUserRecord };
+      setUsers((prev) => prev.map((x) => (x.userId === u.userId ? data.user : x)));
+      void fetchOverview(token, true);
+    } finally {
+      setSavingUserId(null);
+    }
+  };
+
+  const handleSaveUserProfile = async (u: AdminUserRecord) => {
+    if (!token) return;
+    setSavingUserId(u.userId);
+    try {
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(u.userId)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          name: nameDraft.trim() || u.name,
+          city: cityDraft.trim(),
+          notes: noteDraft,
+        }),
       });
       if (!res.ok) return;
       const data = (await res.json()) as { user: AdminUserRecord };
       setUsers((prev) => prev.map((x) => (x.userId === u.userId ? data.user : x)));
       setEditingNoteId(null);
+      void fetchOverview(token, true);
     } finally {
       setSavingUserId(null);
+    }
+  };
+
+  const handleDeleteUser = async (userId: string) => {
+    if (!token) return;
+    setSavingUserId(userId);
+    try {
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(userId)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return;
+      setUsers((prev) => prev.filter((x) => x.userId !== userId));
+      void fetchOverview(token, true);
+    } finally {
+      setSavingUserId(null);
+    }
+  };
+
+  const handleToggleTelegramVerified = async (sub: TelegramSubmissionRecord) => {
+    if (!token) return;
+    setUpdatingTgId(sub.submissionId);
+    try {
+      const res = await fetch(
+        `/api/admin/telegrams/${encodeURIComponent(sub.submissionId)}`,
+        {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ verifiedByAdmin: !sub.verifiedByAdmin }),
+        }
+      );
+      if (!res.ok) return;
+      const data = (await res.json()) as { submission: TelegramSubmissionRecord };
+      setTelegramSubmissions((prev) =>
+        prev.map((x) => (x.submissionId === sub.submissionId ? data.submission : x))
+      );
+      void fetchOverview(token, true);
+    } finally {
+      setUpdatingTgId(null);
+    }
+  };
+
+  const handleDeleteTelegramSubmission = async (submissionId: string) => {
+    if (!token) return;
+    setUpdatingTgId(submissionId);
+    try {
+      const res = await fetch(`/api/admin/telegrams/${encodeURIComponent(submissionId)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return;
+      setTelegramSubmissions((prev) => prev.filter((x) => x.submissionId !== submissionId));
+      void fetchOverview(token, true);
+    } finally {
+      setUpdatingTgId(null);
     }
   };
 
@@ -530,14 +691,19 @@ export function AdminConsoleModal({
 
     const category = overrideOrder ? overrideOrder.category : orderCat;
     const mode = overrideOrder ? overrideOrder.mode : orderMode;
+    const customTitleClean = customTitle.trim();
     const titleEnVal = overrideOrder
       ? overrideOrder.titleEn
-      : preset
-        ? preset.en
-        : customTitle.trim() || 'Chef’s Tasting Dinner for Two';
+      : !isZh && customTitleClean
+        ? customTitleClean
+        : preset
+          ? preset.en
+          : customTitleClean || 'Chef’s Tasting Dinner for Two';
     const titleZhVal = overrideOrder
       ? overrideOrder.titleZh
-      : customTitle.trim() || preset?.zh || '主厨双人品鉴晚餐';
+      : isZh && customTitleClean
+        ? customTitleClean
+        : preset?.zh || customTitleClean || '主厨双人品鉴晚餐';
     const origPrice = overrideOrder
       ? overrideOrder.originalPrice
       : Math.max(20, Math.round(Number(customPrice) || preset?.price || 240));
@@ -585,6 +751,7 @@ export function AdminConsoleModal({
         }),
       });
       if (res.status === 401) {
+        writeAdminToken(null);
         setToken(null);
         return;
       }
@@ -620,6 +787,7 @@ export function AdminConsoleModal({
       body: JSON.stringify({ status: nextStatus }),
     });
     if (res.status === 401) {
+      writeAdminToken(null);
       setToken(null);
       return;
     }
@@ -628,6 +796,41 @@ export function AdminConsoleModal({
       prev.map((o) => (o.orderId === order.orderId ? { ...o, status: nextStatus } : o))
     );
     onAdminOrderStatusChanged(order.profileId, order.orderId, nextStatus);
+  };
+
+  const handleDeleteOrder = async (orderId: string) => {
+    if (!token) return;
+    const res = await fetch(`/api/admin/orders/${encodeURIComponent(orderId)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (res.status === 401) {
+      writeAdminToken(null);
+      setToken(null);
+      return;
+    }
+    if (!res.ok) return;
+    setOrders((prev) => prev.filter((o) => o.orderId !== orderId));
+    void fetchOverview(token, true);
+  };
+
+  const handleClearThread = async (profileId: string) => {
+    if (!token) return;
+    const res = await fetch(`/api/admin/threads/${encodeURIComponent(profileId)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (res.status === 401) {
+      writeAdminToken(null);
+      setToken(null);
+      return;
+    }
+    if (!res.ok) return;
+    setServerThreads((prev) => {
+      const next = { ...prev };
+      delete next[profileId];
+      return next;
+    });
   };
 
   const handleCompanionPhotoUpload = async (
@@ -809,15 +1012,26 @@ export function AdminConsoleModal({
               </div>
             )}
             {token && (
-              <button
-                type="button"
-                disabled={loadingData}
-                onClick={() => void fetchOverview(token)}
-                className="h-8.5 px-3 rounded-lg bg-white/10 hover:bg-white/20 text-[12px] font-medium text-white inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`} />
-                <span className="hidden sm:inline">{isZh ? '刷新同步' : 'Sync'}</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={loadingData}
+                  onClick={() => void fetchOverview(token)}
+                  className="h-8.5 px-3 rounded-lg bg-white/10 hover:bg-white/20 text-[12px] font-medium text-white inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`} />
+                  <span className="hidden sm:inline">{isZh ? '刷新同步' : 'Sync'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAdminSignOut}
+                  title={isZh ? '退出管理后台' : 'Lock Console'}
+                  className="h-8.5 px-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-[12px] font-medium text-white/85 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">{isZh ? '退出' : 'Lock'}</span>
+                </button>
+              </>
             )}
             {standalone ? (
               <a
@@ -931,6 +1145,22 @@ export function AdminConsoleModal({
               <span>{isZh ? '用户统计与资料' : 'Users & Analytics'}</span>
               <span className="px-1.5 py-0.5 rounded-md bg-[#059669] text-white font-mono-tabular text-[11px]">
                 {analytics.validUsers}/{analytics.totalUsers}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('telegrams')}
+              className={`h-9 px-3.5 rounded-xl text-[13px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                activeTab === 'telegrams'
+                  ? 'bg-[#171614] text-white'
+                  : 'bg-[#F4EFE6] text-[#4D4943] hover:text-[#171614]'
+              }`}
+            >
+              <Send className="w-4 h-4 text-[#26A5E4]" />
+              <span>{isZh ? '飞机账号' : 'Telegrams'}</span>
+              <span className="px-1.5 py-0.5 rounded-md bg-[#26A5E4] text-white font-mono-tabular text-[11px]">
+                {analytics.submittedTelegramsCount ?? telegramSubmissions.length}
               </span>
             </button>
 
@@ -1112,14 +1342,28 @@ export function AdminConsoleModal({
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-11 h-11 rounded-full bg-[#171614] text-[#E5D4B3] font-display text-[18px] font-semibold flex items-center justify-center shrink-0">
-                            {u.name.charAt(0).toUpperCase()}
-                          </div>
+                          {u.avatarUrl ? (
+                            <img
+                              src={u.avatarUrl}
+                              alt={u.name}
+                              className="w-11 h-11 rounded-full object-cover border border-[#E6E1D8] shrink-0"
+                            />
+                          ) : (
+                            <div className="w-11 h-11 rounded-full bg-[#171614] text-[#E5D4B3] font-display text-[18px] font-semibold flex items-center justify-center shrink-0">
+                              {u.name.charAt(0).toUpperCase()}
+                            </div>
+                          )}
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="text-[14.5px] font-semibold text-[#171614] truncate">
                                 {u.name}
                               </span>
+                              {u.loginProvider === 'google' && (
+                                <span className="px-1.5 py-0.5 rounded bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] text-[10px] font-bold inline-flex items-center gap-1">
+                                  <span>G</span>
+                                  <span>{isZh ? 'Google 账号' : 'Google'}</span>
+                                </span>
+                              )}
                               {u.isValidUser && (
                                 <span className="px-1.5 py-0.5 rounded bg-[#D1FAE5] text-[#065F46] text-[10px] font-bold">
                                   {isZh ? '有效用户' : 'VALID'}
@@ -1142,33 +1386,84 @@ export function AdminConsoleModal({
                             </div>
                             <p className="text-[11.5px] text-[#7C766D] font-mono-tabular truncate mt-0.5">
                               ID: {u.userId}
-                              {u.telegramHandle ? ` · TG: ${u.telegramHandle}` : ''}
-                              {u.email && u.email !== u.telegramHandle ? ` · ${u.email}` : ''}
+                              {u.email && u.email !== u.telegramHandle
+                                ? ` · ${u.loginProvider === 'google' ? 'Google: ' : ''}${u.email}`
+                                : ''}
                             </p>
+                            {u.telegramHandle && (
+                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                <span className="px-2 py-0.5 rounded-md bg-[#E0F2FE] border border-[#BAE6FD] text-[#0369A1] text-[11px] font-semibold font-mono-tabular">
+                                  飞机号: {u.telegramHandle}
+                                </span>
+                                {u.telegramMessagedSupport && (
+                                  <span className="px-1.5 py-0.5 rounded bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] text-[10px] font-semibold">
+                                    {isZh ? '已登录 · 已给客服发消息' : 'Logged & Messaged Support'}
+                                  </span>
+                                )}
+                                {u.telegramVerifiedByAdmin && (
+                                  <span className="px-1.5 py-0.5 rounded bg-[#059669] text-white text-[10px] font-bold">
+                                    {isZh ? '客服核验通过' : 'Verified'}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                            {u.telegramSupportMessage && (
+                              <p className="mt-1 text-[11px] text-[#4D4943] bg-[#F8F7F4] px-2 py-1 rounded-md border border-[#E6E1D8] line-clamp-1">
+                                {isZh ? '给客服消息：' : 'Support msg: '}“{u.telegramSupportMessage}”
+                              </p>
+                            )}
                           </div>
                         </div>
 
-                        <button
-                          type="button"
-                          disabled={savingUserId === u.userId}
-                          onClick={() => void handleToggleUserCertified(u)}
-                          className={`h-8 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
-                            u.isCertifiedMember
-                              ? 'border border-[#D7D1C6] bg-[#F8F7F4] text-[#4D4943] hover:border-[#171614]'
-                              : 'bg-[#059669] hover:bg-[#047857] text-white'
-                          }`}
-                        >
-                          <UserCheck className="w-3.5 h-3.5" />
-                          <span>
-                            {u.isCertifiedMember
-                              ? isZh
-                                ? '取消认证'
-                                : 'Revoke'
-                              : isZh
-                                ? '开通认证会员'
-                                : 'Grant VIP'}
-                          </span>
-                        </button>
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={savingUserId === u.userId}
+                            onClick={() => void handleToggleUserPhotoVerified(u)}
+                            title={isZh ? '切换拍照核验状态' : 'Toggle photo verification'}
+                            className={`h-8 px-2 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                              u.isPhotoVerified
+                                ? 'bg-[#E0F2FE] text-[#075985]'
+                                : 'border border-[#E6E1D8] bg-[#F8F7F4] text-[#5C564E] hover:border-[#171614]'
+                            }`}
+                          >
+                            <Camera className="w-3 h-3" />
+                            <span>{u.isPhotoVerified ? (isZh ? '已拍照' : 'Photo') : isZh ? '设已拍照' : 'Verify Photo'}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={savingUserId === u.userId}
+                            onClick={() => void handleToggleUserCertified(u)}
+                            className={`h-8 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
+                              u.isCertifiedMember
+                                ? 'border border-[#D7D1C6] bg-[#F8F7F4] text-[#4D4943] hover:border-[#171614]'
+                                : 'bg-[#059669] hover:bg-[#047857] text-white'
+                            }`}
+                          >
+                            <UserCheck className="w-3.5 h-3.5" />
+                            <span>
+                              {u.isCertifiedMember
+                                ? isZh
+                                  ? '取消认证'
+                                  : 'Revoke'
+                                : isZh
+                                  ? '开通认证会员'
+                                  : 'Grant VIP'}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={savingUserId === u.userId}
+                            onClick={() => void handleDeleteUser(u.userId)}
+                            aria-label="Delete user"
+                            title={isZh ? '删除此用户记录' : 'Delete user record'}
+                            className="h-8 w-8 rounded-lg border border-[#E6E1D8] text-[#7C766D] hover:text-[#B3402F] hover:border-[#B3402F] inline-flex items-center justify-center cursor-pointer disabled:opacity-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-4 gap-2 p-2.5 rounded-xl bg-[#F8F7F4] text-center">
@@ -1206,48 +1501,70 @@ export function AdminConsoleModal({
                         </div>
                       </div>
 
-                      {/* Concierge Profile Notes */}
+                      {/* Concierge Profile Editor (Name, City & Notes) */}
                       {editingNoteId === u.userId ? (
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="text"
-                            value={noteDraft}
-                            onChange={(e) => setNoteDraft(e.target.value)}
-                            placeholder={isZh ? '填写用户偏好或客服对接备注…' : 'Add concierge note…'}
-                            className="flex-1 h-8 px-2.5 rounded-lg border border-[#D7D1C6] bg-[#F8F7F4] text-[12px] text-[#171614]"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => void handleSaveUserNote(u)}
-                            className="h-8 px-3 rounded-lg bg-[#171614] text-white text-[11.5px] font-semibold cursor-pointer"
-                          >
-                            {isZh ? '保存' : 'Save'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setEditingNoteId(null)}
-                            className="h-8 px-2.5 rounded-lg border border-[#E6E1D8] text-[11.5px] text-[#5C564E] cursor-pointer"
-                          >
-                            {isZh ? '取消' : 'Cancel'}
-                          </button>
+                        <div className="space-y-2 p-2.5 rounded-xl bg-[#F8F7F4] border border-[#E6E1D8]">
+                          <div className="grid grid-cols-2 gap-2">
+                            <input
+                              type="text"
+                              value={nameDraft}
+                              onChange={(e) => setNameDraft(e.target.value)}
+                              placeholder={isZh ? '用户昵称' : 'Name'}
+                              className="h-8 px-2.5 rounded-lg border border-[#D7D1C6] bg-white text-[12px] text-[#171614]"
+                            />
+                            <input
+                              type="text"
+                              value={cityDraft}
+                              onChange={(e) => setCityDraft(e.target.value)}
+                              placeholder={isZh ? '所在城市' : 'City'}
+                              className="h-8 px-2.5 rounded-lg border border-[#D7D1C6] bg-white text-[12px] text-[#171614]"
+                            />
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              value={noteDraft}
+                              onChange={(e) => setNoteDraft(e.target.value)}
+                              placeholder={isZh ? '填写用户偏好或客服对接备注…' : 'Add concierge note…'}
+                              className="flex-1 h-8 px-2.5 rounded-lg border border-[#D7D1C6] bg-white text-[12px] text-[#171614]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void handleSaveUserProfile(u)}
+                              className="h-8 px-3 rounded-lg bg-[#171614] text-white text-[11.5px] font-semibold cursor-pointer"
+                            >
+                              {isZh ? '保存' : 'Save'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingNoteId(null)}
+                              className="h-8 px-2.5 rounded-lg border border-[#E6E1D8] bg-white text-[11.5px] text-[#5C564E] cursor-pointer"
+                            >
+                              {isZh ? '取消' : 'Cancel'}
+                            </button>
+                          </div>
                         </div>
                       ) : (
                         <div className="flex items-center justify-between gap-2 text-[12px]">
                           <p className="text-[#5C564E] truncate">
                             <span className="text-[#8A7452] font-medium">
-                              {isZh ? '资料备注：' : 'Note: '}
+                              {isZh ? '用户资料：' : 'Profile: '}
                             </span>
-                            {u.notes || (u.city ? `${u.city} (${u.lang || 'en'})` : isZh ? '暂无备注' : 'None')}
+                            {u.city ? `${u.city} · ` : ''}
+                            {u.notes || (isZh ? '暂无备注' : 'No concierge note')}
                           </p>
                           <button
                             type="button"
                             onClick={() => {
                               setEditingNoteId(u.userId);
+                              setNameDraft(u.name || '');
+                              setCityDraft(u.city || '');
                               setNoteDraft(u.notes || '');
                             }}
-                            className="text-[11.5px] font-semibold text-[#171614] hover:text-[#8A7452] shrink-0 cursor-pointer"
+                            className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#171614] hover:text-[#8A7452] shrink-0 cursor-pointer"
                           >
-                            {isZh ? '编辑资料备注' : 'Edit Note'}
+                            <Pencil className="w-3 h-3" />
+                            <span>{isZh ? '编辑资料' : 'Edit Profile'}</span>
                           </button>
                         </div>
                       )}
@@ -1258,7 +1575,212 @@ export function AdminConsoleModal({
             </div>
           )}
 
-          {/* TAB 2: PRODUCT PURCHASE & ORDER RECORDS */}
+          {/* TAB 2: SUBMITTED TELEGRAM ACCOUNTS & SUPPORT MESSAGE PROOF */}
+          {activeTab === 'telegrams' && (
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="p-4 rounded-2xl bg-white border border-[#E6E1D8]">
+                  <p className="text-[11.5px] font-medium text-[#7C766D]">
+                    {isZh ? '已提交飞机账号总数' : 'Submitted Telegrams'}
+                  </p>
+                  <p className="mt-1 font-mono-tabular text-[26px] font-bold text-[#171614]">
+                    {telegramSubmissions.length}
+                  </p>
+                  <p className="mt-1 text-[11px] text-[#5C564E]">
+                    {isZh ? '均经过格式校验与登录验证' : 'Loggable format & active login'}
+                  </p>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-white border border-[#059669]/35">
+                  <p className="text-[11.5px] font-medium text-[#065F46]">
+                    {isZh ? '已给客服发过消息' : 'Messaged Support (@Wendy990031)'}
+                  </p>
+                  <p className="mt-1 font-mono-tabular text-[26px] font-bold text-[#059669]">
+                    {telegramSubmissions.filter((s) => s.hasMessagedSupport).length}
+                  </p>
+                  <p className="mt-1 text-[11px] text-[#5C564E]">
+                    {isZh ? '已确认发信给客服后才可提交' : 'Required before submission'}
+                  </p>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-white border border-[#E6E1D8]">
+                  <p className="text-[11.5px] font-medium text-[#7C766D]">
+                    {isZh ? '后台已核验通过' : 'Verified by Admin'}
+                  </p>
+                  <p className="mt-1 font-mono-tabular text-[26px] font-bold text-[#26A5E4]">
+                    {telegramSubmissions.filter((s) => s.verifiedByAdmin).length}
+                  </p>
+                  <p className="mt-1 text-[11px] text-[#5C564E]">
+                    {isZh ? '核验通过自动同步认证会员' : 'Auto-syncs VIP membership'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-white border border-[#E6E1D8] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <p className="text-[12.5px] text-[#4D4943]">
+                  {isZh
+                    ? '所有通过登录或客服申请提交的可登录飞机账号及发给 @Wendy990031 的消息内容均实时展示于此。'
+                    : 'Every submitted loggable Telegram handle and its message sent to @Wendy990031 appears here.'}
+                </p>
+                <div className="relative w-full sm:w-68 shrink-0">
+                  <Search className="w-3.5 h-3.5 text-[#7C766D] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={telegramSearch}
+                    onChange={(e) => setTelegramSearch(e.target.value)}
+                    placeholder={isZh ? '搜索 @飞机号、消息内容、对象…' : 'Search @handle, message, companion…'}
+                    className="w-full h-9 pl-8 pr-3 rounded-xl border border-[#D7D1C6] bg-[#F8F7F4] text-[12.5px] text-[#171614] focus:outline-none focus:border-[#171614]"
+                  />
+                </div>
+              </div>
+
+              {filteredTelegrams.length === 0 ? (
+                <div className="p-10 rounded-2xl bg-white border border-dashed border-[#D7D1C6] text-center space-y-2">
+                  <Send className="w-8 h-8 text-[#26A5E4] mx-auto" />
+                  <p className="text-[14px] text-[#5C564E]">
+                    {isZh
+                      ? '暂无提交的飞机账号记录。用户使用可登录飞机号并给客服发消息提交后，会立即出现在这里。'
+                      : 'No Telegram submissions yet.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {filteredTelegrams.map((sub) => {
+                    const tgLink = getTelegramUrlForHandle(sub.telegramHandle);
+                    return (
+                      <div
+                        key={sub.submissionId}
+                        className="p-4 rounded-2xl bg-white border border-[#E6E1D8] flex flex-col md:flex-row md:items-center justify-between gap-3.5"
+                      >
+                        <div className="space-y-1.5 min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="px-2.5 py-1 rounded-lg bg-[#E0F2FE] border border-[#7DD3FC] text-[#0369A1] font-mono-tabular text-[13.5px] font-bold">
+                              {sub.telegramHandle}
+                            </span>
+                            {tgLink && (
+                              <a
+                                href={tgLink}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-[11.5px] font-semibold text-[#0284C7] hover:underline inline-flex items-center gap-0.5"
+                              >
+                                <span>{isZh ? '打开飞机主页' : 'Open TG'}</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            )}
+                            <span className="px-2 py-0.5 rounded-md bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] text-[11px] font-semibold">
+                              {isZh ? '可登录 · 已给客服发消息' : 'Loggable · Messaged Support'}
+                            </span>
+                            {sub.verifiedByAdmin ? (
+                              <span className="px-2 py-0.5 rounded-md bg-[#059669] text-white text-[11px] font-bold">
+                                {isZh ? '已核验通过' : 'Verified'}
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-md bg-[#FEF3C7] text-[#92400E] text-[11px] font-semibold">
+                                {isZh ? '待客服核验' : 'Pending Review'}
+                              </span>
+                            )}
+                            <span className="px-2 py-0.5 rounded-md bg-[#F4EFE6] text-[#8A7452] text-[10.5px] font-semibold">
+                              {sub.source === 'login'
+                                ? isZh
+                                  ? '登录验证'
+                                  : 'Login'
+                                : sub.source === 'chat'
+                                  ? isZh
+                                    ? '聊天窗申请'
+                                    : 'Chat Apply'
+                                  : isZh
+                                    ? '客服申请'
+                                    : 'Concierge Apply'}
+                            </span>
+                          </div>
+
+                          <div className="p-2.5 rounded-xl bg-[#F8F7F4] border border-[#E6E1D8] text-[12.5px] text-[#171614]">
+                            <span className="font-semibold text-[#065F46]">
+                              {isZh ? '给客服 @Wendy990031 发送的消息：' : 'Message to @Wendy990031: '}
+                            </span>
+                            <span>{sub.supportMessage}</span>
+                          </div>
+
+                          <p className="text-[11.5px] text-[#7C766D] font-mono-tabular">
+                            {isZh ? '用户 ID：' : 'User ID: '}
+                            {sub.userId}
+                            {sub.targetProfileName
+                              ? ` · ${isZh ? '申请联系对象：' : 'Target: '}${sub.targetProfileName}`
+                              : ''}
+                            {' · '}
+                            {formatShortDateTime(sub.updatedAt)}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(sub.telegramHandle);
+                              setCopiedTgId(sub.submissionId);
+                              window.setTimeout(() => setCopiedTgId(null), 1800);
+                            }}
+                            className="h-8.5 px-2.5 rounded-lg border border-[#D7D1C6] bg-[#F8F7F4] hover:border-[#171614] text-[11.5px] font-semibold text-[#171614] inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            {copiedTgId === sub.submissionId ? (
+                              <Check className="w-3.5 h-3.5 text-[#059669]" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5 text-[#8A7452]" />
+                            )}
+                            <span>
+                              {copiedTgId === sub.submissionId
+                                ? isZh
+                                  ? '已复制'
+                                  : 'Copied'
+                                : isZh
+                                  ? '复制账号'
+                                  : 'Copy'}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={updatingTgId === sub.submissionId}
+                            onClick={() => void handleToggleTelegramVerified(sub)}
+                            className={`h-8.5 px-3 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 ${
+                              sub.verifiedByAdmin
+                                ? 'border border-[#D7D1C6] bg-white text-[#4D4943] hover:border-[#171614]'
+                                : 'bg-[#059669] hover:bg-[#047857] text-white'
+                            }`}
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>
+                              {sub.verifiedByAdmin
+                                ? isZh
+                                  ? '取消核验'
+                                  : 'Revoke'
+                                : isZh
+                                  ? '确认已给客服发消息 (核验通过)'
+                                  : 'Verify Messaged Support'}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={updatingTgId === sub.submissionId}
+                            onClick={() => void handleDeleteTelegramSubmission(sub.submissionId)}
+                            aria-label="Delete telegram record"
+                            title={isZh ? '删除飞机账号记录' : 'Delete record'}
+                            className="h-8.5 w-8.5 rounded-lg border border-[#E6E1D8] text-[#7C766D] hover:text-[#B3402F] hover:border-[#B3402F] inline-flex items-center justify-center cursor-pointer disabled:opacity-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: PRODUCT PURCHASE & ORDER RECORDS */}
           {activeTab === 'orders' && (
             <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -1292,30 +1814,42 @@ export function AdminConsoleModal({
                 </div>
               </div>
 
-              {/* Filter Chips */}
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(
-                  [
-                    { id: 'all', label: isZh ? '全部记录' : 'All' },
-                    { id: 'travel_cart', label: isZh ? '旅行商城购买' : 'Store Cart' },
-                    { id: 'chat', label: isZh ? '聊天窗订单' : 'Chat Orders' },
-                    { id: 'booking', label: isZh ? '预约协调单' : 'Bookings' },
-                    { id: 'verify', label: isZh ? '待验证 / 待确认' : 'Needs Verify' },
-                  ] as const
-                ).map((chip) => (
-                  <button
-                    key={chip.id}
-                    type="button"
-                    onClick={() => setOrderSourceFilter(chip.id)}
-                    className={`h-8 px-3 rounded-lg text-[12px] font-semibold cursor-pointer ${
-                      orderSourceFilter === chip.id
-                        ? 'bg-[#171614] text-white'
-                        : 'bg-white border border-[#E6E1D8] text-[#4D4943] hover:border-[#171614]'
-                    }`}
-                  >
-                    {chip.label}
-                  </button>
-                ))}
+              {/* Filter Chips & Search */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: 'all', label: isZh ? '全部记录' : 'All' },
+                      { id: 'travel_cart', label: isZh ? '旅行商城购买' : 'Store Cart' },
+                      { id: 'chat', label: isZh ? '聊天窗订单' : 'Chat Orders' },
+                      { id: 'booking', label: isZh ? '预约协调单' : 'Bookings' },
+                      { id: 'verify', label: isZh ? '待验证 / 待确认' : 'Needs Verify' },
+                    ] as const
+                  ).map((chip) => (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      onClick={() => setOrderSourceFilter(chip.id)}
+                      className={`h-8 px-3 rounded-lg text-[12px] font-semibold cursor-pointer ${
+                        orderSourceFilter === chip.id
+                          ? 'bg-[#171614] text-white'
+                          : 'bg-white border border-[#E6E1D8] text-[#4D4943] hover:border-[#171614]'
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="relative w-full sm:w-64">
+                  <Search className="w-3.5 h-3.5 text-[#7C766D] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={orderSearch}
+                    onChange={(e) => setOrderSearch(e.target.value)}
+                    placeholder={isZh ? '搜索订单号、商品、城市、TG…' : 'Search order #, item, city…'}
+                    className="w-full h-9 pl-8 pr-3 rounded-xl border border-[#D7D1C6] bg-white text-[12.5px] text-[#171614] focus:outline-none focus:border-[#171614]"
+                  />
+                </div>
               </div>
 
               {filteredOrders.length === 0 ? (
@@ -1396,6 +1930,14 @@ export function AdminConsoleModal({
                         </button>
                         <button
                           type="button"
+                          onClick={() => void handleUpdateOrderStatus(order, 'verification_required')}
+                          className="h-8.5 px-2.5 rounded-lg border border-[#F59E0B]/50 bg-[#FEF3C7]/60 hover:bg-[#FEF3C7] text-[12px] font-semibold text-[#92400E] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <ShieldAlert className="w-3.5 h-3.5" />
+                          <span>{isZh ? '需验证' : 'Verify'}</span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => void handleUpdateOrderStatus(order, 'confirmed')}
                           className="h-8.5 px-3 rounded-lg border border-[#D7D1C6] hover:border-[#171614] text-[12px] font-semibold text-[#171614] inline-flex items-center gap-1 cursor-pointer"
                         >
@@ -1409,6 +1951,15 @@ export function AdminConsoleModal({
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           <span>{isZh ? '标记已支付' : 'Paid'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteOrder(order.orderId)}
+                          aria-label="Delete order"
+                          title={isZh ? '删除订单记录' : 'Delete order'}
+                          className="h-8.5 w-8.5 rounded-lg border border-[#E6E1D8] text-[#7C766D] hover:text-[#B3402F] hover:border-[#B3402F] inline-flex items-center justify-center cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </div>
@@ -1492,18 +2043,31 @@ export function AdminConsoleModal({
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setOrderPanelOpen((v) => !v)}
-                    className={`h-8.5 px-3 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                      orderPanelOpen
-                        ? 'bg-[#8A7452] text-white'
-                        : 'bg-[#171614] text-white hover:bg-[#2E2C28]'
-                    }`}
-                  >
-                    <ShoppingBag className="w-3.5 h-3.5" />
-                    <span>{isZh ? '发送同款商品订单分享' : 'Share Product Order'}</span>
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {messages.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void handleClearThread(selectedProfile.id)}
+                        title={isZh ? '清空当前对话' : 'Clear thread'}
+                        className="h-8.5 px-2.5 rounded-lg border border-[#E6E1D8] text-[#7C766D] hover:text-[#B3402F] hover:border-[#B3402F] text-[12px] font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">{isZh ? '清空对话' : 'Clear'}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setOrderPanelOpen((v) => !v)}
+                      className={`h-8.5 px-3 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                        orderPanelOpen
+                          ? 'bg-[#8A7452] text-white'
+                          : 'bg-[#171614] text-white hover:bg-[#2E2C28]'
+                      }`}
+                    >
+                      <ShoppingBag className="w-3.5 h-3.5" />
+                      <span>{isZh ? '发送同款商品订单分享' : 'Share Product Order'}</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Messages Stream */}

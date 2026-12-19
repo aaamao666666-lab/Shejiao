@@ -15,6 +15,7 @@ import {
 import { translate, type Lang } from '../data/i18n';
 import { profileJob, profileTags, type CompanionProfile } from '../data/profiles';
 import { EditorialPortrait } from './EditorialPortrait';
+import { getWabotChatAttrs, useCompanionOverrides } from '../lib/companionOverrides';
 
 interface InterestsDrawerProps {
   lang: Lang;
@@ -157,6 +158,7 @@ export function InterestsDrawer({
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
 
   const t = (k: string) => translate(lang, k);
+  const overrides = useCompanionOverrides();
   const tags = profileTags(profile, lang);
 
   useEffect(() => {
@@ -335,6 +337,7 @@ export function InterestsDrawer({
                     {onAskInChat && (
                       <button
                         type="button"
+                        {...getWabotChatAttrs(profile, overrides)}
                         onClick={() => handleAskTag(tag)}
                         className="h-8 px-3 rounded-lg bg-[#F8F7F4] border border-[#E6E1D8] text-[12px] font-semibold text-[#171614] hover:bg-[#171614] hover:text-white hover:border-[#171614] transition-colors inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                       >
@@ -401,6 +404,7 @@ export function InterestsDrawer({
                         {onAskInChat && (
                           <button
                             type="button"
+                            {...getWabotChatAttrs(profile, overrides)}
                             onClick={() => {
                               onClose();
                               onAskInChat(lang === 'zh' ? card.promptZh : card.promptEn);

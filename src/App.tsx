@@ -3,12 +3,19 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isValidLang, pickLang, translate, type Lang } from './data/i18n';
 import { PROFILES, type CompanionProfile, type ProfileComment } from './data/profiles';
 import type { AppPage, ChatThread, EntertainmentTab, SavedOrder } from './types';
-import { refreshCompanionOverrides } from './lib/companionOverrides';
+import { openWabotForProfile, refreshCompanionOverrides } from './lib/companionOverrides';
 import { getOrCreateClientId, trackUserActivity } from './lib/clientTelemetry';
+import {
+  computeHolographicWeather,
+  getCurrentHourFloat,
+  mapWmoCodeToCondition,
+  type WeatherCondition,
+} from './lib/weatherSystem';
+import { HolographicWeatherStage } from './components/HolographicWeatherStage';
 import { Navbar } from './components/Navbar';
 import { UrbanCompanionLogo } from './components/BrandLogos';
 import { HeroSection } from './components/HeroSection';
@@ -92,6 +99,12 @@ export default function App() {
   const [telegramAccount, setTelegramAccount] = useState<string | null>(() =>
     readStorage<string | null>('uc_telegram_account', null)
   );
+  const [loginProvider, setLoginProvider] = useState<'google' | 'telegram' | 'email' | null>(() =>
+    readStorage<'google' | 'telegram' | 'email' | null>('uc_login_provider', null)
+  );
+  const [userAvatarUrl, setUserAvatarUrl] = useState<string | null>(() =>
+    readStorage<string | null>('uc_avatar_url', null)
+  );
   const [savedIds, setSavedIds] = useState<string[]>(() =>
     readStorage<string[]>('uc_saved_ids', [])
   );
@@ -147,9 +160,8 @@ export default function App() {
   const [loginOpen, setLoginOpen] = useState(false);
   const [loginRequireTelegram, setLoginRequireTelegram] = useState(false);
 
-  // Pop up YouTube Live Match + Watch-Together Invite ~5s after entering the public site
+  // Live Match modal only opens when explicitly triggered by the user
   const [sportsOpen, setSportsOpen] = useState<boolean>(false);
-  const [welcomeSportsShown, setWelcomeSportsShown] = useState<boolean>(false);
   const [cinemaPartySession, setCinemaPartySession] = useState<CinemaPartyPayload | null>(null);
 
   // Floating Green Notification Toast with Avatar (messages, likes, KTV duet, movie invite)
@@ -165,6 +177,61 @@ export default function App() {
   const [isCertifiedMember, setIsCertifiedMember] = useState<boolean>(() =>
     readStorage<boolean>('uc_certified_member', false)
   );
+
+  // Holographic Weather & Diurnal Atmosphere (drives site-wide warm/cool tones, Sun/Moon arc & Farm rain)
+  const [weatherHour, setWeatherHour] = useState<number>(() => getCurrentHourFloat());
+  const [weatherCondition, setWeatherCondition] = useState<WeatherCondition>('clear');
+  const [weatherTempC, setWeatherTempC] = useState<number>(22);
+  const [weatherAutoMode, setWeatherAutoMode] = useState<boolean>(true);
+
+  const weather = useMemo(
+    () =>
+      computeHolographicWeather(
+        weatherHour,
+        weatherCondition,
+        weatherTempC,
+        weatherAutoMode
+      ),
+    [weatherHour, weatherCondition, weatherTempC, weatherAutoMode]
+  );
+
+  useEffect(() => {
+    if (!weatherAutoMode) return;
+    setWeatherHour(getCurrentHourFloat());
+    const timer = window.setInterval(() => {
+      setWeatherHour(getCurrentHourFloat());
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [weatherAutoMode]);
+
+  useEffect(() => {
+    if (isAdminRoute) return;
+    let cancelled = false;
+    const fetchLiveWeather = async () => {
+      try {
+        const res = await fetch(
+          'https://api.open-meteo.com/v1/forecast?latitude=37.77&longitude=-122.42&current=temperature_2m,weather_code'
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          current?: { temperature_2m?: number; weather_code?: number };
+        };
+        if (cancelled || !data.current) return;
+        if (typeof data.current.temperature_2m === 'number') {
+          setWeatherTempC(Math.round(data.current.temperature_2m));
+        }
+        if (typeof data.current.weather_code === 'number') {
+          setWeatherCondition(mapWmoCodeToCondition(data.current.weather_code));
+        }
+      } catch {
+        // silently fall back to local diurnal sky
+      }
+    };
+    void fetchLiveWeather();
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdminRoute]);
 
   const triggerFloatingAlert = useCallback(
     (
@@ -220,33 +287,8 @@ export default function App() {
       userId: getOrCreateClientId(),
       email: userEmail,
       telegramHandle: telegramAccount,
-      lang,
-      isPhotoVerified: verifiedAt > 0,
-      messagesSent: totalMsgs,
-      pageViewsDelta: 1,
-    }).then((u) => {
-      if (typeof u?.isCertifiedMember === 'boolean') {
-        setIsCertifiedMember(u.isCertifiedMember);
-        try {
-          localStorage.setItem('uc_certified_member', JSON.stringify(u.isCertifiedMember));
-        } catch {
-          // ignore
-        }
-      }
-    });
-  }, [isAdminRoute]);
-
-  useEffect(() => {
-    void refreshCompanionOverrides();
-    if (isAdminRoute) return;
-    const totalMsgs = Object.values(chatThreadsRef.current).reduce(
-      (sum, th) => sum + (th?.userCount ?? 0),
-      0
-    );
-    void trackUserActivity({
-      userId: getOrCreateClientId(),
-      email: userEmail,
-      telegramHandle: telegramAccount,
+      loginProvider: loginProvider ?? undefined,
+      avatarUrl: userAvatarUrl ?? undefined,
       lang,
       isPhotoVerified: verifiedAt > 0,
       messagesSent: totalMsgs,
@@ -271,81 +313,93 @@ export default function App() {
     };
   }, []);
 
-  // Show Live Sports Match + Watch-Together Invite popup ~5 seconds after entering the site
+  // Finite curated notifications (max 4 per session: 1 system match, 1 singing, 1 message, 1 live match invite)
   useEffect(() => {
-    if (isAdminRoute || welcomeSportsShown) return;
-    const timer = window.setTimeout(() => {
-      setWelcomeSportsShown(true);
-      setSportsOpen(true);
-    }, 5000);
-    return () => window.clearTimeout(timer);
-  }, [isAdminRoute, welcomeSportsShown]);
+    if (isAdminRoute) return;
 
-  // Staggered social notifications every ~30 seconds (never bursting all at once):
-  // Cycles across likes, KTV singing team invites, movie watch invites, and messages
-  useEffect(() => {
-    if (isAdminRoute || !welcomeSportsShown) return;
+    const STAGGER_SEQUENCE: NotificationKind[] = ['match', 'ktv', 'message', 'cinema'];
+    let intervalId: number | null = null;
 
     const dispatchNextStaggeredAlert = () => {
+      if (staggerIndexRef.current >= STAGGER_SEQUENCE.length) {
+        if (intervalId) {
+          window.clearInterval(intervalId);
+          intervalId = null;
+        }
+        return;
+      }
       if (sportsOpen || chatProfile || membershipGate.open) return;
+
       const featured = PROFILES.filter((p) => p.featured);
       const step = staggerIndexRef.current;
       staggerIndexRef.current += 1;
 
       const sender = featured[step % featured.length] ?? PROFILES[0];
-      const kinds: NotificationKind[] = ['like', 'ktv', 'cinema', 'message'];
-      const kind = kinds[step % kinds.length];
+      const kind = STAGGER_SEQUENCE[step];
 
       const body = pickLang(lang, {
         en:
-          kind === 'like'
-            ? 'Liked your profile & City Garden updates ❤️'
+          kind === 'match'
+            ? 'System matched you with a nearby online local friend! Say hello~'
             : kind === 'ktv'
-              ? 'Invited you to a KTV Singing Team 🎤: "Care to join a duet?"'
+              ? 'Invited you to a KTV Singing Room 🎤: "Care to sing a duet together?"'
               : kind === 'cinema'
-                ? 'Invited you to Watch a Movie Together 🎬: "Join tonight\'s screening?"'
-                : 'Sent a new message 💬: "Up for a quiet café or gallery chat this weekend?"',
+                ? 'Invite her to Watch Live Match Together ⚽: "Tonight\'s live broadcast is starting — join me?"'
+                : 'Sent a new private message 💬: "Up for a quiet café or gallery chat this weekend?"',
         zh:
-          kind === 'like'
-            ? '赞了你的个人主页与同城庄园动态 ❤️'
+          kind === 'match'
+            ? '系统为您匹配到附近在线的同城好友！现在正好同城在线，打个招呼吧～'
             : kind === 'ktv'
-              ? '发来 KTV 唱歌组队邀请 🎤：「点好了伴奏，一起来对唱一首吗？」'
+              ? '发来 KTV 唱歌邀请 🎤：「点好了伴奏，一起来对唱一首吗？」'
               : kind === 'cinema'
-                ? '发来看电影同步邀请 🎬：「今晚经典浪漫电影放映厅，一起看吗？」'
+                ? '邀请她一起看球赛 ⚽：「今晚焦点赛事直播开始了，要一起连麦看球赛吗？」'
                 : '发来一条新消息 💬：「周末想约美术馆或咖啡馆聊聊，有时间吗？」',
         ko:
-          kind === 'like'
-            ? '회원님의 프로필과 시티 가든 소식에 좋아요를 눌렀습니다 ❤️'
+          kind === 'match'
+            ? '근처 온라인 로컬 친구를 매칭해 드렸습니다! 지금 인사를 건네보세요~'
             : kind === 'ktv'
-              ? 'KTV 노래 팀 초대를 보냈습니다 🎤: "함께 듀엣 부르실래요?"'
+              ? 'KTV 노래 초대를 보냈습니다 🎤: "함께 듀엣 부르실래요?"'
               : kind === 'cinema'
-                ? '함께 영화 보기 초대를 보냈습니다 🎬: "오늘 밤 상영관 함께 보실래요?"'
+                ? '함께 경기 라이브 보기 초대 ⚽: "오늘 밤 생중계 같이 볼래요?"'
                 : '새 메시지를 보냈습니다 💬: "주말에 조용한 카페나 갤러리 어떠세요?"',
         ja:
-          kind === 'like'
-            ? 'プロフィールとシティガーデンの投稿にいいねしました ❤️'
+          kind === 'match'
+            ? '近くのオンライン地元フレンドとマッチングしました！ぜひ挨拶してみましょう～'
             : kind === 'ktv'
               ? 'KTVデュエット招待が届きました 🎤：「一緒に一曲歌いませんか？」'
               : kind === 'cinema'
-                ? '映画同時視聴の招待が届きました 🎬：「今夜のシネマ、一緒に観ませんか？」'
+                ? 'スポーツライブ観戦への招待 ⚽：「今夜の生中継、一緒に観ませんか？」'
                 : '新しいメッセージ 💬：「週末にカフェやギャラリーでお話ししませんか？」',
         fr:
-          kind === 'like'
-            ? 'A aimé votre profil et votre Jardin Urbain ❤️'
+          kind === 'match'
+            ? 'Une amie locale en ligne à proximité vous correspond ! Dites bonjour~'
             : kind === 'ktv'
               ? 'Vous invite en duo KTV 🎤 : « On chante ensemble ? »'
               : kind === 'cinema'
-                ? 'Vous invite au Cinéma Live 🎬 : « On regarde le film ce soir ? »'
+                ? 'Regardez le match en direct ensemble ⚽ : « On regarde ce soir ? »'
                 : 'Nouveau message 💬 : « Un café ou une galerie ce week-end ? »',
       });
       triggerFloatingAlert(sender, body, kind === 'cinema' ? 'sports' : 'chat', kind);
+
+      if (staggerIndexRef.current >= STAGGER_SEQUENCE.length && intervalId) {
+        window.clearInterval(intervalId);
+        intervalId = null;
+      }
     };
 
-    const interval = window.setInterval(dispatchNextStaggeredAlert, 30000);
-    return () => window.clearInterval(interval);
+    const initialTimer = window.setTimeout(() => {
+      dispatchNextStaggeredAlert();
+      intervalId = window.setInterval(dispatchNextStaggeredAlert, 24000);
+    }, 9000);
+
+    return () => {
+      window.clearTimeout(initialTimer);
+      if (intervalId) {
+        window.clearInterval(intervalId);
+      }
+    };
   }, [
     isAdminRoute,
-    welcomeSportsShown,
     sportsOpen,
     chatProfile,
     membershipGate.open,
@@ -534,6 +588,11 @@ export default function App() {
   };
 
   const handleRequestChat = (profile: CompanionProfile) => {
+    if (openWabotForProfile(profile)) {
+      setFloatingAlert(null);
+      setUnreadCount(0);
+      return;
+    }
     if (exclusiveCompanionId && exclusiveCompanionId !== profile.id) {
       setExclusiveConflictProfile(profile);
       return;
@@ -551,43 +610,92 @@ export default function App() {
 
   const handleSignIn = (email: string) => {
     setUserEmail(email);
+    setLoginProvider('email');
     try {
       localStorage.setItem('uc_member_email', JSON.stringify(email));
+      localStorage.setItem('uc_login_provider', JSON.stringify('email'));
     } catch {
       // ignore
     }
     void trackUserActivity({
       userId: getOrCreateClientId(),
       email,
+      loginProvider: 'email',
     });
   };
 
-  const handleSignInTelegram = (handle: string) => {
-    setTelegramAccount(handle);
-    if (!userEmail) {
-      setUserEmail(handle);
-    }
+  const handleSignInGoogle = (payload: {
+    email: string;
+    name: string;
+    avatarUrl?: string;
+  }) => {
+    setUserEmail(payload.email);
+    setLoginProvider('google');
+    setUserAvatarUrl(payload.avatarUrl ?? null);
     try {
-      localStorage.setItem('uc_telegram_account', JSON.stringify(handle));
-      if (!userEmail) {
-        localStorage.setItem('uc_member_email', JSON.stringify(handle));
+      localStorage.setItem('uc_member_email', JSON.stringify(payload.email));
+      localStorage.setItem('uc_login_provider', JSON.stringify('google'));
+      if (payload.avatarUrl) {
+        localStorage.setItem('uc_avatar_url', JSON.stringify(payload.avatarUrl));
       }
     } catch {
       // ignore
     }
     void trackUserActivity({
       userId: getOrCreateClientId(),
+      name: payload.name,
+      email: payload.email,
+      loginProvider: 'google',
+      avatarUrl: payload.avatarUrl ?? undefined,
+      pageViewsDelta: 1,
+    });
+  };
+
+  const handleSignInTelegram = (
+    handle: string,
+    meta?: { supportMessage?: string; userId?: string }
+  ) => {
+    setTelegramAccount(handle);
+    if (!userEmail) {
+      setUserEmail(handle);
+      setLoginProvider('telegram');
+    }
+    if (meta?.userId) {
+      try {
+        localStorage.setItem('uc_client_id', meta.userId);
+      } catch {
+        // ignore
+      }
+    }
+    try {
+      localStorage.setItem('uc_telegram_account', JSON.stringify(handle));
+      if (!userEmail) {
+        localStorage.setItem('uc_member_email', JSON.stringify(handle));
+        localStorage.setItem('uc_login_provider', JSON.stringify('telegram'));
+      }
+    } catch {
+      // ignore
+    }
+    void trackUserActivity({
+      userId: meta?.userId || getOrCreateClientId(),
       telegramHandle: handle,
       email: userEmail || handle,
+      loginProvider: loginProvider ?? 'telegram',
+      telegramMessagedSupport: true,
+      telegramSupportMessage: meta?.supportMessage,
     });
   };
 
   const handleSignOut = () => {
     setUserEmail(null);
     setTelegramAccount(null);
+    setLoginProvider(null);
+    setUserAvatarUrl(null);
     try {
       localStorage.removeItem('uc_member_email');
       localStorage.removeItem('uc_telegram_account');
+      localStorage.removeItem('uc_login_provider');
+      localStorage.removeItem('uc_avatar_url');
     } catch {
       // ignore
     }
@@ -597,6 +705,148 @@ export default function App() {
     setLoginRequireTelegram(true);
     setLoginOpen(true);
   };
+
+  // Customer service Telegram application -> requires loggable handle & Support message proof, syncs to backend & companion
+  const handleSubmitTelegramApplication = useCallback(
+    async (
+      rawTelegram: string,
+      targetProfile?: CompanionProfile | null,
+      meta?: {
+        supportMessage?: string;
+        hasMessagedSupport?: boolean;
+        source?: 'application' | 'chat';
+      }
+    ): Promise<{
+      ok: boolean;
+      error?: string;
+      normalizedHandle?: string;
+      companionName?: string;
+    }> => {
+      const target =
+        targetProfile ??
+        (exclusiveCompanionId
+          ? PROFILES.find((p) => p.id === exclusiveCompanionId) ?? PROFILES[0]
+          : PROFILES[0]);
+      try {
+        const res = await fetch('/api/telegram-applications', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            userId: getOrCreateClientId(),
+            userTelegram: rawTelegram,
+            profileId: target.id,
+            profileName: target.name,
+            email: userEmail ?? undefined,
+            supportMessage: meta?.supportMessage,
+            hasMessagedSupport: meta?.hasMessagedSupport ?? Boolean(telegramAccount),
+            source: meta?.source ?? 'application',
+          }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          error?: string;
+          userTelegram?: string;
+          thread?: ChatThread;
+        };
+        if (!res.ok || !data.ok || !data.userTelegram) {
+          return {
+            ok: false,
+            error: data.error,
+          };
+        }
+        const normalized = data.userTelegram;
+        setTelegramAccount(normalized);
+        if (!loginProvider) {
+          setLoginProvider('telegram');
+        }
+        try {
+          localStorage.setItem('uc_telegram_account', JSON.stringify(normalized));
+          if (!loginProvider) {
+            localStorage.setItem('uc_login_provider', JSON.stringify('telegram'));
+          }
+        } catch {
+          // ignore
+        }
+        const replyMsg = {
+          id: `b-tg-${Date.now()}`,
+          sender: 'bot' as const,
+          text:
+            lang === 'zh'
+              ? `收到客服转交的你的飞机号 ${normalized} 啦！我这就去 Telegram 添加你为好友，一会我们直接在飞机上私聊～`
+              : `Just received your Telegram handle (${normalized}) from Support! Adding you on Telegram right away~`,
+          ts: Date.now() + 2,
+        };
+        const baseMessages = data.thread?.messages ?? chatThreadsRef.current[target.id]?.messages ?? [];
+        const updatedThread: ChatThread = {
+          messages: [...baseMessages, replyMsg],
+          userCount: data.thread?.userCount ?? chatThreadsRef.current[target.id]?.userCount ?? 0,
+          updatedAt: Date.now(),
+        };
+        setChatThreads((prev) => ({
+          ...prev,
+          [target.id]: updatedThread,
+        }));
+        void fetch('/api/chat-sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ profileId: target.id, thread: updatedThread }),
+        }).catch(() => {
+          // ignore
+        });
+        return {
+          ok: true,
+          normalizedHandle: normalized,
+          companionName: target.firstName,
+        };
+      } catch {
+        return {
+          ok: false,
+          error:
+            lang === 'zh'
+              ? '网络连接失败，请稍后重试。'
+              : 'Network connection failed. Please retry.',
+        };
+      }
+    },
+    [exclusiveCompanionId, lang, userEmail, telegramAccount, loginProvider]
+  );
+
+  // Guard dog catches user stealing crops -> seeds companion chat message and immediately pops open chat dialog
+  const handleCaughtByDogChat = useCallback(
+    (profile: CompanionProfile, caughtText: string) => {
+      const existing = chatThreadsRef.current[profile.id];
+      const baseMessages = existing?.messages ?? [
+        {
+          id: `sys-guide-${profile.id}`,
+          sender: 'system' as const,
+          text:
+            lang === 'zh'
+              ? `同城庄园互动对话：你在偷菜时被 ${profile.firstName} 的小柴犬抓个正着，系统已自动为你开启对话窗口。`
+              : `City Garden Alert: ${profile.firstName}'s Shiba caught you sneaking crops — opening private chat.`,
+          ts: Date.now() - 500,
+        },
+      ];
+      const nextThread: ChatThread = {
+        messages: [
+          ...baseMessages,
+          {
+            id: `dog-catch-${Date.now()}`,
+            sender: 'bot',
+            text: caughtText,
+            ts: Date.now(),
+          },
+        ],
+        userCount: existing?.userCount ?? 0,
+        updatedAt: Date.now(),
+      };
+      handleUpdateThread(profile.id, nextThread);
+      setExclusiveCompanionId(profile.id);
+      setFloatingAlert(null);
+      setUnreadCount(0);
+      setChatProfile(profile);
+    },
+    [handleUpdateThread, lang]
+  );
 
   const handleOrderConfirmed = (order: SavedOrder) => {
     setLastOrder(order);
@@ -653,12 +903,35 @@ export default function App() {
     : null;
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8F7F4] text-[#171614]">
+    <div
+      style={{ backgroundColor: weather.canvasBg }}
+      className="min-h-screen flex flex-col text-[#171614] relative transition-colors duration-1000"
+    >
+      {/* Site-Wide Holographic Weather Sky Wash, Sun/Moon Arc & Interactive Capsule */}
+      <HolographicWeatherStage
+        lang={lang}
+        weather={weather}
+        onChangeHour={(nextHour) => {
+          setWeatherAutoMode(false);
+          setWeatherHour(nextHour);
+        }}
+        onChangeCondition={(nextCondition) => {
+          setWeatherAutoMode(false);
+          setWeatherCondition(nextCondition);
+        }}
+        onResetAuto={() => {
+          setWeatherAutoMode(true);
+          setWeatherHour(getCurrentHourFloat());
+          setWeatherCondition('clear');
+        }}
+      />
+
       <Navbar
         lang={lang}
         activePage={activePage}
         activeThreadsCount={activeThreadsCount}
         unreadCount={unreadCount}
+        headerBg={weather.headerBg}
         onNavigate={(page) => {
           if (page === 'messages') {
             setUnreadCount(0);
@@ -670,6 +943,7 @@ export default function App() {
         onSelectLang={setLang}
         userEmail={userEmail}
         telegramAccount={telegramAccount}
+        loginProvider={loginProvider}
         onOpenLogin={() => {
           setLoginRequireTelegram(false);
           setLoginOpen(true);
@@ -702,7 +976,7 @@ export default function App() {
         }}
       />
 
-      <main className="flex-1">
+      <main className="flex-1 relative z-10">
         {activePage === 'home' && (
           <HeroSection
             lang={lang}
@@ -754,9 +1028,15 @@ export default function App() {
             lang={lang}
             activeTab={loungeTab}
             onTabChange={setLoungeTab}
+            weather={weather}
+            onChangeWeatherCondition={(nextCondition) => {
+              setWeatherAutoMode(false);
+              setWeatherCondition(nextCondition);
+            }}
             onFriendMessageAlert={(profile, text) => {
               triggerFloatingAlert(profile, text, 'chat');
             }}
+            onCaughtByDogChat={handleCaughtByDogChat}
           />
         )}
 
@@ -791,7 +1071,10 @@ export default function App() {
       </main>
 
       {/* Quiet Editorial Footer (Public Frontend Only — No Admin Links) */}
-      <footer className="border-t border-[#E6E1D8] bg-[#F1EFEA] py-8">
+      <footer
+        style={{ backgroundColor: weather.footerBg }}
+        className="relative z-10 border-t border-[#E6E1D8] bg-[#F1EFEA] py-8 transition-colors duration-1000"
+      >
         <div className="max-w-[1200px] mx-auto px-4 sm:px-7 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-5">
           <div>
             <button
@@ -910,6 +1193,7 @@ export default function App() {
         onUnlockExclusiveTelegram={(profileId) => {
           handleLockExclusiveCompanion(profileId, true);
         }}
+        onSubmitTelegramApplication={handleSubmitTelegramApplication}
         onUpdateThread={handleUpdateThread}
         onBotMessageReceived={(profile, text) => {
           triggerFloatingAlert(profile, text, 'chat');
@@ -964,11 +1248,14 @@ export default function App() {
         onClose={() => setLoginOpen(false)}
         onSignIn={handleSignIn}
         onSignInTelegram={handleSignInTelegram}
+        onSignInGoogle={handleSignInGoogle}
       />
 
       <MembershipGateModal
         lang={lang}
         context={membershipGate}
+        telegramAccount={telegramAccount}
+        onSubmitTelegramApplication={handleSubmitTelegramApplication}
         onClose={() => setMembershipGate({ open: false })}
       />
     </div>

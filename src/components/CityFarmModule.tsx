@@ -1,18 +1,44 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Clock,
+  CloudRain,
   Coins,
   Droplets,
   Hand,
+  MessageCircle,
   Package,
   ShoppingBag,
   Sparkles,
   Sprout,
+  Sun,
   Users,
+  X,
   Zap,
 } from 'lucide-react';
-import type { Lang } from '../data/i18n';
+import { pickLang, type Lang } from '../data/i18n';
 import { PROFILES, type CompanionProfile } from '../data/profiles';
+import { getWabotChatAttrs } from '../lib/companionOverrides';
+import type { HolographicWeatherState, WeatherCondition } from '../lib/weatherSystem';
 import { EditorialPortrait } from './EditorialPortrait';
+
+const FARM_RAIN_DROPS = Array.from({ length: 36 }, (_, idx) => ({
+  id: idx,
+  left: `${(idx * 2.85 + (idx % 5) * 0.7) % 98}%`,
+  delay: `${(idx % 9) * 0.16}s`,
+  duration: `${0.68 + (idx % 4) * 0.14}s`,
+  height: `${24 + (idx % 3) * 11}px`,
+}));
+
+const FARM_RAIN_RIPPLES = [
+  { id: 0, left: '14%', top: '42%', delay: '0.1s' },
+  { id: 1, left: '32%', top: '66%', delay: '0.55s' },
+  { id: 2, left: '51%', top: '48%', delay: '0.95s' },
+  { id: 3, left: '68%', top: '72%', delay: '0.35s' },
+  { id: 4, left: '24%', top: '82%', delay: '1.15s' },
+  { id: 5, left: '46%', top: '78%', delay: '0.75s' },
+  { id: 6, left: '78%', top: '52%', delay: '1.35s' },
+  { id: 7, left: '88%', top: '76%', delay: '0.2s' },
+];
 
 interface CropDef {
   id: string;
@@ -109,6 +135,7 @@ interface FarmPlot {
   watered: boolean;
   hasWeed: boolean;
   stolenByMe: boolean;
+  stolenAt?: number | null;
 }
 
 interface FarmLogEntry {
@@ -130,6 +157,20 @@ interface FarmState {
 }
 
 const STORAGE_KEY = 'uc_city_farm_v1';
+const STEAL_COOLDOWN_MS = 60 * 60 * 1000; // 1 hour before stolen crop recovers
+
+function getStealCooldownLeftSec(plot: FarmPlot, nowTs: number): number {
+  if (!plot.stolenByMe) return 0;
+  if (!plot.stolenAt) return Math.floor(STEAL_COOLDOWN_MS / 1000);
+  const diffMs = plot.stolenAt + STEAL_COOLDOWN_MS - nowTs;
+  return diffMs > 0 ? Math.ceil(diffMs / 1000) : 0;
+}
+
+function formatStealCountdown(sec: number): string {
+  const mins = Math.floor(sec / 60);
+  const secs = sec % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
 
 function cropById(id: string | null): CropDef | null {
   return id ? CROPS.find((c) => c.id === id) ?? null : null;
@@ -241,11 +282,28 @@ function computeProgress(plot: FarmPlot, now: number): {
 
 interface CityFarmModuleProps {
   lang: Lang;
+  weather?: HolographicWeatherState;
+  onChangeWeatherCondition?: (condition: WeatherCondition) => void;
   onFriendMessageAlert?: (profile: CompanionProfile, text: string) => void;
+  onCaughtByDogChat?: (profile: CompanionProfile, caughtText: string) => void;
 }
 
-export function CityFarmModule({ lang, onFriendMessageAlert }: CityFarmModuleProps) {
+interface GuardDogCatchModalData {
+  friend: CompanionProfile;
+  crop: CropDef;
+  caughtText: string;
+}
+
+export function CityFarmModule({
+  lang,
+  weather,
+  onChangeWeatherCondition,
+  onFriendMessageAlert,
+  onCaughtByDogChat,
+}: CityFarmModuleProps) {
   const isZh = lang === 'zh';
+  const isRaining = weather?.condition === 'rain';
+  const prevRainRef = useRef<boolean>(false);
   const friends = useMemo(() => PROFILES.filter((p) => p.featured).slice(0, 5), []);
 
   const [state, setState] = useState<FarmState>(() => {
@@ -254,7 +312,27 @@ export function CityFarmModule({ lang, onFriendMessageAlert }: CityFarmModulePro
       if (saved) {
         const parsed = JSON.parse(saved) as FarmState;
         if (parsed && Array.isArray(parsed.myPlots) && parsed.friendPlots) {
-          return parsed;
+          const bootNow = Date.now();
+          // Ensure any previously stolen plots without stolenAt keep cooldown instead of instantly regrowing
+          const sanitizedFriends: Record<string, FarmPlot[]> = {};
+          for (const [fid, plots] of Object.entries(parsed.friendPlots)) {
+            sanitizedFriends[fid] = (plots ?? []).map((p) =>
+              p.stolenByMe
+                ? p.stolenAt && bootNow - p.stolenAt >= STEAL_COOLDOWN_MS
+                  ? {
+                      ...p,
+                      stolenByMe: false,
+                      stolenAt: null,
+                      plantedAt: bootNow - 120000,
+                    }
+                  : { ...p, stolenAt: p.stolenAt ?? bootNow }
+                : p
+            );
+          }
+          return {
+            ...parsed,
+            friendPlots: sanitizedFriends,
+          };
         }
       }
     } catch {
@@ -268,10 +346,45 @@ export function CityFarmModule({ lang, onFriendMessageAlert }: CityFarmModulePro
   const [visitFriendId, setVisitFriendId] = useState<string>(friends[0].id);
   const [now, setNow] = useState<number>(() => Date.now());
   const [toastNotice, setToastNotice] = useState<string | null>(null);
+  const [dogCatchModal, setDogCatchModal] = useState<GuardDogCatchModalData | null>(null);
+  const stealCountRef = useRef(0);
+  const dogRedirectTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    const tick = window.setInterval(() => setNow(Date.now()), 1000);
+    const tick = window.setInterval(() => {
+      const current = Date.now();
+      setNow(current);
+      // Automatically recover friend plots once 1 full hour (3600s) has elapsed
+      setState((prev) => {
+        let changed = false;
+        const nextFriendPlots: Record<string, FarmPlot[]> = {};
+        for (const [fid, plots] of Object.entries(prev.friendPlots)) {
+          nextFriendPlots[fid] = plots.map((p) => {
+            if (p.stolenByMe && p.stolenAt && current - p.stolenAt >= STEAL_COOLDOWN_MS) {
+              changed = true;
+              const crop = cropById(p.cropId) ?? CROPS[0];
+              return {
+                ...p,
+                stolenByMe: false,
+                stolenAt: null,
+                plantedAt: current - (crop.growSec + 10) * 1000,
+              };
+            }
+            return p;
+          });
+        }
+        return changed ? { ...prev, friendPlots: nextFriendPlots } : prev;
+      });
+    }, 1000);
     return () => window.clearInterval(tick);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (dogRedirectTimerRef.current) {
+        window.clearTimeout(dogRedirectTimerRef.current);
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -286,8 +399,44 @@ export function CityFarmModule({ lang, onFriendMessageAlert }: CityFarmModulePro
     setToastNotice(msg);
     window.setTimeout(() => {
       setToastNotice((prev) => (prev === msg ? null : prev));
-    }, 3200);
+    }, 3600);
   };
+
+  // When rain starts in the holographic weather system, automatically nourish planted crops
+  useEffect(() => {
+    if (isRaining && !prevRainRef.current) {
+      setState((prev) => {
+        let wateredCount = 0;
+        const nextPlots = prev.myPlots.map((p) => {
+          if (p.cropId && !p.watered) {
+            wateredCount += 1;
+            return { ...p, watered: true };
+          }
+          return p;
+        });
+        if (wateredCount === 0) return prev;
+        return {
+          ...prev,
+          myPlots: nextPlots,
+          logs: [
+            {
+              id: `lg-rain-${Date.now()}`,
+              textZh: `🌧️ 庄园细雨润泽：已自动为 ${wateredCount} 块作物完成降雨浇水！`,
+              textEn: `🌧️ Rain shower auto-watered ${wateredCount} planted plot(s)!`,
+              ts: Date.now(),
+            },
+            ...prev.logs,
+          ].slice(0, 25),
+        };
+      });
+      showNotice(
+        isZh
+          ? '🌧️ 庄园下起细雨啦！雨滴特效已开启，全地块作物自动滋润加速生长～'
+          : '🌧️ Rain shower active! Animated rain drops are nourishing all planted crops!'
+      );
+    }
+    prevRainRef.current = Boolean(isRaining);
+  }, [isRaining, isZh]);
 
   const levelTargetXp = state.level * 120;
   const xpPct = Math.min(100, Math.round((state.xp / levelTargetXp) * 100));
@@ -469,18 +618,27 @@ export function CityFarmModule({ lang, onFriendMessageAlert }: CityFarmModulePro
     }
   };
 
-  // Friend Farm Actions (偷菜 / 帮浇水 / 帮除草)
+  // Friend Farm Actions (偷菜: 1小时后恢复 + 小柴犬抓现行提醒 -> 弹窗聊天对话)
   const handleStealFriendCrop = (friend: CompanionProfile, plotIdx: number) => {
     const fPlots = state.friendPlots[friend.id] ?? [];
     const target = fPlots[plotIdx];
     const crop = cropById(target?.cropId ?? null);
     if (!target || !crop) return;
-    if (target.stolenByMe) {
-      showNotice(isZh ? '这块地已经偷摘过一口啦，留点给好友吧～' : 'Already picked from this plot!');
+
+    const cooldownLeft = getStealCooldownLeftSec(target, now);
+    if (target.stolenByMe || cooldownLeft > 0) {
+      showNotice(
+        isZh
+          ? `这块地已被偷光，需 1 小时后才会重新长回来（剩余 ${formatStealCountdown(cooldownLeft)}）`
+          : `Plot recovering — regrows in ${formatStealCountdown(cooldownLeft)} (1-hour cooldown)`
+      );
       return;
     }
 
+    const stolenAtTs = Date.now();
+    stealCountRef.current += 1;
     const coinBonus = Math.round(crop.sellPrice * 0.25);
+
     setState((prev) => ({
       ...prev,
       coins: prev.coins + coinBonus,
@@ -491,28 +649,56 @@ export function CityFarmModule({ lang, onFriendMessageAlert }: CityFarmModulePro
       friendPlots: {
         ...prev.friendPlots,
         [friend.id]: (prev.friendPlots[friend.id] ?? []).map((p) =>
-          p.index === plotIdx ? { ...p, stolenByMe: true } : p
+          p.index === plotIdx ? { ...p, stolenByMe: true, stolenAt: stolenAtTs } : p
         ),
       },
       ...addXpAndLog(
         prev,
         18,
-        `悄悄去 ${friend.firstName} 的庄园偷摘了 1 份${crop.emoji}${crop.nameZh} (+${coinBonus}💰)！`,
-        `Snuck 1 ${crop.nameEn} from ${friend.firstName}'s garden (+${coinBonus} coins)!`
+        `悄悄去 ${friend.firstName} 庄园偷摘了 ${crop.emoji}${crop.nameZh} (+${coinBonus}💰)，该地块 1 小时后恢复。`,
+        `Picked ${crop.nameEn} from ${friend.firstName}'s garden (+${coinBonus} coins). Plot recovers in 1 hour.`
       ),
     }));
 
-    showNotice(
-      isZh
-        ? `成功从 ${friend.firstName} 庄园偷摘 ${crop.emoji} ${crop.nameZh} ×1！`
-        : `Picked ${crop.emoji} ${crop.nameEn} ×1 from ${friend.firstName}!`
-    );
+    // Guard dog catch mechanic: catches user reliably (every 2nd attempt or ~65% chance)
+    const caughtByDog = stealCountRef.current === 1 || stealCountRef.current % 2 === 0 || Math.random() < 0.65;
+    if (caughtByDog) {
+      const caughtText = pickLang(lang, {
+        en: `🐕 Woof! My Guard Shiba caught you sneaking ${crop.nameEn} ${crop.emoji} from my garden! Since I caught you red-handed, come chat and owe me a coffee~`,
+        zh: `🐕 汪！我家看门小柴犬把你偷摘「${crop.nameZh}」${crop.emoji}抓了个正着！被我逮到了吧，快过来聊天赔罪请我喝杯咖啡～`,
+        ko: `🐕 멍! 우리 시바견이 ${crop.nameEn} ${crop.emoji} 몰래 따가는 걸 딱 잡았어요! 채팅으로 와서 이야기해요~`,
+        ja: `🐕 ワン！番犬の柴犬が ${crop.nameEn} ${crop.emoji} をこっそり収穫しているところをキャッチしました！チャットでお話ししましょう～`,
+        fr: `🐕 Ouaf ! Mon Shiba de garde vous a surpris en train de cueillir ${crop.nameEn} ${crop.emoji} ! Venez me parler en privé~`,
+      });
 
-    if (Math.random() < 0.42) {
-      const alertText = isZh
-        ? `抓到你来我庄园偷摘${crop.nameZh}啦 ${crop.emoji}！分你一颗，下次记得请我喝下午茶哦～`
-        : `Caught you sneaking ${crop.nameEn} from my garden ${crop.emoji}! Save one for our next coffee chat!`;
-      onFriendMessageAlert?.(friend, alertText);
+      showNotice(
+        isZh
+          ? `🐕 哎呀！偷摘 ${crop.nameZh} 时被 ${friend.firstName} 的小柴犬抓住了！`
+          : `🐕 Caught by ${friend.firstName}'s guard Shiba while sneaking ${crop.nameEn}!`
+      );
+      onFriendMessageAlert?.(friend, caughtText);
+
+      setDogCatchModal({
+        friend,
+        crop,
+        caughtText,
+      });
+
+      if (dogRedirectTimerRef.current) {
+        window.clearTimeout(dogRedirectTimerRef.current);
+      }
+      if (onCaughtByDogChat) {
+        dogRedirectTimerRef.current = window.setTimeout(() => {
+          setDogCatchModal(null);
+          onCaughtByDogChat(friend, caughtText);
+        }, 1450);
+      }
+    } else {
+      showNotice(
+        isZh
+          ? `成功偷摘 ${crop.emoji} ${crop.nameZh} ×1！该地块将在 1 小时后恢复～`
+          : `Picked ${crop.emoji} ${crop.nameEn} ×1! Plot recovers in 1 hour.`
+      );
     }
   };
 
@@ -542,11 +728,25 @@ export function CityFarmModule({ lang, onFriendMessageAlert }: CityFarmModulePro
 
   const handleRefreshFriendGarden = (friend: CompanionProfile) => {
     const nowTs = Date.now();
+    let cooldownKept = 0;
     setState((prev) => ({
       ...prev,
       friendPlots: {
         ...prev.friendPlots,
-        [friend.id]: Array.from({ length: 9 }, (_, i) => {
+        [friend.id]: (prev.friendPlots[friend.id] ?? Array.from({ length: 9 }, (_, i) => ({
+          index: i,
+          cropId: CROPS[i % CROPS.length].id,
+          plantedAt: nowTs,
+          watered: false,
+          hasWeed: false,
+          stolenByMe: false,
+          stolenAt: null,
+        }))).map((existing, i) => {
+          // Do NOT reset stolen plots inside the 1-hour recovery cooldown!
+          if (existing.stolenByMe && getStealCooldownLeftSec(existing, nowTs) > 0) {
+            cooldownKept += 1;
+            return existing;
+          }
           const crop = CROPS[(i + Math.floor(Math.random() * CROPS.length)) % CROPS.length];
           const isRipe = i < 5;
           return {
@@ -556,11 +756,20 @@ export function CityFarmModule({ lang, onFriendMessageAlert }: CityFarmModulePro
             watered: !isRipe,
             hasWeed: i % 3 === 0,
             stolenByMe: false,
+            stolenAt: null,
           };
         }),
       },
     }));
-    showNotice(isZh ? `${friend.firstName} 刚刚补种了一批新鲜作物！` : `${friend.firstName}'s garden has fresh ripe crops!`);
+    showNotice(
+      cooldownKept > 0
+        ? isZh
+          ? `已刷新可种地块（其余 ${cooldownKept} 块被偷地块需满 1 小时才会恢复）`
+          : `Refreshed available plots (${cooldownKept} stolen plot(s) still on 1h cooldown)`
+        : isZh
+          ? `${friend.firstName} 的未偷地块已刷新！`
+          : `${friend.firstName}'s available plots refreshed!`
+    );
   };
 
   const handleBuySeed = (crop: CropDef, qty: number) => {
@@ -620,18 +829,69 @@ export function CityFarmModule({ lang, onFriendMessageAlert }: CityFarmModulePro
   const selectedSeedCrop = cropById(selectedSeedId) ?? CROPS[0];
 
   return (
-    <div className="space-y-5">
-      {/* Top Botanical Garden Status HUD */}
-      <div className="bg-[#1B332A] text-white rounded-2xl p-4 sm:p-5 border border-[#2C4E41] shadow-lg flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+    <div
+      className={`relative overflow-hidden space-y-5 rounded-3xl p-3.5 sm:p-5 backdrop-blur-xl transition-all duration-700 ${
+        isRaining
+          ? 'bg-gradient-to-br from-[#0284C7]/18 via-[#E0F2FE]/55 to-[#059669]/20 border border-[#38BDF8]/40 shadow-[0_20px_50px_rgba(3,105,161,0.16)]'
+          : 'bg-gradient-to-br from-[#10B981]/14 via-[#ECFDF5]/65 to-[#059669]/16 border border-[#10B981]/25 shadow-[0_20px_50px_rgba(6,95,70,0.08)]'
+      }`}
+    >
+      {/* Dedicated Farm Rain Curtain & Soil Splash Ripple Effects */}
+      {isRaining && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-20 overflow-hidden rounded-3xl"
+        >
+          <div className="absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-[#0C4A6E]/26 via-[#38BDF8]/10 to-transparent" />
+          {FARM_RAIN_DROPS.map((drop) => (
+            <span
+              key={drop.id}
+              className="farm-rain-drop absolute -top-10 w-[1.5px] rounded-full bg-gradient-to-b from-transparent via-[#7DD3FC]/85 to-white/95"
+              style={{
+                left: drop.left,
+                height: drop.height,
+                animationDelay: drop.delay,
+                animationDuration: drop.duration,
+              }}
+            />
+          ))}
+          {FARM_RAIN_RIPPLES.map((rip) => (
+            <span
+              key={rip.id}
+              className="rain-ripple-ring absolute w-7 h-3 rounded-full border border-[#BAE6FD]/85"
+              style={{
+                left: rip.left,
+                top: rip.top,
+                animationDelay: rip.delay,
+              }}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* Top Botanical Garden Status HUD (Glassmorphic Translucent Green) */}
+      <div
+        className={`relative z-10 backdrop-blur-xl text-white rounded-2xl p-4 sm:p-5 border shadow-[0_14px_38px_rgba(6,78,59,0.22)] flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-colors duration-700 ${
+          isRaining
+            ? 'bg-gradient-to-r from-[#0F3D56]/80 via-[#0C5266]/76 to-[#065F46]/76 border-[#7DD3FC]/40'
+            : 'bg-gradient-to-r from-[#064E3B]/72 via-[#065F46]/68 to-[#047857]/72 border-[#6EE7B7]/35'
+        }`}
+      >
         <div className="flex flex-wrap items-center gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-[#10B981] text-white flex items-center justify-center font-display text-[20px] font-bold shadow-md">
+            <div className="w-11 h-11 rounded-xl bg-[#10B981]/85 backdrop-blur-md border border-[#6EE7B7]/40 text-white flex items-center justify-center font-display text-[20px] font-bold shadow-md">
               Lv.{state.level}
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-[15px] font-semibold text-white">
-                  {isZh ? '同城星级庄园' : 'City Garden Estate'}
+                  {pickLang(lang, {
+                    en: 'City Garden Estate',
+                    zh: '同城星级庄园',
+                    ko: '로컬 스타 가든 농장',
+                    ja: 'ローカル・スター農園',
+                    fr: 'Domaine Jardin Local',
+                  })}
                 </h3>
                 <span className="text-[11px] font-mono-tabular text-[#6EE7B7]">
                   {state.xp}/{levelTargetXp} XP
@@ -662,19 +922,89 @@ export function CityFarmModule({ lang, onFriendMessageAlert }: CityFarmModulePro
             >
               <Package className="w-4 h-4 text-[#6EE7B7]" />
               <span className="font-mono-tabular text-[13px] font-semibold">
-                {isZh ? `仓库 ${totalBasketItems}` : `Basket ${totalBasketItems}`}
+                {pickLang(lang, {
+                  en: `Basket ${totalBasketItems}`,
+                  zh: `仓库 ${totalBasketItems}`,
+                  ko: `바구니 ${totalBasketItems}`,
+                  ja: `収穫カゴ ${totalBasketItems}`,
+                  fr: `Panier ${totalBasketItems}`,
+                })}
               </span>
             </button>
+
+            {onChangeWeatherCondition && (
+              <button
+                type="button"
+                onClick={() => onChangeWeatherCondition(isRaining ? 'clear' : 'rain')}
+                className={`px-3 py-2 rounded-xl border inline-flex items-center gap-1.5 text-[12.5px] font-semibold cursor-pointer transition-all whitespace-nowrap ${
+                  isRaining
+                    ? 'bg-[#0284C7]/75 hover:bg-[#0284C7]/90 border-[#7DD3FC]/60 text-white shadow-sm'
+                    : 'bg-white/12 hover:bg-white/22 border-white/15 text-white/95'
+                }`}
+              >
+                {isRaining ? (
+                  <>
+                    <CloudRain className="w-4 h-4 text-[#BAE6FD]" />
+                    <span>{isZh ? '细雨特效中' : 'Raining'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Sun className="w-4 h-4 text-[#FDE68A]" />
+                    <span>{isZh ? '开启下雨' : 'Rain FX'}</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
         </div>
 
         {/* Sub-Tabs Navigation */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 bg-[#12241D] p-1 rounded-xl border border-white/10">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 bg-[#063B2B]/45 backdrop-blur-md p-1 rounded-xl border border-white/20">
           {[
-            { id: 'my' as const, icon: Sprout, zh: '我的庄园', en: 'My Farm' },
-            { id: 'visit' as const, icon: Users, zh: '好友偷菜', en: 'Visit & Steal' },
-            { id: 'shop' as const, icon: ShoppingBag, zh: '种子商店', en: 'Seed Shop' },
-            { id: 'basket' as const, icon: Package, zh: '仓库动态', en: 'Basket' },
+            {
+              id: 'my' as const,
+              icon: Sprout,
+              label: pickLang(lang, {
+                en: 'My Farm',
+                zh: '我的庄园',
+                ko: '내 농장',
+                ja: 'マイ農園',
+                fr: 'Mon Jardin',
+              }),
+            },
+            {
+              id: 'visit' as const,
+              icon: Users,
+              label: pickLang(lang, {
+                en: 'Visit & Steal',
+                zh: '好友偷菜',
+                ko: '친구 농장',
+                ja: 'フレンド収穫',
+                fr: 'Visiter & Cueillir',
+              }),
+            },
+            {
+              id: 'shop' as const,
+              icon: ShoppingBag,
+              label: pickLang(lang, {
+                en: 'Seed Shop',
+                zh: '种子商店',
+                ko: '씨앗 상점',
+                ja: '種ショップ',
+                fr: 'Boutique Graines',
+              }),
+            },
+            {
+              id: 'basket' as const,
+              icon: Package,
+              label: pickLang(lang, {
+                en: 'Basket',
+                zh: '仓库动态',
+                ko: '보관함',
+                ja: '倉庫・履歴',
+                fr: 'Panier',
+              }),
+            },
           ].map((tabItem) => {
             const Icon = tabItem.icon;
             const active = farmTab === tabItem.id;
@@ -685,12 +1015,12 @@ export function CityFarmModule({ lang, onFriendMessageAlert }: CityFarmModulePro
                 onClick={() => setFarmTab(tabItem.id)}
                 className={`h-8.5 px-3 rounded-lg text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                   active
-                    ? 'bg-[#10B981] text-white shadow-xs'
-                    : 'text-white/75 hover:text-white'
+                    ? 'bg-[#10B981]/90 text-white shadow-xs border border-[#6EE7B7]/35'
+                    : 'text-white/80 hover:text-white'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
-                <span>{isZh ? tabItem.zh : tabItem.en}</span>
+                <span>{tabItem.label}</span>
               </button>
             );
           })}
@@ -699,7 +1029,7 @@ export function CityFarmModule({ lang, onFriendMessageAlert }: CityFarmModulePro
 
       {/* Live Inline Feedback Banner */}
       {toastNotice && (
-        <div className="px-4 py-2.5 rounded-xl bg-[#ECFDF5] border border-[#10B981]/35 text-[#065F46] text-[13px] font-semibold flex items-center gap-2 animate-modal-in">
+        <div className="px-4 py-2.5 rounded-xl bg-[#10B981]/18 backdrop-blur-md border border-[#10B981]/35 text-[#065F46] text-[13px] font-semibold flex items-center gap-2 animate-modal-in">
           <Sparkles className="w-4 h-4 text-[#10B981] shrink-0" />
           <span>{toastNotice}</span>
         </div>
@@ -709,7 +1039,7 @@ export function CityFarmModule({ lang, onFriendMessageAlert }: CityFarmModulePro
       {farmTab === 'my' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* Farmland 3x3 Grid */}
-          <div className="lg:col-span-8 bg-white rounded-2xl border border-[#E6E1D8] p-4 sm:p-5 space-y-4 shadow-xs">
+          <div className="lg:col-span-8 bg-white/80 backdrop-blur-md rounded-2xl border border-[#10B981]/20 p-4 sm:p-5 space-y-4 shadow-xs">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h4 className="text-[16px] font-semibold text-[#171614]">
@@ -857,7 +1187,7 @@ export function CityFarmModule({ lang, onFriendMessageAlert }: CityFarmModulePro
 
           {/* Right: Seed Pouch & Friend Quick Steal Invite */}
           <div className="lg:col-span-4 space-y-4">
-            <div className="bg-white rounded-2xl border border-[#E6E1D8] p-4 space-y-3 shadow-xs">
+            <div className="bg-white/80 backdrop-blur-md rounded-2xl border border-[#10B981]/20 p-4 space-y-3 shadow-xs">
               <div className="flex items-center justify-between">
                 <h5 className="text-[14px] font-semibold text-[#171614]">
                   {isZh ? '选择播种种子袋' : 'Select Seed Pouch'}
@@ -904,14 +1234,26 @@ export function CityFarmModule({ lang, onFriendMessageAlert }: CityFarmModulePro
               </div>
             </div>
 
-            {/* Quick Visit Friends Banner */}
-            <div className="bg-[#171614] text-white rounded-2xl p-4 space-y-3">
+            {/* Quick Visit Friends Banner (Glassmorphic Green) */}
+            <div className="bg-gradient-to-br from-[#064E3B]/75 via-[#065F46]/68 to-[#047857]/75 backdrop-blur-xl text-white rounded-2xl p-4 space-y-3 border border-[#6EE7B7]/35 shadow-md">
               <div className="flex items-center justify-between">
-                <p className="text-[13.5px] font-semibold text-[#E5D4B3]">
-                  {isZh ? '好友成熟庄园 · 去偷菜' : 'Friends’ Ripe Gardens'}
+                <p className="text-[13.5px] font-semibold text-[#A7F3D0]">
+                  {pickLang(lang, {
+                    en: 'Friends’ Ripe Gardens',
+                    zh: '好友成熟庄园 · 去偷菜',
+                    ko: '친구들의 익은 농장',
+                    ja: 'フレンドの成熟農園',
+                    fr: 'Jardins mûrs des amis',
+                  })}
                 </p>
-                <span className="text-[11px] px-2 py-0.5 rounded bg-[#10B981] text-white font-semibold">
-                  {isZh ? '可偷摘' : 'Ready'}
+                <span className="text-[11px] px-2 py-0.5 rounded bg-[#10B981]/90 border border-[#6EE7B7]/40 text-white font-semibold">
+                  {pickLang(lang, {
+                    en: 'Ready',
+                    zh: '可偷摘',
+                    ko: '수확 가능',
+                    ja: '収穫OK',
+                    fr: 'Prêt',
+                  })}
                 </span>
               </div>
               <div className="flex items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -941,7 +1283,7 @@ export function CityFarmModule({ lang, onFriendMessageAlert }: CityFarmModulePro
 
       {/* TAB 2: VISIT FRIENDS & STEAL CROPS (偷菜) */}
       {farmTab === 'visit' && (
-        <div className="bg-white rounded-2xl border border-[#E6E1D8] p-4 sm:p-5 space-y-5 shadow-xs">
+        <div className="bg-white/80 backdrop-blur-md rounded-2xl border border-[#10B981]/20 p-4 sm:p-5 space-y-5 shadow-xs">
           {/* Friend Selector Bar */}
           <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#EFECE6]">
             <div className="flex items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -997,7 +1339,9 @@ export function CityFarmModule({ lang, onFriendMessageAlert }: CityFarmModulePro
               const crop = cropById(plot.cropId);
               if (!crop) return null;
               const { mature, remainingSec } = computeProgress(plot, now);
-              const canSteal = mature && !plot.stolenByMe;
+              const cooldownSec = getStealCooldownLeftSec(plot, now);
+              const inCooldown = plot.stolenByMe || cooldownSec > 0;
+              const canSteal = mature && !inCooldown;
 
               return (
                 <div
@@ -1005,34 +1349,37 @@ export function CityFarmModule({ lang, onFriendMessageAlert }: CityFarmModulePro
                   className={`min-h-[130px] sm:min-h-[146px] p-2.5 sm:p-3.5 rounded-2xl border flex flex-col justify-between transition-all ${
                     canSteal
                       ? 'bg-gradient-to-b from-[#FEF9C3]/70 to-[#ECFDF5] border-[#10B981]'
-                      : 'bg-[#F8F7F4] border-[#E6E1D8]'
+                      : inCooldown
+                        ? 'bg-[#F3F4F6]/85 border-[#D1D5DB]'
+                        : 'bg-[#F8F7F4] border-[#E6E1D8]'
                   }`}
                 >
                   <div className="flex items-center justify-between text-[10.5px]">
                     <span
-                      className={`px-1.5 py-0.5 rounded font-semibold ${
+                      className={`px-1.5 py-0.5 rounded font-semibold inline-flex items-center gap-1 ${
                         canSteal
                           ? 'bg-[#10B981] text-white'
-                          : plot.stolenByMe
-                            ? 'bg-[#E5E7EB] text-[#6B7280]'
+                          : inCooldown
+                            ? 'bg-[#E5E7EB] text-[#4B5563] font-mono-tabular'
                             : 'bg-white border border-[#E6E1D8] text-[#7C766D]'
                       }`}
                     >
-                      {canSteal
-                        ? isZh
-                          ? '可偷摘'
-                          : 'Pickable'
-                        : plot.stolenByMe
-                          ? isZh
-                            ? '已偷过'
-                            : 'Picked'
-                          : `${remainingSec}s`}
+                      {canSteal ? (
+                        isZh ? '可偷摘' : 'Pickable'
+                      ) : inCooldown ? (
+                        <>
+                          <Clock className="w-2.5 h-2.5" />
+                          <span>{formatStealCountdown(cooldownSec)}</span>
+                        </>
+                      ) : (
+                        `${remainingSec}s`
+                      )}
                     </span>
                   </div>
 
                   <div className="text-center my-1">
                     <div className="text-[28px] sm:text-[34px] leading-none">
-                      {mature ? crop.emoji : '🌱'}
+                      {inCooldown ? '🕳️' : mature ? crop.emoji : '🌱'}
                     </div>
                     <p className="mt-1 text-[11.5px] font-semibold text-[#171614] truncate">
                       {isZh ? crop.nameZh : crop.nameEn}
@@ -1048,6 +1395,12 @@ export function CityFarmModule({ lang, onFriendMessageAlert }: CityFarmModulePro
                       <Hand className="w-3 h-3" />
                       <span>{isZh ? '偷摘一口' : 'Sneak 1'}</span>
                     </button>
+                  ) : inCooldown ? (
+                    <div className="w-full text-center text-[10.5px] font-medium text-[#6B7280] leading-tight">
+                      {isZh
+                        ? `1小时恢复中 (${formatStealCountdown(cooldownSec)})`
+                        : `Regrows ${formatStealCountdown(cooldownSec)}`}
+                    </div>
                   ) : (
                     <div className="flex items-center gap-1">
                       {!plot.watered && (
@@ -1070,7 +1423,7 @@ export function CityFarmModule({ lang, onFriendMessageAlert }: CityFarmModulePro
                       )}
                       {plot.watered && !plot.hasWeed && (
                         <span className="w-full text-center text-[11px] text-[#7C766D]">
-                          {plot.stolenByMe ? (isZh ? '已摘走 1 份' : 'Picked') : isZh ? '生长中…' : 'Growing…'}
+                          {isZh ? '生长中…' : 'Growing…'}
                         </span>
                       )}
                     </div>
@@ -1214,6 +1567,81 @@ export function CityFarmModule({ lang, onFriendMessageAlert }: CityFarmModulePro
                 </div>
               ))}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Guard Dog Catch Modal -> Automatically Opens Companion Chat Dialog */}
+      {dogCatchModal && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-[#171614]/65 backdrop-blur-xs"
+          onClick={() => {
+            if (dogRedirectTimerRef.current) window.clearTimeout(dogRedirectTimerRef.current);
+            const pending = dogCatchModal;
+            setDogCatchModal(null);
+            onCaughtByDogChat?.(pending.friend, pending.caughtText);
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[360px] rounded-2xl bg-gradient-to-b from-[#064E3B] to-[#065F46] text-white border border-[#6EE7B7]/45 shadow-2xl p-5 space-y-4 animate-modal-in"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-12 rounded-2xl bg-[#FEF3C7] text-[28px] flex items-center justify-center shrink-0 shadow-sm">
+                  🐕
+                </div>
+                <div>
+                  <p className="text-[11px] font-semibold text-[#A7F3D0] uppercase tracking-wider">
+                    {isZh ? '庄园守卫警报' : 'Garden Guard Alert'}
+                  </p>
+                  <h4 className="text-[16px] font-bold text-white leading-tight">
+                    {isZh
+                      ? `被 ${dogCatchModal.friend.firstName} 的小柴犬抓个正着！`
+                      : `Caught by ${dogCatchModal.friend.firstName}'s Shiba!`}
+                  </h4>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (dogRedirectTimerRef.current) window.clearTimeout(dogRedirectTimerRef.current);
+                  setDogCatchModal(null);
+                }}
+                aria-label="Close"
+                className="w-7 h-7 rounded-lg flex items-center justify-center text-white/70 hover:text-white hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3 rounded-xl bg-white/12 border border-white/15 flex items-center gap-3">
+              <div className="w-11 h-11 rounded-full overflow-hidden ring-2 ring-[#6EE7B7] shrink-0">
+                <EditorialPortrait profile={dogCatchModal.friend} compact className="w-full h-full" />
+              </div>
+              <p className="text-[12.5px] text-[#ECFDF5] leading-relaxed">
+                {dogCatchModal.caughtText}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              {...getWabotChatAttrs(dogCatchModal.friend)}
+              onClick={() => {
+                if (dogRedirectTimerRef.current) window.clearTimeout(dogRedirectTimerRef.current);
+                const pending = dogCatchModal;
+                setDogCatchModal(null);
+                onCaughtByDogChat?.(pending.friend, pending.caughtText);
+              }}
+              className="w-full h-10 rounded-xl bg-white hover:bg-[#ECFDF5] text-[#065F46] text-[13px] font-bold inline-flex items-center justify-center gap-2 shadow-md cursor-pointer transition-colors"
+            >
+              <MessageCircle className="w-4 h-4" />
+              <span>
+                {isZh
+                  ? `立即进入与 ${dogCatchModal.friend.firstName} 聊天对话…`
+                  : `Opening chat with ${dogCatchModal.friend.firstName}…`}
+              </span>
+            </button>
           </div>
         </div>
       )}

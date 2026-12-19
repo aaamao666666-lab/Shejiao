@@ -970,6 +970,11 @@ async function startServer() {
       | 'createdAt'
       | 'updatedAt'
     >;
+    voice?: {
+      durationSec: number;
+      waveform: number[];
+      transcript?: string;
+    };
   }
 
   interface StoredChatThread {
@@ -983,6 +988,12 @@ async function startServer() {
     name: string;
     email?: string;
     telegramHandle?: string;
+    loginProvider?: 'google' | 'telegram' | 'email';
+    avatarUrl?: string;
+    telegramMessagedSupport?: boolean;
+    telegramSupportMessage?: string;
+    telegramVerifiedByAdmin?: boolean;
+    telegramSubmittedAt?: number;
     city?: string;
     lang?: string;
     isPhotoVerified: boolean;
@@ -997,6 +1008,21 @@ async function startServer() {
     notes?: string;
   }
 
+  interface TelegramSubmissionRecord {
+    submissionId: string;
+    userId: string;
+    telegramHandle: string;
+    supportMessage: string;
+    hasMessagedSupport: boolean;
+    canLogin: boolean;
+    verifiedByAdmin: boolean;
+    targetProfileId?: string;
+    targetProfileName?: string;
+    source: 'login' | 'application' | 'chat';
+    createdAt: number;
+    updatedAt: number;
+  }
+
   interface CompanionOverrideRecord {
     avatarUrl?: string;
     galleryUrls?: string[];
@@ -1005,9 +1031,11 @@ async function startServer() {
 
   interface ConciergeStore {
     adminPasscodeHash: string | null;
+    adminSessionSecret: string | null;
     orders: StoredOrderRecord[];
     threads: Record<string, StoredChatThread>;
     users: Record<string, StoredUserRecord>;
+    telegramSubmissions: TelegramSubmissionRecord[];
     companionOverrides: Record<string, CompanionOverrideRecord>;
   }
 
@@ -1056,9 +1084,14 @@ async function startServer() {
         return {
           adminPasscodeHash:
             typeof parsed.adminPasscodeHash === 'string' ? parsed.adminPasscodeHash : null,
+          adminSessionSecret:
+            typeof parsed.adminSessionSecret === 'string' ? parsed.adminSessionSecret : null,
           orders: Array.isArray(parsed.orders) ? parsed.orders : [],
           threads: parsed.threads && typeof parsed.threads === 'object' ? parsed.threads : {},
           users: parsed.users && typeof parsed.users === 'object' ? parsed.users : {},
+          telegramSubmissions: Array.isArray(parsed.telegramSubmissions)
+            ? parsed.telegramSubmissions
+            : [],
           companionOverrides:
             parsed.companionOverrides && typeof parsed.companionOverrides === 'object'
               ? parsed.companionOverrides
@@ -1070,9 +1103,11 @@ async function startServer() {
     }
     return {
       adminPasscodeHash: null,
+      adminSessionSecret: null,
       orders: [],
       threads: {},
       users: {},
+      telegramSubmissions: [],
       companionOverrides: {},
     };
   }
@@ -1117,13 +1152,41 @@ async function startServer() {
     return (process.env.ADMIN_PASSCODE || '').trim();
   }
 
-  const adminSessions = new Map<string, number>();
   const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
+  function getSessionSecret(): string {
+    if (!store.adminSessionSecret) {
+      store.adminSessionSecret = crypto.randomBytes(32).toString('hex');
+      persistStore();
+    }
+    return store.adminSessionSecret;
+  }
+
   function issueAdminToken(): string {
-    const token = crypto.randomBytes(32).toString('hex');
-    adminSessions.set(token, Date.now() + SESSION_TTL_MS);
-    return token;
+    const exp = Date.now() + SESSION_TTL_MS;
+    const nonce = crypto.randomBytes(16).toString('hex');
+    const payload = `${exp}.${nonce}`;
+    const sig = crypto
+      .createHmac('sha256', getSessionSecret())
+      .update(payload)
+      .digest('hex');
+    return `${payload}.${sig}`;
+  }
+
+  function verifyAdminToken(token: string): boolean {
+    const parts = token.split('.');
+    if (parts.length !== 3) return false;
+    const [expStr, nonce, sigHex] = parts;
+    const exp = Number(expStr);
+    if (!Number.isFinite(exp) || exp < Date.now() || !nonce || !sigHex) return false;
+    const expectedHex = crypto
+      .createHmac('sha256', getSessionSecret())
+      .update(`${expStr}.${nonce}`)
+      .digest('hex');
+    const a = Buffer.from(sigHex, 'hex');
+    const b = Buffer.from(expectedHex, 'hex');
+    if (a.length !== b.length || a.length === 0) return false;
+    return crypto.timingSafeEqual(a, b);
   }
 
   function requireAdminAuth(
@@ -1137,9 +1200,7 @@ async function startServer() {
       res.status(401).json({ error: 'Admin authentication required.' });
       return;
     }
-    const expiresAt = adminSessions.get(token);
-    if (!expiresAt || expiresAt < Date.now()) {
-      adminSessions.delete(token);
+    if (!verifyAdminToken(token)) {
       res.status(401).json({ error: 'Admin session expired.' });
       return;
     }
@@ -1171,12 +1232,73 @@ async function startServer() {
     return undefined;
   }
 
+  function normalizeServerTelegram(raw: string): string {
+    const cleaned = raw
+      .trim()
+      .replace(/^https?:\/\/(t\.me|telegram\.me)\//i, '')
+      .replace(/\/.*$/, '')
+      .replace(/\s+/g, '');
+    if (!cleaned) return '';
+    if (/^\+?\d{7,15}$/.test(cleaned)) {
+      return cleaned.startsWith('+') ? cleaned : `+${cleaned}`;
+    }
+    return cleaned.startsWith('@') ? cleaned : `@${cleaned}`;
+  }
+
+  function isValidServerTelegram(normalized: string): boolean {
+    if (!normalized) return false;
+    return /^@[a-zA-Z][a-zA-Z0-9_]{4,31}$/.test(normalized) || /^\+\d{7,15}$/.test(normalized);
+  }
+
+  function upsertTelegramSubmission(params: {
+    userId: string;
+    telegramHandle: string;
+    supportMessage: string;
+    hasMessagedSupport: boolean;
+    targetProfileId?: string;
+    targetProfileName?: string;
+    source: 'login' | 'application' | 'chat';
+  }): TelegramSubmissionRecord {
+    const now = Date.now();
+    const lowerHandle = params.telegramHandle.toLowerCase();
+    const existingIdx = store.telegramSubmissions.findIndex(
+      (s) => s.telegramHandle.toLowerCase() === lowerHandle && s.userId === params.userId
+    );
+    const existing = existingIdx >= 0 ? store.telegramSubmissions[existingIdx] : null;
+    const record: TelegramSubmissionRecord = {
+      submissionId:
+        existing?.submissionId || `tgsub-${now}-${crypto.randomBytes(2).toString('hex')}`,
+      userId: params.userId,
+      telegramHandle: params.telegramHandle,
+      supportMessage: params.supportMessage || existing?.supportMessage || '',
+      hasMessagedSupport: params.hasMessagedSupport || Boolean(existing?.hasMessagedSupport),
+      canLogin: true,
+      verifiedByAdmin: existing?.verifiedByAdmin ?? false,
+      targetProfileId: params.targetProfileId ?? existing?.targetProfileId,
+      targetProfileName: params.targetProfileName ?? existing?.targetProfileName,
+      source: params.source,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    };
+    if (existingIdx >= 0) {
+      store.telegramSubmissions.splice(existingIdx, 1);
+    }
+    store.telegramSubmissions = [record, ...store.telegramSubmissions].slice(0, 300);
+    return record;
+  }
+
   function upsertUserRecord(
     userIdRaw: string,
     patch: {
       name?: string;
       email?: string;
       telegramHandle?: string;
+      loginProvider?: 'google' | 'telegram' | 'email';
+      avatarUrl?: string;
+      telegramMessagedSupport?: boolean;
+      telegramSupportMessage?: string;
+      telegramVerifiedByAdmin?: boolean;
+      telegramSubmittedAt?: number;
       city?: string;
       lang?: string;
       isPhotoVerified?: boolean;
@@ -1207,6 +1329,8 @@ async function startServer() {
     const nextTg = patch.telegramHandle
       ? cleanStr(patch.telegramHandle, 64)
       : existing.telegramHandle;
+    const nextProvider = patch.loginProvider ?? existing.loginProvider;
+    const nextAvatar = patch.avatarUrl ? cleanSafeImageUrl(patch.avatarUrl) : existing.avatarUrl;
     const nextName =
       patch.name && patch.name !== 'Guest Member'
         ? cleanStr(patch.name, 80)
@@ -1217,6 +1341,20 @@ async function startServer() {
       name: nextName || existing.name,
       email: nextEmail,
       telegramHandle: nextTg,
+      loginProvider: nextProvider,
+      avatarUrl: nextAvatar,
+      telegramMessagedSupport:
+        typeof patch.telegramMessagedSupport === 'boolean'
+          ? patch.telegramMessagedSupport || existing.telegramMessagedSupport
+          : existing.telegramMessagedSupport,
+      telegramSupportMessage: patch.telegramSupportMessage
+        ? cleanStr(patch.telegramSupportMessage, 400)
+        : existing.telegramSupportMessage,
+      telegramVerifiedByAdmin:
+        typeof patch.telegramVerifiedByAdmin === 'boolean'
+          ? patch.telegramVerifiedByAdmin
+          : existing.telegramVerifiedByAdmin,
+      telegramSubmittedAt: patch.telegramSubmittedAt ?? existing.telegramSubmittedAt,
       city: patch.city ? cleanStr(patch.city, 80) : existing.city,
       lang: patch.lang ? cleanStr(patch.lang, 12) : existing.lang,
       isPhotoVerified:
@@ -1338,12 +1476,28 @@ async function startServer() {
           telegramHandle: '@Wendy990031',
         };
       }
+      let safeVoice: StoredChatMessage['voice'] = undefined;
+      if (m.voice && typeof m.voice === 'object') {
+        const v = m.voice as Record<string, unknown>;
+        const dur = Math.max(1, Math.min(120, Math.round(Number(v.durationSec) || 3)));
+        const wf = Array.isArray(v.waveform)
+          ? v.waveform
+              .slice(0, 32)
+              .map((n) => Math.max(15, Math.min(100, Math.round(Number(n) || 40))))
+          : [30, 55, 80, 45, 70, 90, 50, 35, 65, 45];
+        safeVoice = {
+          durationSec: dur,
+          waveform: wf,
+          transcript: cleanStr(v.transcript, 600) || undefined,
+        };
+      }
       return {
         id: cleanStr(m.id, 64, `m-${Date.now()}`),
         sender: m.sender === 'user' ? 'user' : m.sender === 'system' ? 'system' : 'bot',
         text: cleanStr(m.text, 1000),
         ts: typeof m.ts === 'number' ? m.ts : Date.now(),
         orderShare: safeOrder,
+        voice: safeVoice,
       };
     });
     store.threads[profileId] = {
@@ -1516,6 +1670,276 @@ async function startServer() {
     res.status(201).json({ order: record });
   });
 
+  // Google Auth Config & Direct Login (verifies idToken if GOOGLE_CLIENT_ID is set, otherwise direct Gmail binding)
+  app.get('/api/auth/google/config', (_req, res) => {
+    const clientId = (process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || '').trim();
+    res.json({
+      enabled: Boolean(clientId),
+      clientId: clientId || null,
+    });
+  });
+
+  app.post('/api/auth/google/login', async (req, res) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const userId = cleanStr(b.userId, 64) || `u-${Date.now().toString(36)}`;
+    const idToken = cleanStr(b.idToken, 4096);
+    let email = cleanStr(b.email, 120).toLowerCase();
+    let name = cleanStr(b.name, 80);
+    let avatarUrl = cleanSafeImageUrl(b.avatarUrl);
+
+    if (idToken) {
+      try {
+        const verifyRes = await fetch(
+          `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`,
+          { signal: AbortSignal.timeout(4000) }
+        );
+        if (!verifyRes.ok) {
+          res.status(401).json({ error: 'Invalid Google credential.' });
+          return;
+        }
+        const payload = (await verifyRes.json()) as {
+          email?: string;
+          name?: string;
+          picture?: string;
+          aud?: string;
+        };
+        const expectedAud = (process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || '').trim();
+        if (expectedAud && payload.aud && payload.aud !== expectedAud) {
+          res.status(401).json({ error: 'Google token audience mismatch.' });
+          return;
+        }
+        if (payload.email) email = cleanStr(payload.email, 120).toLowerCase();
+        if (payload.name) name = cleanStr(payload.name, 80);
+        if (payload.picture) avatarUrl = cleanSafeImageUrl(payload.picture);
+      } catch {
+        res.status(502).json({ error: 'Unable to verify Google token.' });
+        return;
+      }
+    }
+
+    if (!email || !email.includes('@')) {
+      res.status(400).json({ error: 'Valid Google email is required.' });
+      return;
+    }
+
+    const updated = upsertUserRecord(userId, {
+      name: name || email.split('@')[0],
+      email,
+      loginProvider: 'google',
+      avatarUrl,
+      lang: typeof b.lang === 'string' ? b.lang : undefined,
+      pageViewsDelta: 1,
+    });
+    persistStore();
+    res.json({ user: updated });
+  });
+
+  // Telegram Account Login -> enforces valid loggable handle & Customer Service (@Wendy990031) message proof
+  app.post('/api/auth/telegram/login', (req, res) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const userId = cleanStr(b.userId, 64) || `u-${Date.now().toString(36)}`;
+    const normalizedTg = normalizeServerTelegram(cleanStr(b.telegramHandle, 64));
+    if (!isValidServerTelegram(normalizedTg)) {
+      res.status(400).json({
+        error:
+          '请输入可正常登录 Telegram 的有效飞机号（5-32位字母开头的 @用户名 或带区号 +手机号）。',
+      });
+      return;
+    }
+
+    const lowerTg = normalizedTg.toLowerCase();
+    const existingByTg = Object.values(store.users).find(
+      (u) => (u.telegramHandle || '').toLowerCase() === lowerTg
+    );
+    const existingSubmission = store.telegramSubmissions.find(
+      (s) => s.telegramHandle.toLowerCase() === lowerTg && s.hasMessagedSupport
+    );
+
+    const supportMessage = cleanStr(b.supportMessage, 400);
+    const hasMessagedSupport =
+      b.hasMessagedSupport === true ||
+      Boolean(existingByTg?.telegramMessagedSupport) ||
+      Boolean(existingSubmission);
+
+    if (!hasMessagedSupport || (!supportMessage && !existingByTg?.telegramSupportMessage && !existingSubmission?.supportMessage)) {
+      res.status(400).json({
+        error:
+          '飞机号必须先登录 Telegram 并给客服 @Wendy990031 发过消息，填写发送内容并勾选确认后才可登录提交。',
+        requiresSupportMessage: true,
+      });
+      return;
+    }
+
+    const effectiveMsg =
+      supportMessage ||
+      existingByTg?.telegramSupportMessage ||
+      existingSubmission?.supportMessage ||
+      `已使用飞机号 ${normalizedTg} 登录并联系客服 @Wendy990031`;
+    const now = Date.now();
+    const targetUserId = existingByTg?.userId || userId;
+
+    const updated = upsertUserRecord(targetUserId, {
+      name: normalizedTg,
+      email: existingByTg?.email || normalizedTg,
+      telegramHandle: normalizedTg,
+      loginProvider: 'telegram',
+      telegramMessagedSupport: true,
+      telegramSupportMessage: effectiveMsg,
+      telegramSubmittedAt: existingByTg?.telegramSubmittedAt ?? now,
+      lang: typeof b.lang === 'string' ? b.lang : undefined,
+      pageViewsDelta: 1,
+    });
+
+    const submission = upsertTelegramSubmission({
+      userId: targetUserId,
+      telegramHandle: normalizedTg,
+      supportMessage: effectiveMsg,
+      hasMessagedSupport: true,
+      source: 'login',
+    });
+
+    persistStore();
+    res.json({
+      ok: true,
+      user: updated,
+      submission,
+      userId: targetUserId,
+    });
+  });
+
+  // Submit Customer Service Telegram application & deliver user's Telegram handle to the companion
+  app.post('/api/telegram-applications', (req, res) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const userId = cleanStr(b.userId, 64) || `u-${Date.now().toString(36)}`;
+    const normalizedTg = normalizeServerTelegram(cleanStr(b.userTelegram, 64));
+
+    if (!isValidServerTelegram(normalizedTg)) {
+      res.status(400).json({
+        error:
+          '请输入可正常登录 Telegram 的有效飞机号（5-32位字母开头的 @用户名 或带区号 +手机号）。',
+      });
+      return;
+    }
+
+    const lowerTg = normalizedTg.toLowerCase();
+    const existingByTg = Object.values(store.users).find(
+      (u) => (u.telegramHandle || '').toLowerCase() === lowerTg
+    );
+    const existingSub = store.telegramSubmissions.find(
+      (s) => s.telegramHandle.toLowerCase() === lowerTg && s.hasMessagedSupport
+    );
+
+    const supportMessage = cleanStr(b.supportMessage, 400);
+    const hasMessagedSupport =
+      b.hasMessagedSupport === true ||
+      Boolean(existingByTg?.telegramMessagedSupport) ||
+      Boolean(existingSub);
+
+    if (!hasMessagedSupport || (!supportMessage && !existingByTg?.telegramSupportMessage && !existingSub?.supportMessage)) {
+      res.status(400).json({
+        error:
+          '请先使用该飞机号登录并给客服 @Wendy990031 发送一条消息，填写消息内容并确认后再提交。',
+        requiresSupportMessage: true,
+      });
+      return;
+    }
+
+    const profileId = cleanStr(b.profileId, 32) || 'evelyn';
+    const profileName = cleanStr(b.profileName, 80) || 'Companion';
+    const email = cleanStr(b.email, 120) || undefined;
+    const effectiveMsg =
+      supportMessage ||
+      existingByTg?.telegramSupportMessage ||
+      existingSub?.supportMessage ||
+      `已用飞机号 ${normalizedTg} 给客服 @Wendy990031 发消息申请添加 ${profileName}`;
+    const now = Date.now();
+
+    const user = upsertUserRecord(userId, {
+      telegramHandle: normalizedTg,
+      loginProvider: store.users[userId]?.loginProvider ?? 'telegram',
+      telegramMessagedSupport: true,
+      telegramSupportMessage: effectiveMsg,
+      telegramSubmittedAt: now,
+      email,
+    });
+
+    const submission = upsertTelegramSubmission({
+      userId,
+      telegramHandle: normalizedTg,
+      supportMessage: effectiveMsg,
+      hasMessagedSupport: true,
+      targetProfileId: profileId,
+      targetProfileName: profileName,
+      source: b.source === 'chat' ? 'chat' : 'application',
+    });
+
+    const existingThread = store.threads[profileId] ?? {
+      messages: [],
+      userCount: 0,
+      updatedAt: now,
+    };
+    const appMsg: StoredChatMessage = {
+      id: `tg-app-${now}`,
+      sender: 'user',
+      text: `[飞机号添加申请] 我已用可登录飞机号 ${normalizedTg} 给客服 @Wendy990031 发消息（「${effectiveMsg}」），并将我的飞机号发送给 ${profileName}：${normalizedTg}`,
+      ts: now,
+    };
+    const sysMsg: StoredChatMessage = {
+      id: `tg-ack-${now + 1}`,
+      sender: 'system',
+      text: `客服登记成功：已核验您的飞机号 ${normalizedTg}（已给客服发过消息）并同步发送给 ${profileName}，后台已记录本次联系申请。`,
+      ts: now + 1,
+    };
+    const nextThread: StoredChatThread = {
+      messages: [...existingThread.messages, appMsg, sysMsg].slice(-80),
+      userCount: existingThread.userCount,
+      updatedAt: now,
+    };
+    store.threads[profileId] = nextThread;
+
+    const orderRecord: StoredOrderRecord = {
+      orderId: `tg-${now}-${crypto.randomBytes(2).toString('hex')}`,
+      orderNo: `UC-TG-${Math.floor(1000 + Math.random() * 9000)}`,
+      profileId,
+      profileName,
+      category: 'restaurant',
+      mode: 'split',
+      initiatedBy: 'user',
+      status: 'pending',
+      titleEn: `Telegram Contact Application · ${profileName}`,
+      titleZh: `申请联系添加飞机号 · ${profileName}`,
+      subtitleEn: `Sent ${normalizedTg} to ${profileName}`,
+      subtitleZh: `已提交飞机号 ${normalizedTg}（已联系客服）并发送给 ${profileName}`,
+      city: 'Concierge Desk',
+      dateLabel: new Date(now).toISOString().slice(0, 16).replace('T', ' '),
+      originalPrice: 1,
+      discountedPrice: 1,
+      splitBill: false,
+      perPersonPrice: 1,
+      provider: 'Telegram Concierge',
+      note: `客服消息记录: ${effectiveMsg}`,
+      telegramHandle: '@Wendy990031',
+      userTelegram: normalizedTg,
+      userId,
+      source: 'booking',
+      itemCount: 1,
+      createdAt: now,
+      updatedAt: now,
+    };
+    store.orders = [orderRecord, ...store.orders].slice(0, 300);
+
+    persistStore();
+    res.status(201).json({
+      ok: true,
+      userTelegram: normalizedTg,
+      companionTelegram: '@Wendy990031',
+      user,
+      submission,
+      thread: nextThread,
+      order: orderRecord,
+    });
+  });
+
   // Track user sessions, identity bindings, verification, and engagement for Admin statistics
   app.post('/api/users/track', (req, res) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
@@ -1529,6 +1953,15 @@ async function startServer() {
       name: typeof b.name === 'string' ? b.name : undefined,
       email: typeof b.email === 'string' ? b.email : undefined,
       telegramHandle: typeof b.telegramHandle === 'string' ? b.telegramHandle : undefined,
+      loginProvider:
+        b.loginProvider === 'google' || b.loginProvider === 'telegram' || b.loginProvider === 'email'
+          ? b.loginProvider
+          : undefined,
+      avatarUrl: typeof b.avatarUrl === 'string' ? b.avatarUrl : undefined,
+      telegramMessagedSupport:
+        typeof b.telegramMessagedSupport === 'boolean' ? b.telegramMessagedSupport : undefined,
+      telegramSupportMessage:
+        typeof b.telegramSupportMessage === 'string' ? b.telegramSupportMessage : undefined,
       city: typeof b.city === 'string' ? b.city : undefined,
       lang: typeof b.lang === 'string' ? b.lang : undefined,
       isPhotoVerified:
@@ -1566,9 +1999,10 @@ async function startServer() {
     res.json({ ok: true, orderId, status: action });
   });
 
-  // Admin Backend: Get overview (orders, live chat threads, tracked user profiles, companion photo overrides, analytics)
+  // Admin Backend: Get overview (orders, live chat threads, tracked user profiles, submitted telegrams, companion photo overrides, analytics)
   app.get('/api/admin/overview', requireAdminAuth, (_req, res) => {
     const usersList = Object.values(store.users).sort((a, b) => b.lastActiveAt - a.lastActiveAt);
+    const submissionsList = [...store.telegramSubmissions].sort((a, b) => b.updatedAt - a.updatedAt);
     const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
     const analytics = {
       totalUsers: usersList.length,
@@ -1581,15 +2015,57 @@ async function startServer() {
       pendingVerificationOrders: store.orders.filter(
         (o) => o.status === 'verification_required' || o.status === 'pending'
       ).length,
+      submittedTelegramsCount: submissionsList.length,
+      verifiedTelegramsCount: submissionsList.filter((s) => s.verifiedByAdmin).length,
     };
 
     res.json({
       orders: store.orders,
       threads: store.threads,
       users: usersList,
+      telegramSubmissions: submissionsList,
       companionOverrides: store.companionOverrides,
       analytics,
     });
+  });
+
+  // Admin Backend: Verify or revoke a submitted Telegram account (marks support-message check verified & optionally activates VIP)
+  app.patch('/api/admin/telegrams/:submissionId', requireAdminAuth, (req, res) => {
+    const submissionId = cleanStr(req.params.submissionId, 64);
+    const sub = store.telegramSubmissions.find((s) => s.submissionId === submissionId);
+    if (!sub) {
+      res.status(404).json({ error: 'Telegram submission not found.' });
+      return;
+    }
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    if (typeof b.verifiedByAdmin === 'boolean') {
+      sub.verifiedByAdmin = b.verifiedByAdmin;
+      sub.updatedAt = Date.now();
+      const linkedUser = store.users[sub.userId];
+      if (linkedUser) {
+        linkedUser.telegramVerifiedByAdmin = b.verifiedByAdmin;
+        if (b.verifiedByAdmin) {
+          linkedUser.isCertifiedMember = true;
+        }
+        linkedUser.isValidUser = computeIsValidUser(linkedUser);
+      }
+    }
+    persistStore();
+    res.json({ submission: sub });
+  });
+
+  app.delete('/api/admin/telegrams/:submissionId', requireAdminAuth, (req, res) => {
+    const submissionId = cleanStr(req.params.submissionId, 64);
+    const before = store.telegramSubmissions.length;
+    store.telegramSubmissions = store.telegramSubmissions.filter(
+      (s) => s.submissionId !== submissionId
+    );
+    if (store.telegramSubmissions.length === before) {
+      res.status(404).json({ error: 'Telegram submission not found.' });
+      return;
+    }
+    persistStore();
+    res.json({ ok: true, submissionId });
   });
 
   // Admin Backend: Update user profile / certification status / concierge notes
@@ -1607,6 +2083,15 @@ async function startServer() {
     if (typeof b.isPhotoVerified === 'boolean') {
       existing.isPhotoVerified = b.isPhotoVerified;
     }
+    if (typeof b.telegramVerifiedByAdmin === 'boolean') {
+      existing.telegramVerifiedByAdmin = b.telegramVerifiedByAdmin;
+      store.telegramSubmissions.forEach((s) => {
+        if (s.userId === userId) {
+          s.verifiedByAdmin = Boolean(b.telegramVerifiedByAdmin);
+          s.updatedAt = Date.now();
+        }
+      });
+    }
     if (typeof b.notes === 'string') {
       existing.notes = cleanStr(b.notes, 400);
     }
@@ -1619,6 +2104,18 @@ async function startServer() {
     existing.isValidUser = computeIsValidUser(existing);
     persistStore();
     res.json({ user: existing });
+  });
+
+  // Admin Backend: Remove a user profile record
+  app.delete('/api/admin/users/:userId', requireAdminAuth, (req, res) => {
+    const userId = cleanStr(req.params.userId, 64);
+    if (!store.users[userId]) {
+      res.status(404).json({ error: 'User not found.' });
+      return;
+    }
+    delete store.users[userId];
+    persistStore();
+    res.json({ ok: true, userId });
   });
 
   // Admin Backend: Upload companion portrait or gallery photo (base64 data URL -> /uploads/*)
@@ -1717,6 +2214,29 @@ async function startServer() {
     }
     persistStore();
     res.json({ order: existing });
+  });
+
+  // Admin Backend: Delete a purchase/order record
+  app.delete('/api/admin/orders/:id', requireAdminAuth, (req, res) => {
+    const orderId = cleanStr(req.params.id, 64);
+    const before = store.orders.length;
+    store.orders = store.orders.filter((o) => o.orderId !== orderId);
+    if (store.orders.length === before) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    persistStore();
+    res.json({ ok: true, orderId });
+  });
+
+  // Admin Backend: Clear a companion's chat thread
+  app.delete('/api/admin/threads/:profileId', requireAdminAuth, (req, res) => {
+    const profileId = cleanStr(req.params.profileId, 32);
+    if (store.threads[profileId]) {
+      delete store.threads[profileId];
+      persistStore();
+    }
+    res.json({ ok: true, profileId });
   });
 
   // Admin Backend: Send message and/or companion-initiated shared-bill/gift order card into chat

@@ -1,14 +1,19 @@
 import { useEffect, useState } from 'react';
 import {
   Check,
+  CheckCircle2,
   Copy,
+  ExternalLink,
   Film,
   Headset,
   Heart,
+  Loader2,
   Lock,
   MessageCircle,
   Mic,
+  Send,
   ShieldAlert,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { pickLang, type Lang } from '../data/i18n';
@@ -17,6 +22,10 @@ import { EditorialPortrait } from './EditorialPortrait';
 import { TelegramLogo, UrbanCompanionLogo } from './BrandLogos';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';
 import type { NotificationKind } from './MessageAlertToast';
+import {
+  isValidLoggableTelegramHandle,
+  normalizeTelegramHandle,
+} from '../lib/telegramAuth';
 
 const TELEGRAM_HANDLE = '@Wendy990031';
 const TELEGRAM_URL = 'https://t.me/Wendy990031';
@@ -31,17 +40,53 @@ export interface MembershipGateContext {
 interface MembershipGateModalProps {
   lang: Lang;
   context: MembershipGateContext;
+  telegramAccount?: string | null;
+  onSubmitTelegramApplication?: (
+    userTelegram: string,
+    profile?: CompanionProfile | null,
+    meta?: { supportMessage?: string; hasMessagedSupport?: boolean; source?: 'application' | 'chat' }
+  ) => Promise<{
+    ok: boolean;
+    error?: string;
+    normalizedHandle?: string;
+    companionName?: string;
+  }>;
   onClose: () => void;
 }
 
 export function MembershipGateModal({
   lang,
   context,
+  telegramAccount = null,
+  onSubmitTelegramApplication,
   onClose,
 }: MembershipGateModalProps) {
   const [copied, setCopied] = useState(false);
+  const [tgInput, setTgInput] = useState(telegramAccount ?? '');
+  const [supportMessage, setSupportMessage] = useState('');
+  const [messagedSupport, setMessagedSupport] = useState(false);
+  const [tgErr, setTgErr] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [appliedInfo, setAppliedInfo] = useState<{
+    handle: string;
+    companionName: string;
+  } | null>(null);
   const { sheetStyle, handleProps } = useBottomSheetDrag({ onDismiss: onClose });
   const isZh = lang === 'zh';
+
+  useEffect(() => {
+    if (context.open) {
+      setTgInput(telegramAccount ?? '');
+      setSupportMessage(
+        isZh
+          ? `你好客服 @Wendy990031，我已登录飞机号申请添加 ${context.profile?.firstName || '对方'}`
+          : `Hi @Wendy990031, I logged in on Telegram and apply to add ${context.profile?.firstName || 'companion'}`
+      );
+      setMessagedSupport(Boolean(telegramAccount));
+      setTgErr('');
+      setAppliedInfo(null);
+    }
+  }, [context.open, telegramAccount, context.profile?.id, context.profile?.firstName, isZh]);
 
   useEffect(() => {
     if (!context.open) return;
@@ -64,8 +109,71 @@ export function MembershipGateModal({
     window.setTimeout(() => setCopied(false), 2000);
   };
 
+  const handleApplyTelegram = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const normalized = normalizeTelegramHandle(tgInput);
+    if (!isValidLoggableTelegramHandle(normalized)) {
+      setTgErr(
+        pickLang(lang, {
+          en: 'Enter a valid loggable Telegram @username (5–32 chars starting with a letter) or +phone.',
+          zh: '请输入可正常登录的 Telegram 飞机号（5-32位字母开头的 @用户名 或带区号 +手机号）',
+          ko: '로그인 가능한 유효한 텔레그램 @아이디를 입력해 주세요.',
+          ja: 'ログイン可能な有効な Telegram ID を入力してください。',
+          fr: 'Saisissez un identifiant Telegram valide et actif.',
+        })
+      );
+      return;
+    }
+
+    if (!messagedSupport || !supportMessage.trim()) {
+      setTgErr(
+        isZh
+          ? '飞机号必须已登录并给客服 @Wendy990031 发过消息，请先发送消息、填写内容并勾选确认。'
+          : 'Please log into Telegram, message @Wendy990031 first, enter your message and check the box.'
+      );
+      return;
+    }
+
+    if (!onSubmitTelegramApplication) return;
+    setTgErr('');
+    setSubmitting(true);
+    try {
+      const res = await onSubmitTelegramApplication(normalized, context.profile, {
+        supportMessage: supportMessage.trim(),
+        hasMessagedSupport: true,
+        source: 'application',
+      });
+      if (res.ok) {
+        setAppliedInfo({
+          handle: res.normalizedHandle || normalized,
+          companionName: res.companionName || context.profile?.firstName || (isZh ? '对方' : 'Companion'),
+        });
+      } else {
+        setTgErr(
+          res.error ||
+            (isZh
+              ? '提交失败：请确认该飞机号可登录且已给客服 @Wendy990031 发过消息。'
+              : 'Failed: please verify your Telegram handle is loggable and messaged Support.')
+        );
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const kindInfo = (() => {
     switch (context.kind) {
+      case 'match':
+        return {
+          icon: Sparkles,
+          badge: pickLang(lang, {
+            en: 'Nearby Local Match',
+            zh: '同城在线好友匹配',
+            ko: '근처 친구 매칭',
+            ja: 'ローカルマッチ',
+            fr: 'Match Local en Ligne',
+          }),
+        };
       case 'like':
         return {
           icon: Heart,
@@ -92,11 +200,11 @@ export function MembershipGateModal({
         return {
           icon: Film,
           badge: pickLang(lang, {
-            en: 'Movie Watch Invite',
-            zh: '同城看电影邀约权限',
-            ko: '영화 동시 시청 권한',
-            ja: '映画同時視聴権限',
-            fr: 'Invitation Cinéma',
+            en: 'Live Match Watch Invite',
+            zh: '邀请一起看球赛权限',
+            ko: '경기 라이브 초대 권한',
+            ja: 'ライブ観戦招待権限',
+            fr: 'Invitation Match Live',
           }),
         };
       case 'message':
@@ -136,12 +244,12 @@ export function MembershipGateModal({
         aria-modal="true"
         style={sheetStyle}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[390px] bg-[#F8F7F4] rounded-2xl border border-[#E6E1D8] shadow-2xl overflow-hidden animate-modal-in"
+        className="w-full max-w-[416px] bg-[#F8F7F4] rounded-2xl border border-[#E6E1D8] shadow-2xl overflow-hidden animate-modal-in max-h-[92dvh] flex flex-col"
       >
         {/* Top Swipe-Down Handle + Editorial Dark Header */}
         <div
           {...handleProps}
-          className="bg-[#171614] text-white cursor-grab active:cursor-grabbing select-none"
+          className="bg-[#171614] text-white cursor-grab active:cursor-grabbing select-none shrink-0"
         >
           <div className="pt-2 flex justify-center">
             <span className="w-10 h-1 rounded-full bg-white/30" />
@@ -152,11 +260,11 @@ export function MembershipGateModal({
               <div className="min-w-0">
                 <h3 className="font-display text-[17.5px] font-medium leading-tight truncate">
                   {pickLang(lang, {
-                    en: 'Unverified Member',
-                    zh: '暂未认证会员',
-                    ko: '미인증 회원',
-                    ja: '未認証メンバー',
-                    fr: 'Membre non vérifié',
+                    en: 'Concierge & Telegram Exchange',
+                    zh: '申请联系添加飞机号 · 客服核验',
+                    ko: '회원 인증 및 텔레그램 연결',
+                    ja: '認証・Telegram交換申請',
+                    fr: 'Vérification & Échange Telegram',
                   })}
                 </h3>
                 <p className="text-[11px] text-[#C5AE87] inline-flex items-center gap-1 truncate">
@@ -177,7 +285,7 @@ export function MembershipGateModal({
         </div>
 
         {/* Body */}
-        <div className="p-5 bg-white space-y-4">
+        <div className="p-5 bg-white space-y-4 overflow-y-auto">
           {/* Context Companion / Notification Preview if available */}
           {context.profile && (
             <div className="p-3 rounded-xl bg-[#F8F7F4] border border-[#E6E1D8] flex items-center gap-3">
@@ -191,47 +299,161 @@ export function MembershipGateModal({
                 <p className="mt-0.5 text-[12px] text-[#6B655D] line-clamp-2">
                   {context.previewText ||
                     pickLang(lang, {
-                      en: 'Partner chat & invite responses require verified membership.',
-                      zh: '找另一半聊天与响应邀请需先完成会员认证。',
-                      ko: '파트너 채팅 및 초대 응답은 회원 인증이 필요합니다.',
-                      ja: 'パートナーチャットと招待への応答には会員認証が必要です。',
-                      fr: 'La discussion et les invitations nécessitent un compte vérifié.',
+                      en: 'Partner chat & Telegram exchange require an active Telegram account that messaged Support.',
+                      zh: '联系添加飞机号需使用可登录账号并给客服发过消息，后台核验后发送给对方。',
+                      ko: '파트너 채팅 및 텔레그램 연결은 고객센터를 통해 전달됩니다.',
+                      ja: 'Telegram連絡先の伝達はコンシェルジュを通じて手配されます。',
+                      fr: 'L’échange Telegram est coordonné via notre support.',
                     })}
                 </p>
               </div>
             </div>
           )}
 
-          {/* Clear Concierge Verification Notice */}
-          <div className="p-3.5 rounded-xl bg-[#FDF7ED] border border-[#E5C998] space-y-1.5">
-            <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[#171614]">
-              <ShieldAlert className="w-4 h-4 text-[#8A7452] shrink-0" />
+          {/* Direct Application Form */}
+          <div className="p-3.5 rounded-xl bg-[#F0FDF4] border border-[#86EFAC] space-y-2.5">
+            <div className="flex items-center justify-between gap-2 text-[12.5px] font-semibold text-[#065F46]">
+              <span className="inline-flex items-center gap-1.5">
+                <TelegramLogo size="xs" />
+                <span>
+                  {pickLang(lang, {
+                    en: 'Send Loggable Telegram (Messaged Support)',
+                    zh: '提交飞机号给客服并发送给对方（须已给客服发消息）',
+                    ko: '고객센터로 내 텔레그램 전달 신청하기',
+                    ja: 'サポート経由で相手に Telegram ID を送信',
+                    fr: 'Envoyer votre Telegram via le support',
+                  })}
+                </span>
+              </span>
+            </div>
+
+            {appliedInfo ? (
+              <div className="p-3 rounded-lg bg-white border border-[#6EE7B7] space-y-1.5 animate-modal-in">
+                <p className="text-[12.5px] font-semibold text-[#065F46] flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
+                  <span>
+                    {isZh
+                      ? `已将可登录飞机号 ${appliedInfo.handle} 发送给 ${appliedInfo.companionName}，后台已记录！`
+                      : `Sent ${appliedInfo.handle} to ${appliedInfo.companionName} and logged in backend!`}
+                  </span>
+                </p>
+                <p className="text-[11.5px] text-[#4D4943] leading-relaxed">
+                  {isZh
+                    ? `后台「飞机账号」列表与客服 ${TELEGRAM_HANDLE} 均已收到您的申请与发信记录，可直接使用此飞机号登录平台。`
+                    : `Logged in admin Telegram registry and Concierge ${TELEGRAM_HANDLE}. You can also sign in with this Telegram handle anytime.`}
+                </p>
+              </div>
+            ) : (
+              <form onSubmit={(e) => void handleApplyTelegram(e)} className="space-y-2.5">
+                <input
+                  type="text"
+                  value={tgInput}
+                  onChange={(e) => {
+                    setTgInput(e.target.value);
+                    if (tgErr) setTgErr('');
+                  }}
+                  placeholder={
+                    isZh
+                      ? '填写可登录的飞机号（例如 @alex_chen，5-32位）'
+                      : 'Your loggable Telegram @username'
+                  }
+                  className="w-full h-9.5 px-3 rounded-lg border border-[#A7F3D0] bg-white text-[13px] text-[#171614] placeholder:text-[#8D867B] focus:outline-none focus:border-[#059669]"
+                />
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-[#065F46]">
+                    {isZh ? '第 1 步：用该飞机号给客服发一条消息' : 'Step 1: Message @Wendy990031'}
+                  </span>
+                  <a
+                    href={TELEGRAM_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[11px] font-semibold text-[#047857] hover:underline inline-flex items-center gap-0.5"
+                  >
+                    <span>{isZh ? `点此联系 ${TELEGRAM_HANDLE}` : `Open ${TELEGRAM_HANDLE}`}</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
+
+                <input
+                  type="text"
+                  value={supportMessage}
+                  onChange={(e) => {
+                    setSupportMessage(e.target.value);
+                    if (tgErr) setTgErr('');
+                  }}
+                  placeholder={
+                    isZh
+                      ? '填写您给客服发送的消息内容（后台将同步显示）'
+                      : 'Message sent to Support (shown in backend)'
+                  }
+                  className="w-full h-9 px-3 rounded-lg border border-[#A7F3D0] bg-white text-[12px] text-[#171614] focus:outline-none focus:border-[#059669]"
+                />
+
+                <label className="flex items-start gap-2 text-[11.5px] text-[#065F46] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={messagedSupport}
+                    onChange={(e) => {
+                      setMessagedSupport(e.target.checked);
+                      if (tgErr) setTgErr('');
+                    }}
+                    className="mt-0.5 rounded border-[#059669] text-[#059669] focus:ring-[#059669]"
+                  />
+                  <span>
+                    {isZh
+                      ? `第 2 步：我已使用此飞机号登录并给客服 ${TELEGRAM_HANDLE} 发过消息`
+                      : `Step 2: Confirmed this Telegram logged in & messaged ${TELEGRAM_HANDLE}`}
+                  </span>
+                </label>
+
+                {tgErr && <p className="text-[11.5px] font-medium text-[#B3402F]">{tgErr}</p>}
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full h-9.5 px-3 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-55"
+                >
+                  {submitting ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Send className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {pickLang(lang, {
+                      en: `Verify & Send to ${context.profile?.firstName || 'Her'}`,
+                      zh: `提交给后台与客服 · 发送飞机号给${context.profile?.firstName || '对方'}`,
+                      ko: '고객센터 신청 · 내 텔레그램 보내기',
+                      ja: 'サポートへ申請 · 相手にIDを送る',
+                      fr: 'Valider & Envoyer mon Telegram',
+                    })}
+                  </span>
+                </button>
+              </form>
+            )}
+          </div>
+
+          {/* Concierge Verification Notice */}
+          <div className="p-3 rounded-xl bg-[#FDF7ED] border border-[#E5C998] space-y-1">
+            <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[#171614]">
+              <ShieldAlert className="w-3.5 h-3.5 text-[#8A7452] shrink-0" />
               <span>
                 {pickLang(lang, {
-                  en: 'Membership Not Verified · Contact Support',
-                  zh: '暂未认证会员 · 需要联系客服开通权限',
-                  ko: '미인증 회원 · 고객센터 권한 활성화 필요',
-                  ja: '未認証メンバー · サポートでの有効化が必要です',
-                  fr: 'Compte non vérifié · Contacter le support',
+                  en: 'Concierge Support & VIP Activation',
+                  zh: '官方客服人工核验 · 开通完整会员权限',
+                  ko: '공식 고객센터 VIP 인증 안내',
+                  ja: '公式サポート認証のご案内',
+                  fr: 'Support officiel & activation VIP',
                 })}
               </span>
             </div>
-            <p className="text-[12.5px] leading-relaxed text-[#4D4943]">
+            <p className="text-[11.5px] leading-relaxed text-[#4D4943]">
               {pickLang(lang, {
-                en: 'Your account is not yet verified to reply to DMs, view likes, or join KTV singing & movie invites.',
-                zh: '您当前尚未认证平台会员，暂时无法直接开启私聊、查看点赞详情或响应 KTV 唱歌组队、看电影邀约。',
-                ko: '아직 회원 인증이 완료되지 않아 1:1 메시지, 좋아요 상세, KTV 노래방 및 영화 초대에 바로 참여할 수 없습니다.',
-                ja: '現在アカウントが未認証のため、DM返信・いいね詳細・KTVや映画招待への参加が制限されています。',
-                fr: 'Votre compte n’est pas encore vérifié pour répondre aux messages, voir les J’aime ou rejoindre le KTV et le cinéma.',
-              })}
-            </p>
-            <p className="text-[12px] font-medium leading-relaxed text-[#8A7452]">
-              {pickLang(lang, {
-                en: 'Partner matching and 1-on-1 chat connections are also arranged exclusively through Concierge Support.',
-                zh: '找另一半聊天与 1 对 1 专属社交对接，也统一通过官方客服人工审核并安排对接。',
-                ko: '파트너 매칭과 1:1 대화 연결 역시 공식 고객센터를 통해 전담 지원됩니다.',
-                ja: 'パートナー探しと1対1チャットのご手配もすべて公式コンシェルジュが窓口となります。',
-                fr: 'La mise en relation et le chat privé 1-à-1 sont également coordonnés par notre support officiel.',
+                en: 'Submitted Telegram accounts appear immediately in our backend review desk along with your message to Concierge Support.',
+                zh: '提交后的飞机账号与客服消息会同步记录到平台后台，确保双方均为可真实登录联系的活跃账号。',
+                ko: '제출된 텔레그램은 고객센터 메시지와 함께 백엔드에 실시간 표시됩니다.',
+                ja: '提出された Telegram はサポートへのメッセージと共に管理画面へ反映されます。',
+                fr: 'Le compte Telegram soumis est immédiatement visible dans le panneau d’administration.',
               })}
             </p>
           </div>
@@ -242,13 +464,13 @@ export function MembershipGateModal({
               href={TELEGRAM_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="w-full h-10.5 px-4 rounded-xl bg-[#171614] hover:bg-[#2E2C28] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+              className="w-full h-10 px-4 rounded-xl bg-[#171614] hover:bg-[#2E2C28] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-2 transition-colors"
             >
               <TelegramLogo size="xs" />
               <span>
                 {pickLang(lang, {
-                  en: `Contact Support (${TELEGRAM_HANDLE})`,
-                  zh: `联系官方客服开通 (${TELEGRAM_HANDLE})`,
+                  en: `Message Concierge (${TELEGRAM_HANDLE})`,
+                  zh: `直接打开客服飞机 (${TELEGRAM_HANDLE})`,
                   ko: `공식 고객센터 연결 (${TELEGRAM_HANDLE})`,
                   ja: `公式サポートへ連絡 (${TELEGRAM_HANDLE})`,
                   fr: `Contacter le support (${TELEGRAM_HANDLE})`,
@@ -274,7 +496,7 @@ export function MembershipGateModal({
                 onClick={onClose}
                 className="h-9 px-3 rounded-xl border border-[#E6E1D8] bg-white hover:bg-[#F8F7F4] text-[12px] font-medium text-[#4D4943] cursor-pointer"
               >
-                {pickLang(lang, { en: 'Later', zh: '稍后再说', ko: '나중에', ja: '後で', fr: 'Plus tard' })}
+                {pickLang(lang, { en: 'Close', zh: '完成返回', ko: '닫기', ja: '閉じる', fr: 'Fermer' })}
               </button>
             </div>
           </div>
@@ -283,10 +505,10 @@ export function MembershipGateModal({
             <Headset className="w-3 h-3 text-[#8A7452]" />
             <span>
               {pickLang(lang, {
-                en: '24/7 Concierge Desk · Verification & Partner Matching',
-                zh: '7×24 专属人工礼宾 · 认证开通与寻伴一对一对接',
-                ko: '24시간 전담 컨시어지 · 회원 인증 및 파트너 연결',
-                ja: '24時間専属コンシェルジュ · 認証とパートナー手配',
+                en: '24/7 Concierge Desk · Verification & Telegram Exchange',
+                zh: '7×24 专属人工礼宾 · 认证开通与飞机号互换对接',
+                ko: '24시간 전담 컨시어지 · 회원 인증 및 텔레그램 연결',
+                ja: '24時間専属コンシェルジュ · 認証と連絡先交換',
                 fr: 'Conciergerie 24/7 · Vérification & Mise en relation',
               })}
             </span>

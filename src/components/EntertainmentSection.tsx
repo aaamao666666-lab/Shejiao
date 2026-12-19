@@ -2,6 +2,7 @@ import { Mic, Sprout } from 'lucide-react';
 import { pickLang, type Lang } from '../data/i18n';
 import type { CompanionProfile } from '../data/profiles';
 import type { EntertainmentTab } from '../types';
+import type { HolographicWeatherState, WeatherCondition } from '../lib/weatherSystem';
 import { KtvLoungeModule } from './KtvLoungeModule';
 import { CityFarmModule } from './CityFarmModule';
 
@@ -9,14 +10,20 @@ interface EntertainmentSectionProps {
   lang: Lang;
   activeTab: EntertainmentTab;
   onTabChange: (tab: EntertainmentTab) => void;
+  weather?: HolographicWeatherState;
+  onChangeWeatherCondition?: (condition: WeatherCondition) => void;
   onFriendMessageAlert?: (profile: CompanionProfile, text: string) => void;
+  onCaughtByDogChat?: (profile: CompanionProfile, caughtText: string) => void;
 }
 
 export function EntertainmentSection({
   lang,
   activeTab,
   onTabChange,
+  weather,
+  onChangeWeatherCondition,
   onFriendMessageAlert,
+  onCaughtByDogChat,
 }: EntertainmentSectionProps) {
   return (
     <section className="py-7 sm:py-10">
@@ -26,11 +33,11 @@ export function EntertainmentSection({
           <div>
             <p className="text-[11.5px] font-semibold tracking-[0.14em] text-[#8A7452] uppercase">
               {pickLang(lang, {
-                en: '同城生活 · City Life Lounge',
+                en: 'Local Life · City Life Lounge',
                 zh: '同城生活 · 娱乐社交空间',
-                ko: '同城生活 · 시티 라이프 라운지',
-                ja: '同城生活 · エンタメ・ラウンジ',
-                fr: '同城生活 · Salon Détente',
+                ko: '로컬 라이프 · 시티 라이프 라운지',
+                ja: 'ローカルライフ · エンタメ・ラウンジ',
+                fr: 'Vie Locale · Salon Détente',
               })}
             </p>
             <h2 className="mt-1.5 font-display text-[30px] sm:text-[38px] font-medium leading-[1.1] text-[#171614]">
@@ -97,7 +104,7 @@ export function EntertainmentSection({
               onClick={() => onTabChange('farm')}
               className={`h-10 px-4 rounded-lg text-[13px] font-semibold inline-flex items-center justify-center gap-2 transition-all cursor-pointer ${
                 activeTab === 'farm'
-                  ? 'bg-[#1B332A] text-white shadow-sm'
+                  ? 'bg-[#065F46]/80 backdrop-blur-md border border-[#6EE7B7]/40 text-white shadow-sm'
                   : 'text-[#4D4943] hover:text-[#171614]'
               }`}
             >
@@ -119,7 +126,13 @@ export function EntertainmentSection({
         {activeTab === 'ktv' ? (
           <KtvLoungeModule lang={lang} onFriendMessageAlert={onFriendMessageAlert} />
         ) : (
-          <CityFarmModule lang={lang} onFriendMessageAlert={onFriendMessageAlert} />
+          <CityFarmModule
+            lang={lang}
+            weather={weather}
+            onChangeWeatherCondition={onChangeWeatherCondition}
+            onFriendMessageAlert={onFriendMessageAlert}
+            onCaughtByDogChat={onCaughtByDogChat}
+          />
         )}
       </div>
     </section>

@@ -22,6 +22,7 @@ import { translate, type Lang } from '../data/i18n';
 import { PROFILES, type CompanionProfile } from '../data/profiles';
 import { EditorialPortrait } from './EditorialPortrait';
 import { YouTubeLogo } from './BrandLogos';
+import { getWabotChatAttrs, useCompanionOverrides } from '../lib/companionOverrides';
 import {
   FALLBACK_SPORTS,
   extractMatchup,
@@ -195,6 +196,7 @@ export function CinemaLiveSection({
 
   const t = (k: string, vars?: Record<string, string | number>) => translate(lang, k, vars);
   const isZh = lang === 'zh';
+  const overrides = useCompanionOverrides();
 
   const activeCompanion =
     featuredCompanions.find((p) => p.id === invitedCompanionId) ?? featuredCompanions[0];
@@ -749,6 +751,7 @@ export function CinemaLiveSection({
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
+                        {...getWabotChatAttrs(activeCompanion, overrides)}
                         onClick={() => onStartChat(activeCompanion)}
                         className="h-8 px-2.5 rounded-lg border border-[#E6E1D8] bg-[#F8F7F4] hover:border-[#171614] text-[11.5px] font-semibold text-[#171614] whitespace-nowrap cursor-pointer"
                       >

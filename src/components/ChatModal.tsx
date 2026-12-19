@@ -4,22 +4,29 @@ import {
   Building2,
   Calendar,
   CheckCircle2,
+  ExternalLink,
   Flame,
   Flower2,
   Gift,
   Heart,
+  Keyboard,
   Lock,
   MapPin,
+  Mic,
+  Pause,
   Plane,
+  Play,
   Send,
   ShieldAlert,
+  Square,
   Store,
   Tag,
   Users,
   Utensils,
+  Volume2,
   X,
 } from 'lucide-react';
-import { translate, type Lang } from '../data/i18n';
+import { pickLang, translate, type Lang } from '../data/i18n';
 import {
   profileAbout,
   profileJob,
@@ -33,6 +40,7 @@ import type {
   ShareOrderCategory,
   ShareOrderMode,
   SharedOrderCardData,
+  VoiceMessageData,
 } from '../types';
 import { EditorialPortrait } from './EditorialPortrait';
 import { InterestsDrawer } from './InterestsDrawer';
@@ -40,6 +48,10 @@ import { TelegramLogo } from './BrandLogos';
 import { ChatOrderShareSheet } from './ChatOrderShareSheet';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';
 import { getOrCreateClientId } from '../lib/clientTelemetry';
+import {
+  isValidLoggableTelegramHandle,
+  normalizeTelegramHandle,
+} from '../lib/telegramAuth';
 
 interface ChatModalProps {
   lang: Lang;
@@ -55,6 +67,21 @@ interface ChatModalProps {
   ) => void;
   onRequireTelegramLogin: () => void;
   onUnlockExclusiveTelegram: (profileId: string) => void;
+  onSubmitTelegramApplication?: (
+    userTelegram: string,
+    profile: CompanionProfile,
+    meta?: {
+      supportMessage?: string;
+      hasMessagedSupport?: boolean;
+      source?: 'application' | 'chat';
+    }
+  ) => Promise<{
+    ok: boolean;
+    error?: string;
+    normalizedHandle?: string;
+    replyText?: string;
+    companionName?: string;
+  }>;
   onUpdateThread: (profileId: string, nextThread: ChatThread) => void;
   onBotMessageReceived?: (profile: CompanionProfile, text: string) => void;
   onOpenTravel: () => void;
@@ -146,6 +173,106 @@ function generateOrderShareReply(
     : `Just saw your dining order "${title}"! ${isGift ? 'Thank you for treating me' : 'Splitting dinner together sounds perfect'} — I am already looking forward to it!`;
 }
 
+function createVoiceWaveform(seed: number, bars = 16): number[] {
+  return Array.from({ length: bars }, (_, idx) => {
+    const wave =
+      Math.sin((idx + 1) * 0.72 + seed * 0.13) * 0.45 +
+      Math.cos((idx + 2) * 1.35 + seed * 0.07) * 0.35 +
+      0.55;
+    return Math.max(22, Math.min(96, Math.round(wave * 76)));
+  });
+}
+
+function generateCompanionVoiceReply(
+  profile: CompanionProfile,
+  lang: Lang,
+  turnIndex: number
+): string {
+  const zhPool = [
+    `嗨，听到你的语音啦，声音听起来很温和呢。我今天刚忙完${profileJob(profile, 'zh')}的工作，晚上正好有空聊聊天。`,
+    `嗯嗯，这样直接发语音对话比打字亲切多了。你在${profile.city}这边平时喜欢去哪种氛围的餐厅呀？`,
+    `哈哈，听你说话感觉挺放松的。如果这周天气好，我们可以约一家安静的咖啡馆或者傍晚一起散步。`,
+    `收到你的语音条啦！我刚才还在挑周末要听的歌单，要不要也给我推荐一首你最近常听的歌？`,
+  ];
+  const enPool = [
+    `Hi there, I just listened to your voice note — your voice sounds really warm. I just wrapped up my ${profileJob(profile, 'en')} work and have a quiet evening.`,
+    `Voice messages feel so much more personal than typing. What kind of cafés or lounges do you usually enjoy around ${profile.city}?`,
+    `I really like how relaxed this conversation feels. If the weather stays nice, a sunset walk or cozy dinner sounds lovely.`,
+    `Got your voice bar! I was just putting together a weekend playlist — send me another voice note with your favorite track.`,
+  ];
+  const koPool = [
+    `안녕하세요, 보내주신 음성 메시지 잘 들었어요! 목소리가 정말 편안하네요. 오늘 저녁에 천천히 이야기 나눠요.`,
+    `이렇게 음성으로 대화하니까 훨씬 가까워진 느낌이에요. ${profile.city} 근처에서 좋아하는 카페가 있으신가요?`,
+  ];
+  const jaPool = [
+    `こんにちは、ボイスメッセージ聞きましたよ。とても落ち着いた素敵な声ですね。今夜ゆっくりお話ししましょう。`,
+    `やっぱり声でやり取りできると親近感がありますね。週末は静かなカフェやディナーでもご一緒できたら嬉しいです。`,
+  ];
+  const frPool = [
+    `Coucou, j'ai bien écouté ton message vocal, ta voix est très agréable. On pourrait se retrouver dans un café calme ce week-end.`,
+    `C'est tellement plus chaleureux de discuter par messages vocaux ! Qu'est-ce qui te ferait plaisir cette semaine ?`,
+  ];
+
+  const pool =
+    lang === 'zh'
+      ? zhPool
+      : lang === 'ko'
+        ? koPool
+        : lang === 'ja'
+          ? jaPool
+          : lang === 'fr'
+            ? frPool
+            : enPool;
+  return pool[turnIndex % pool.length];
+}
+
+function playGentleAudioChime(durationSec: number): () => void {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return () => {};
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(528, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(660, ctx.currentTime + Math.min(0.45, durationSec * 0.2));
+    gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.045, ctx.currentTime + 0.08);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + Math.min(1.2, durationSec));
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + Math.min(1.25, durationSec));
+    return () => {
+      try {
+        osc.stop();
+        void ctx.close();
+      } catch {
+        // ignore
+      }
+    };
+  } catch {
+    return () => {};
+  }
+}
+
+function langToSpeechLocale(lang: Lang): string {
+  switch (lang) {
+    case 'zh':
+      return 'zh-CN';
+    case 'ko':
+      return 'ko-KR';
+    case 'ja':
+      return 'ja-JP';
+    case 'fr':
+      return 'fr-FR';
+    default:
+      return 'en-US';
+  }
+}
+
 export function ChatModal({
   lang,
   profile,
@@ -156,6 +283,7 @@ export function ChatModal({
   onOpenMembershipGate,
   onRequireTelegramLogin,
   onUnlockExclusiveTelegram,
+  onSubmitTelegramApplication,
   onUpdateThread,
   onBotMessageReceived,
   onOpenTravel,
@@ -164,9 +292,14 @@ export function ChatModal({
   const [input, setInput] = useState('');
   const [typing, setTyping] = useState(false);
 
-  // Contact exchange gate
+  // Contact exchange gate & direct concierge Telegram application panel
   const [showLeaveForm, setShowLeaveForm] = useState(false);
-  const [contactInput, setContactInput] = useState('');
+  const [applyBarOpen, setApplyBarOpen] = useState(false);
+  const [applyingTg, setApplyingTg] = useState(false);
+  const [contactInput, setContactInput] = useState(telegramAccount ?? '');
+  const [supportMessage, setSupportMessage] = useState('');
+  const [messagedSupport, setMessagedSupport] = useState(Boolean(telegramAccount));
+  const [tgErr, setTgErr] = useState('');
   const [gateFeedback, setGateFeedback] = useState('');
 
   // Full-screen Interests drawer & Order Share Sheet
@@ -174,6 +307,23 @@ export function ChatModal({
   const [shareSheetOpen, setShareSheetOpen] = useState(false);
   const [shareCategory, setShareCategory] = useState<ShareOrderCategory>('restaurant');
   const [shareMode, setShareMode] = useState<ShareOrderMode>('gift');
+
+  // Voice Messaging & Companion Voice Dialogue State
+  const [composerMode, setComposerMode] = useState<'text' | 'voice'>('text');
+  const [voiceReplyEnabled, setVoiceReplyEnabled] = useState<boolean>(true);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSec, setRecordingSec] = useState(0);
+  const [playingMsgId, setPlayingMsgId] = useState<string | null>(null);
+  const [expandedTranscripts, setExpandedTranscripts] = useState<Record<string, boolean>>({});
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<number | null>(null);
+  const recordStartRef = useRef<number>(0);
+  const activeAudioRef = useRef<HTMLAudioElement | null>(null);
+  const playTimerRef = useRef<number | null>(null);
+  const chimeStopRef = useRef<(() => void) | null>(null);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const { sheetStyle, handleProps } = useBottomSheetDrag({ onDismiss: onClose });
@@ -205,11 +355,29 @@ export function ChatModal({
     setInput('');
     setTyping(false);
     setShowLeaveForm(false);
-    setContactInput('');
+    setApplyBarOpen(false);
+    setContactInput(telegramAccount ?? '');
+    setSupportMessage(
+      lang === 'zh'
+        ? `你好客服 @Wendy990031，我已登录飞机号申请添加 ${profile.firstName}`
+        : `Hi @Wendy990031, I logged in on Telegram and apply to add ${profile.firstName}`
+    );
+    setMessagedSupport(Boolean(telegramAccount));
+    setTgErr('');
     setGateFeedback('');
     setInterestsOpen(false);
     setShareSheetOpen(false);
+    stopVoicePlayback();
+    cancelRecordingCleanup();
   }, [profile?.id]);
+
+  // Clean up audio, speechSynthesis, and MediaRecorder on unmount
+  useEffect(() => {
+    return () => {
+      stopVoicePlayback();
+      cancelRecordingCleanup();
+    };
+  }, []);
 
   useEffect(() => {
     if (!profile) return;
@@ -235,10 +403,329 @@ export function ChatModal({
     }
   }, [messages.length, typing, userCount]);
 
+  function stopVoicePlayback() {
+    if (activeAudioRef.current) {
+      try {
+        activeAudioRef.current.pause();
+        activeAudioRef.current.currentTime = 0;
+      } catch {
+        // ignore
+      }
+      activeAudioRef.current = null;
+    }
+    if (playTimerRef.current) {
+      window.clearTimeout(playTimerRef.current);
+      playTimerRef.current = null;
+    }
+    if (chimeStopRef.current) {
+      chimeStopRef.current();
+      chimeStopRef.current = null;
+    }
+    try {
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    } catch {
+      // ignore
+    }
+    setPlayingMsgId(null);
+  }
+
+  function cancelRecordingCleanup() {
+    if (recordTimerRef.current) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      try {
+        mediaRecorderRef.current.onstop = null;
+        mediaRecorderRef.current.stop();
+      } catch {
+        // ignore
+      }
+    }
+    mediaRecorderRef.current = null;
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((tr) => tr.stop());
+      mediaStreamRef.current = null;
+    }
+    audioChunksRef.current = [];
+    setIsRecording(false);
+    setRecordingSec(0);
+  }
+
   if (!profile) return null;
 
   const gateReached = userCount >= GATE_LIMIT;
   const remaining = Math.max(0, GATE_LIMIT - userCount);
+
+  const playVoiceMessage = (msg: ChatMessage) => {
+    if (!msg.voice) return;
+    if (playingMsgId === msg.id) {
+      stopVoicePlayback();
+      return;
+    }
+    stopVoicePlayback();
+    setPlayingMsgId(msg.id);
+
+    const { audioUrl, durationSec, transcript } = msg.voice;
+
+    // 1. Real recorded Blob audio playback for user voice recordings
+    if (audioUrl) {
+      const audio = new Audio(audioUrl);
+      activeAudioRef.current = audio;
+      audio.onended = () => {
+        activeAudioRef.current = null;
+        setPlayingMsgId((curr) => (curr === msg.id ? null : curr));
+      };
+      audio.onerror = () => {
+        activeAudioRef.current = null;
+        setPlayingMsgId((curr) => (curr === msg.id ? null : curr));
+      };
+      audio.play().catch(() => {
+        // Fallback timer if autoplay prevented
+        chimeStopRef.current = playGentleAudioChime(durationSec);
+        playTimerRef.current = window.setTimeout(() => {
+          setPlayingMsgId((curr) => (curr === msg.id ? null : curr));
+        }, Math.max(1800, durationSec * 1000));
+      });
+      return;
+    }
+
+    // 2. Spoken synthesis for companion voice bars (or simulated user voice bar)
+    const spokenText = (transcript || msg.text || '').replace(/^\[.*?\]\s*/, '').trim();
+    const fallbackMs = Math.max(2200, Math.min(12000, durationSec * 1000));
+
+    if (spokenText && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined') {
+      try {
+        const utterance = new SpeechSynthesisUtterance(spokenText);
+        const locale = langToSpeechLocale(lang);
+        utterance.lang = locale;
+        utterance.rate = msg.sender === 'bot' ? 0.98 : 1.02;
+        utterance.pitch = msg.sender === 'bot' ? 1.12 : 0.96;
+
+        const voices = window.speechSynthesis.getVoices();
+        const matchingVoice =
+          voices.find(
+            (v) =>
+              v.lang.toLowerCase().startsWith(locale.slice(0, 2).toLowerCase()) &&
+              /female|ting|mei|xiaoxiao|yuna|kyoko|samantha|victoria|amelie|google/i.test(v.name)
+          ) ||
+          voices.find((v) => v.lang.toLowerCase().startsWith(locale.slice(0, 2).toLowerCase()));
+        if (matchingVoice) {
+          utterance.voice = matchingVoice;
+        }
+
+        let finished = false;
+        const complete = () => {
+          if (finished) return;
+          finished = true;
+          if (playTimerRef.current) {
+            window.clearTimeout(playTimerRef.current);
+            playTimerRef.current = null;
+          }
+          setPlayingMsgId((curr) => (curr === msg.id ? null : curr));
+        };
+
+        utterance.onend = complete;
+        utterance.onerror = () => {
+          chimeStopRef.current = playGentleAudioChime(durationSec);
+          playTimerRef.current = window.setTimeout(complete, Math.min(3500, fallbackMs));
+        };
+
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(utterance);
+
+        // Safety timer in case browser suppresses speechSynthesis end event
+        playTimerRef.current = window.setTimeout(complete, fallbackMs + 2500);
+        return;
+      } catch {
+        // fall through to Web Audio chime
+      }
+    }
+
+    chimeStopRef.current = playGentleAudioChime(durationSec);
+    playTimerRef.current = window.setTimeout(() => {
+      setPlayingMsgId((curr) => (curr === msg.id ? null : curr));
+    }, fallbackMs);
+  };
+
+  const deliverCompanionVoiceReply = async (
+    baseMessages: ChatMessage[],
+    nextCount: number,
+    autoSpeak = true
+  ) => {
+    setTyping(true);
+    await new Promise((resolve) => window.setTimeout(resolve, 680));
+    setTyping(false);
+
+    const botVoiceCount = baseMessages.filter((m) => m.sender === 'bot' && Boolean(m.voice)).length;
+    const replyTranscript = generateCompanionVoiceReply(profile, lang, botVoiceCount);
+    const estDuration = Math.max(
+      3,
+      Math.min(11, Math.round(replyTranscript.length / (lang === 'zh' || lang === 'ja' ? 5.2 : 13)))
+    );
+    const botVoice: VoiceMessageData = {
+      durationSec: estDuration,
+      waveform: createVoiceWaveform(Date.now() + botVoiceCount * 17),
+      transcript: replyTranscript,
+    };
+    const botMsg: ChatMessage = {
+      id: `b-voice-${Date.now()}`,
+      sender: 'bot',
+      text: lang === 'zh' ? `[语音消息 ${estDuration}"]` : `[Voice ${estDuration}"]`,
+      ts: Date.now(),
+      voice: botVoice,
+    };
+
+    onUpdateThread(profile.id, {
+      messages: [...baseMessages, botMsg],
+      userCount: nextCount,
+      updatedAt: Date.now(),
+    });
+    onBotMessageReceived?.(
+      profile,
+      lang === 'zh' ? `🎙️ 发来一条 ${estDuration}" 语音消息` : `🎙️ Sent a ${estDuration}" voice message`
+    );
+
+    if (autoSpeak) {
+      window.setTimeout(() => {
+        playVoiceMessage(botMsg);
+      }, 120);
+    }
+  };
+
+  const sendVoiceBar = async (durationSec: number, audioUrl?: string) => {
+    if (gateReached || typing) return;
+    const clampedSec = Math.max(1, Math.min(60, Math.round(durationSec)));
+    const userVoice: VoiceMessageData = {
+      durationSec: clampedSec,
+      audioUrl,
+      waveform: createVoiceWaveform(Date.now()),
+      transcript:
+        lang === 'zh'
+          ? `我的语音消息（${clampedSec} 秒）`
+          : `My voice message (${clampedSec}s)`,
+    };
+    const userMsg: ChatMessage = {
+      id: `u-voice-${Date.now()}`,
+      sender: 'user',
+      text: lang === 'zh' ? `[语音消息 ${clampedSec}"]` : `[Voice ${clampedSec}"]`,
+      ts: Date.now(),
+      voice: userVoice,
+    };
+
+    const nextMessages = [...messages, userMsg];
+    const nextCount = userCount + 1;
+    onUpdateThread(profile.id, {
+      messages: nextMessages,
+      userCount: nextCount,
+      updatedAt: Date.now(),
+    });
+
+    await deliverCompanionVoiceReply(nextMessages, nextCount, true);
+  };
+
+  const handleTriggerCompanionVoice = () => {
+    if (typing) return;
+    void deliverCompanionVoiceReply(messages, userCount, true);
+  };
+
+  const startVoiceRecording = async () => {
+    if (gateReached || typing || isRecording) return;
+    stopVoicePlayback();
+    setIsRecording(true);
+    setRecordingSec(1);
+    recordStartRef.current = Date.now();
+    audioChunksRef.current = [];
+
+    recordTimerRef.current = window.setInterval(() => {
+      const elapsed = Math.max(1, Math.floor((Date.now() - recordStartRef.current) / 1000) + 1);
+      setRecordingSec(elapsed);
+      if (elapsed >= 60) {
+        stopVoiceRecording(true);
+      }
+    }, 400);
+
+    try {
+      if (navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined') {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaStreamRef.current = stream;
+        const recorder = new MediaRecorder(stream);
+        mediaRecorderRef.current = recorder;
+        recorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) {
+            audioChunksRef.current.push(ev.data);
+          }
+        };
+        recorder.start();
+      }
+    } catch {
+      // Gracefully keep simulated recording timer active when mic permission is unavailable
+    }
+  };
+
+  const stopVoiceRecording = (shouldSend: boolean) => {
+    if (!isRecording) return;
+    const elapsedSec = Math.max(
+      1,
+      Math.round((Date.now() - recordStartRef.current) / 1000) || recordingSec || 1
+    );
+
+    if (recordTimerRef.current) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+
+    const recorder = mediaRecorderRef.current;
+    const stream = mediaStreamRef.current;
+    mediaRecorderRef.current = null;
+    mediaStreamRef.current = null;
+    setIsRecording(false);
+    setRecordingSec(0);
+
+    if (!shouldSend) {
+      if (recorder && recorder.state !== 'inactive') {
+        try {
+          recorder.onstop = null;
+          recorder.stop();
+        } catch {
+          // ignore
+        }
+      }
+      stream?.getTracks().forEach((tr) => tr.stop());
+      audioChunksRef.current = [];
+      return;
+    }
+
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.onstop = () => {
+        stream?.getTracks().forEach((tr) => tr.stop());
+        const chunks = audioChunksRef.current;
+        audioChunksRef.current = [];
+        let blobUrl: string | undefined;
+        if (chunks.length > 0) {
+          try {
+            const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+            blobUrl = URL.createObjectURL(blob);
+          } catch {
+            blobUrl = undefined;
+          }
+        }
+        void sendVoiceBar(elapsedSec, blobUrl);
+      };
+      try {
+        recorder.stop();
+        return;
+      } catch {
+        // fallback below
+      }
+    }
+
+    stream?.getTracks().forEach((tr) => tr.stop());
+    audioChunksRef.current = [];
+    void sendVoiceBar(elapsedSec);
+  };
 
   const persistOrderToBackend = async (card: SharedOrderCardData) => {
     try {
@@ -341,11 +828,22 @@ export function ChatModal({
     }
 
     setTyping(false);
+    const botVoice: VoiceMessageData | undefined = voiceReplyEnabled
+      ? {
+          durationSec: Math.max(
+            3,
+            Math.min(10, Math.round(replyText.length / (lang === 'zh' || lang === 'ja' ? 5.2 : 13)))
+          ),
+          waveform: createVoiceWaveform(Date.now()),
+          transcript: replyText,
+        }
+      : undefined;
     const botMsg: ChatMessage = {
       id: `b-${Date.now()}`,
       sender: 'bot',
       text: replyText,
       ts: Date.now(),
+      ...(botVoice ? { voice: botVoice } : {}),
     };
     onUpdateThread(profile.id, {
       messages: [...nextMessages, botMsg],
@@ -665,12 +1163,49 @@ export function ChatModal({
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
+                onClick={() => setVoiceReplyEnabled((v) => !v)}
+                title={
+                  lang === 'zh'
+                    ? '开启或关闭人物语音回复'
+                    : 'Toggle companion voice replies'
+                }
+                className={`h-7.5 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap cursor-pointer ${
+                  voiceReplyEnabled
+                    ? 'bg-[#10B981]/25 border border-[#6EE7B7]/45 text-[#A7F3D0]'
+                    : 'bg-white/10 border border-white/15 text-white/70 hover:text-white'
+                }`}
+              >
+                <Volume2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">
+                  {lang === 'zh'
+                    ? voiceReplyEnabled
+                      ? '语音对话开'
+                      : '语音对话关'
+                    : voiceReplyEnabled
+                      ? 'Voice On'
+                      : 'Voice Off'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setContactInput((prev) => prev || telegramAccount || '');
+                  setApplyBarOpen((prev) => !prev);
+                }}
+                className="h-7.5 px-2.5 rounded-lg bg-[#059669] hover:bg-[#047857] text-[11.5px] font-semibold text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <TelegramLogo size="xs" />
+                <span>{lang === 'zh' ? '申请加飞机号' : 'Apply Telegram'}</span>
+              </button>
+              <button
+                type="button"
                 disabled={typing}
                 onClick={() => openSharePicker('restaurant', 'split')}
                 className="h-7.5 px-2.5 rounded-lg bg-[#8A7452]/28 hover:bg-[#8A7452]/45 border border-[#C5AE87]/40 text-[11.5px] font-semibold text-[#F0DFBE] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap disabled:opacity-50 cursor-pointer"
               >
                 <Utensils className="w-3.5 h-3.5" />
-                <span>{lang === 'zh' ? '一起吃饭 · 选餐厅' : 'Pick Restaurant'}</span>
+                <span className="hidden sm:inline">{lang === 'zh' ? '一起吃饭 · 选餐厅' : 'Pick Restaurant'}</span>
+                <span className="sm:hidden">{lang === 'zh' ? '选餐厅' : 'Dine'}</span>
               </button>
               <button
                 type="button"
@@ -678,10 +1213,140 @@ export function ChatModal({
                 className="h-7.5 px-2.5 rounded-lg bg-white/12 hover:bg-white/22 text-[11.5px] font-medium text-white inline-flex items-center gap-1 transition-colors whitespace-nowrap cursor-pointer"
               >
                 <Heart className="w-3.5 h-3.5 text-[#E8B89A]" />
-                <span>{t('chat.interestsBtn')}</span>
+                <span className="hidden sm:inline">{t('chat.interestsBtn')}</span>
               </button>
             </div>
           </div>
+
+          {/* Inline Concierge Telegram Application Strip (Requires Loggable Handle + Support Message Proof) */}
+          {applyBarOpen && (
+            <div className="bg-[#ECFDF5] border-b border-[#A7F3D0] px-3.5 sm:px-5 py-3 shrink-0 animate-modal-in">
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const normalized = normalizeTelegramHandle(contactInput || telegramAccount || '');
+                  if (!isValidLoggableTelegramHandle(normalized)) {
+                    setTgErr(
+                      lang === 'zh'
+                        ? '请输入可正常登录 Telegram 的有效飞机号（5-32位字母开头的 @用户名 或带区号 +手机号）'
+                        : 'Enter a valid loggable Telegram @username (5–32 chars) or +phone.'
+                    );
+                    return;
+                  }
+                  const cleanMsg = supportMessage.trim();
+                  if (!messagedSupport || !cleanMsg) {
+                    setTgErr(
+                      lang === 'zh'
+                        ? '飞机号必须已登录并给客服 @Wendy990031 发过消息，请填写消息内容并勾选确认。'
+                        : 'Please message Support (@Wendy990031) first, enter the message and check confirmation.'
+                    );
+                    return;
+                  }
+                  if (applyingTg || !onSubmitTelegramApplication) return;
+                  setTgErr('');
+                  setApplyingTg(true);
+                  try {
+                    const res = await onSubmitTelegramApplication(normalized, profile, {
+                      supportMessage: cleanMsg,
+                      hasMessagedSupport: true,
+                      source: 'chat',
+                    });
+                    if (res.ok) {
+                      onUnlockExclusiveTelegram(profile.id);
+                      setGateFeedback(
+                        lang === 'zh'
+                          ? `已向客服 @Wendy990031 提交申请，可登录飞机号 ${res.normalizedHandle || normalized} 已直接发送给 ${profile.firstName} 并同步后台！`
+                          : `Application submitted to @Wendy990031 — ${res.normalizedHandle || normalized} sent to ${profile.firstName} & synced!`
+                      );
+                      setApplyBarOpen(false);
+                    } else {
+                      setTgErr(
+                        res.error ||
+                          (lang === 'zh'
+                            ? '提交失败：请确认该飞机号可登录且已给客服 @Wendy990031 发过消息。'
+                            : 'Failed: verify handle is loggable and messaged @Wendy990031.')
+                      );
+                    }
+                  } finally {
+                    setApplyingTg(false);
+                  }
+                }}
+                className="max-w-[820px] mx-auto space-y-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] font-semibold text-[#065F46]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <TelegramLogo size="xs" />
+                    <span>
+                      {lang === 'zh'
+                        ? `申请添加 ${profile.firstName} 飞机号（须用可登录账号并已给客服 @Wendy990031 发过消息）：`
+                        : `Send your loggable Telegram to ${profile.firstName} (must have messaged @Wendy990031):`}
+                    </span>
+                  </span>
+                  <a
+                    href="https://t.me/Wendy990031"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#047857] hover:underline"
+                  >
+                    <span>{lang === 'zh' ? '点此给客服发消息' : 'Message @Wendy990031'}</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                  <input
+                    type="text"
+                    value={contactInput}
+                    onChange={(e) => {
+                      setContactInput(e.target.value);
+                      if (tgErr) setTgErr('');
+                    }}
+                    placeholder={
+                      lang === 'zh' ? '输入可登录飞机号，如 @username' : 'Loggable @username'
+                    }
+                    className="sm:col-span-4 h-8.5 px-3 rounded-lg border border-[#6EE7B7] bg-white text-[12.5px] text-[#171614] focus:outline-none focus:border-[#059669]"
+                  />
+                  <input
+                    type="text"
+                    value={supportMessage}
+                    onChange={(e) => {
+                      setSupportMessage(e.target.value);
+                      if (tgErr) setTgErr('');
+                    }}
+                    placeholder={
+                      lang === 'zh'
+                        ? '填写你给客服 @Wendy990031 发送的消息内容'
+                        : 'Message sent to @Wendy990031'
+                    }
+                    className="sm:col-span-5 h-8.5 px-3 rounded-lg border border-[#6EE7B7] bg-white text-[12px] text-[#171614] focus:outline-none focus:border-[#059669]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={applyingTg || !contactInput.trim()}
+                    className="sm:col-span-3 h-8.5 px-3.5 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[12px] font-semibold whitespace-nowrap disabled:opacity-50 cursor-pointer"
+                  >
+                    {lang === 'zh' ? '核验并发送给对方' : 'Verify & Send'}
+                  </button>
+                </div>
+                <label className="flex items-center gap-2 text-[11.5px] text-[#065F46] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={messagedSupport}
+                    onChange={(e) => {
+                      setMessagedSupport(e.target.checked);
+                      if (tgErr) setTgErr('');
+                    }}
+                    className="rounded border-[#059669] text-[#059669] focus:ring-[#059669]"
+                  />
+                  <span>
+                    {lang === 'zh'
+                      ? '我确认该飞机号可正常登录，并已给官方客服 @Wendy990031 发过消息'
+                      : 'I confirm this Telegram can log in and has messaged @Wendy990031'}
+                  </span>
+                </label>
+                {tgErr && <p className="text-[11.5px] font-medium text-[#B3402F]">{tgErr}</p>}
+              </form>
+            </div>
+          )}
 
           {/* Spacious Full-Screen Message Thread (Centered Column on Wide Displays) */}
           <div
@@ -1008,6 +1673,124 @@ export function ChatModal({
                 );
               }
 
+              if (m.voice) {
+                const isUser = m.sender === 'user';
+                const isPlaying = playingMsgId === m.id;
+                const showTranscript = Boolean(expandedTranscripts[m.id]);
+                const barWidthClass =
+                  m.voice.durationSec >= 9
+                    ? 'min-w-[230px] sm:min-w-[268px]'
+                    : m.voice.durationSec >= 5
+                      ? 'min-w-[198px] sm:min-w-[232px]'
+                      : 'min-w-[168px] sm:min-w-[196px]';
+
+                return (
+                  <div
+                    key={m.id}
+                    className={`flex flex-col gap-1 max-w-[85%] ${
+                      isUser ? 'self-end items-end' : 'self-start items-start'
+                    }`}
+                  >
+                    <div
+                      className={`${barWidthClass} px-3 py-2.5 rounded-2xl transition-all ${
+                        isUser
+                          ? 'bg-[#171614] text-white rounded-br-sm shadow-sm'
+                          : 'bg-white text-[#171614] border border-[#E6E1D8] rounded-bl-sm shadow-xs'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => playVoiceMessage(m)}
+                          aria-label={isPlaying ? 'Pause voice message' : 'Play voice message'}
+                          className={`w-8.5 h-8.5 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 cursor-pointer ${
+                            isUser
+                              ? 'bg-[#8A7452] hover:bg-[#9E8660] text-white'
+                              : 'bg-[#10B981] hover:bg-[#059669] text-white'
+                          }`}
+                        >
+                          {isPlaying ? (
+                            <Pause className="w-3.5 h-3.5 fill-current" />
+                          ) : (
+                            <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                          )}
+                        </button>
+
+                        {/* Animated Voice Waveform Bars */}
+                        <div
+                          onClick={() => playVoiceMessage(m)}
+                          className="flex-1 flex items-center gap-[3px] h-7 cursor-pointer"
+                        >
+                          {(m.voice.waveform?.length ? m.voice.waveform : createVoiceWaveform(12)).map(
+                            (pct, idx) => (
+                              <span
+                                key={idx}
+                                className={`flex-1 min-w-[2.5px] rounded-full transition-colors ${
+                                  isPlaying ? 'voice-bar-playing' : ''
+                                } ${
+                                  isUser
+                                    ? isPlaying
+                                      ? 'bg-[#E5D4B3]'
+                                      : 'bg-white/45'
+                                    : isPlaying
+                                      ? 'bg-[#059669]'
+                                      : 'bg-[#C8C1B4]'
+                                }`}
+                                style={{
+                                  height: `${Math.max(24, Math.min(96, pct))}%`,
+                                  animationDelay: `${(idx % 6) * 0.09}s`,
+                                }}
+                              />
+                            )
+                          )}
+                        </div>
+
+                        <span
+                          className={`font-mono-tabular text-[12px] font-semibold shrink-0 ${
+                            isUser ? 'text-[#E5D4B3]' : 'text-[#4D4943]'
+                          }`}
+                        >
+                          {m.voice.durationSec}"
+                        </span>
+                      </div>
+
+                      {showTranscript && m.voice.transcript && (
+                        <p
+                          className={`mt-2 pt-2 border-t text-[12.5px] leading-relaxed ${
+                            isUser
+                              ? 'border-white/15 text-white/85'
+                              : 'border-[#EFECE6] text-[#4D4943]'
+                          }`}
+                        >
+                          {m.voice.transcript}
+                        </p>
+                      )}
+                    </div>
+
+                    {m.voice.transcript && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedTranscripts((prev) => ({
+                            ...prev,
+                            [m.id]: !prev[m.id],
+                          }))
+                        }
+                        className="px-2 py-0.5 text-[11px] font-medium text-[#7C766D] hover:text-[#171614] transition-colors cursor-pointer"
+                      >
+                        {showTranscript
+                          ? lang === 'zh'
+                            ? '收起文字'
+                            : 'Hide text'
+                          : lang === 'zh'
+                            ? '转文字查看'
+                            : 'Show transcript'}
+                      </button>
+                    )}
+                  </div>
+                );
+              }
+
               return (
                 <div
                   key={m.id}
@@ -1046,23 +1829,172 @@ export function ChatModal({
               </p>
 
               {!telegramAccount ? (
-                <button
-                  type="button"
-                  onClick={onRequireTelegramLogin}
-                  className="mt-2.5 w-full h-9.5 px-4 rounded-lg bg-[#26A5E4] hover:bg-[#1E92CC] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                >
-                  <TelegramLogo size="xs" />
-                  <span>{t('gate.loginFirst')}</span>
-                </button>
+                <div className="mt-2.5 space-y-2">
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      const normalized = normalizeTelegramHandle(contactInput);
+                      if (!isValidLoggableTelegramHandle(normalized)) {
+                        setTgErr(
+                          lang === 'zh'
+                            ? '请输入可正常登录 Telegram 的有效飞机号（5-32位字母开头的 @用户名 或 +手机号）'
+                            : 'Enter a valid loggable Telegram @username or +phone.'
+                        );
+                        return;
+                      }
+                      const cleanMsg = supportMessage.trim();
+                      if (!messagedSupport || !cleanMsg) {
+                        setTgErr(
+                          lang === 'zh'
+                            ? '飞机号必须已登录并给客服 @Wendy990031 发过消息，请先填写消息并勾选确认。'
+                            : 'Must have messaged @Wendy990031 first and checked confirmation.'
+                        );
+                        return;
+                      }
+                      if (applyingTg || !onSubmitTelegramApplication) return;
+                      setTgErr('');
+                      setApplyingTg(true);
+                      try {
+                        const res = await onSubmitTelegramApplication(normalized, profile, {
+                          supportMessage: cleanMsg,
+                          hasMessagedSupport: true,
+                          source: 'chat',
+                        });
+                        if (res.ok) {
+                          onUnlockExclusiveTelegram(profile.id);
+                          setGateFeedback(
+                            lang === 'zh'
+                              ? `已向客服提交申请，可登录飞机号 ${res.normalizedHandle || normalized} 已发送给 ${profile.firstName}！`
+                              : `Applied via Support — sent ${res.normalizedHandle || normalized} to ${profile.firstName}!`
+                          );
+                        } else {
+                          setTgErr(
+                            res.error ||
+                              (lang === 'zh'
+                                ? '提交失败：请确认该飞机号可登录且已给客服 @Wendy990031 发过消息。'
+                                : 'Failed: confirm Telegram is loggable and messaged Support.')
+                          );
+                        }
+                      } finally {
+                        setApplyingTg(false);
+                      }
+                    }}
+                    className="space-y-2"
+                  >
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        value={contactInput}
+                        onChange={(e) => {
+                          setContactInput(e.target.value);
+                          if (tgErr) setTgErr('');
+                        }}
+                        placeholder={t('gate.contactPh')}
+                        className="flex-1 h-9 px-3 rounded-lg border border-[#D7D1C6] bg-white text-[12.5px] text-[#171614] focus:outline-none focus:border-[#059669]"
+                      />
+                      <input
+                        type="text"
+                        value={supportMessage}
+                        onChange={(e) => {
+                          setSupportMessage(e.target.value);
+                          if (tgErr) setTgErr('');
+                        }}
+                        placeholder={
+                          lang === 'zh'
+                            ? '给客服 @Wendy990031 发过的消息内容'
+                            : 'Message sent to @Wendy990031'
+                        }
+                        className="flex-1 h-9 px-3 rounded-lg border border-[#D7D1C6] bg-white text-[12px] text-[#171614] focus:outline-none focus:border-[#059669]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={applyingTg || !contactInput.trim()}
+                        className="h-9 px-3.5 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[12px] font-semibold whitespace-nowrap disabled:opacity-50 cursor-pointer"
+                      >
+                        {lang === 'zh' ? '申请客服并发送飞机号' : 'Apply & Send'}
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+                      <label className="flex items-center gap-1.5 text-[#065F46] cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={messagedSupport}
+                          onChange={(e) => {
+                            setMessagedSupport(e.target.checked);
+                            if (tgErr) setTgErr('');
+                          }}
+                          className="rounded border-[#059669] text-[#059669]"
+                        />
+                        <span>
+                          {lang === 'zh'
+                            ? '确认此飞机号可登录且已给客服 @Wendy990031 发过消息'
+                            : 'Confirmed loggable & messaged @Wendy990031'}
+                        </span>
+                      </label>
+                      <a
+                        href="https://t.me/Wendy990031"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-semibold text-[#047857] hover:underline inline-flex items-center gap-1"
+                      >
+                        <span>{lang === 'zh' ? '去给客服发消息' : 'Message @Wendy990031'}</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </div>
+                    {tgErr && <p className="text-[11.5px] font-medium text-[#B3402F]">{tgErr}</p>}
+                  </form>
+                  <button
+                    type="button"
+                    onClick={onRequireTelegramLogin}
+                    className="w-full h-8.5 px-4 rounded-lg bg-[#26A5E4] hover:bg-[#1E92CC] text-white text-[12.5px] font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <TelegramLogo size="xs" />
+                    <span>{t('gate.loginFirst')}</span>
+                  </button>
+                </div>
               ) : (
                 <>
                   <div className="mt-2.5 flex flex-wrap gap-2">
                     <button
                       type="button"
-                      onClick={() => {
+                      disabled={applyingTg}
+                      onClick={async () => {
                         setShowLeaveForm(false);
+                        setTgErr('');
                         onUnlockExclusiveTelegram(profile.id);
-                        setGateFeedback(t('gate.seeResult', { name: profile.firstName }));
+                        if (onSubmitTelegramApplication && telegramAccount) {
+                          setApplyingTg(true);
+                          try {
+                            const cleanMsg =
+                              supportMessage.trim() ||
+                              (lang === 'zh'
+                                ? `已用飞机号 ${telegramAccount} 登录并联系客服 @Wendy990031 申请添加 ${profile.firstName}`
+                                : `Logged in as ${telegramAccount} & messaged @Wendy990031 to add ${profile.firstName}`);
+                            const res = await onSubmitTelegramApplication(telegramAccount, profile, {
+                              supportMessage: cleanMsg,
+                              hasMessagedSupport: true,
+                              source: 'chat',
+                            });
+                            if (res.ok) {
+                              setGateFeedback(
+                                lang === 'zh'
+                                  ? `已向客服 @Wendy990031 提交联系申请，您的飞机号 ${res.normalizedHandle || telegramAccount} 已发送给 ${profile.firstName}！`
+                                  : `Applied via @Wendy990031 — sent ${res.normalizedHandle || telegramAccount} to ${profile.firstName}!`
+                              );
+                            } else {
+                              setTgErr(
+                                res.error ||
+                                  (lang === 'zh'
+                                    ? '请确认该飞机号已给客服 @Wendy990031 发过消息'
+                                    : 'Please message @Wendy990031 first')
+                              );
+                            }
+                          } finally {
+                            setApplyingTg(false);
+                          }
+                        } else {
+                          setGateFeedback(t('gate.seeResult', { name: profile.firstName }));
+                        }
                       }}
                       className="flex-1 h-9 px-3 rounded-lg border border-[#D7D1C6] bg-white text-[12.5px] font-semibold text-[#171614] hover:border-[#171614] transition-colors cursor-pointer whitespace-nowrap"
                     >
@@ -1074,6 +2006,7 @@ export function ChatModal({
                         setContactInput(telegramAccount);
                         setShowLeaveForm(true);
                         setGateFeedback('');
+                        setTgErr('');
                       }}
                       className="flex-1 h-9 px-3 rounded-lg bg-[#171614] text-white text-[12.5px] font-semibold hover:bg-[#2E2C28] transition-colors cursor-pointer whitespace-nowrap"
                     >
@@ -1083,31 +2016,69 @@ export function ChatModal({
 
                   {showLeaveForm && (
                     <form
-                      onSubmit={(e) => {
+                      onSubmit={async (e) => {
                         e.preventDefault();
-                        const val = contactInput.trim() || telegramAccount;
-                        if (!val) return;
+                        const normalized = normalizeTelegramHandle(contactInput || telegramAccount);
+                        if (!isValidLoggableTelegramHandle(normalized)) {
+                          setTgErr(
+                            lang === 'zh'
+                              ? '请输入可正常登录 Telegram 的有效飞机号'
+                              : 'Enter a valid loggable Telegram handle'
+                          );
+                          return;
+                        }
+                        if (applyingTg) return;
                         onUnlockExclusiveTelegram(profile.id);
-                        setGateFeedback(
-                          t('gate.success', { tg: val, name: profile.firstName })
-                        );
-                        setShowLeaveForm(false);
+                        if (onSubmitTelegramApplication) {
+                          setApplyingTg(true);
+                          try {
+                            const cleanMsg =
+                              supportMessage.trim() ||
+                              (lang === 'zh'
+                                ? `已用飞机号 ${normalized} 登录并联系客服 @Wendy990031`
+                                : `Logged in as ${normalized} & messaged @Wendy990031`);
+                            const res = await onSubmitTelegramApplication(normalized, profile, {
+                              supportMessage: cleanMsg,
+                              hasMessagedSupport: true,
+                              source: 'chat',
+                            });
+                            if (res.ok) {
+                              setGateFeedback(
+                                lang === 'zh'
+                                  ? `已通过客服提交添加申请，您的飞机号 ${res.normalizedHandle || normalized} 已发送给 ${profile.firstName}！`
+                                  : t('gate.success', { tg: res.normalizedHandle || normalized, name: profile.firstName })
+                              );
+                              setShowLeaveForm(false);
+                            } else {
+                              setTgErr(res.error || 'Verification required');
+                            }
+                          } finally {
+                            setApplyingTg(false);
+                          }
+                        } else {
+                          setGateFeedback(t('gate.success', { tg: normalized, name: profile.firstName }));
+                          setShowLeaveForm(false);
+                        }
                       }}
-                      className="mt-2.5 flex gap-2"
+                      className="mt-2.5 space-y-2"
                     >
-                      <input
-                        type="text"
-                        value={contactInput}
-                        onChange={(e) => setContactInput(e.target.value)}
-                        placeholder={t('gate.contactPh')}
-                        className="flex-1 h-9.5 px-3 rounded-lg border border-[#D7D1C6] bg-white text-[13px] text-[#171614] focus:outline-none focus:border-[#171614]"
-                      />
-                      <button
-                        type="submit"
-                        className="h-9.5 px-4 rounded-lg bg-[#171614] text-white text-[13px] font-semibold cursor-pointer"
-                      >
-                        {t('gate.submit')}
-                      </button>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={contactInput}
+                          onChange={(e) => setContactInput(e.target.value)}
+                          placeholder={t('gate.contactPh')}
+                          className="flex-1 h-9.5 px-3 rounded-lg border border-[#D7D1C6] bg-white text-[13px] text-[#171614] focus:outline-none focus:border-[#171614]"
+                        />
+                        <button
+                          type="submit"
+                          disabled={applyingTg}
+                          className="h-9.5 px-4 rounded-lg bg-[#171614] text-white text-[13px] font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          {t('gate.submit')}
+                        </button>
+                      </div>
+                      {tgErr && <p className="text-[11.5px] font-medium text-[#B3402F]">{tgErr}</p>}
                     </form>
                   )}
                 </>
@@ -1115,7 +2086,7 @@ export function ChatModal({
 
               {gateFeedback && (
                 <div className="mt-2 space-y-1.5">
-                  <p className="text-[12px] font-medium text-[#171614] leading-relaxed">
+                  <p className="text-[12px] font-medium text-[#065F46] leading-relaxed">
                     {gateFeedback}
                   </p>
                   <a
@@ -1132,9 +2103,26 @@ export function ChatModal({
             </div>
           )}
 
-          {/* Quick Order Share & Gift Strip (Food / Flowers / Gift / Hotel / Flight) */}
+          {/* Quick Order Share & Companion Voice Strip */}
           <div className="px-3.5 sm:px-6 py-2 border-t border-[#EAE5DC] bg-[#F8F6F1] shrink-0">
             <div className="max-w-[820px] mx-auto flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <button
+              type="button"
+              disabled={typing}
+              onClick={handleTriggerCompanionVoice}
+              className="h-8 px-2.5 rounded-lg bg-[#ECFDF5] border border-[#6EE7B7] hover:border-[#059669] text-[12px] font-semibold text-[#065F46] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 cursor-pointer"
+            >
+              <Volume2 className="w-3.5 h-3.5 text-[#059669]" />
+              <span>
+                {pickLang(lang, {
+                  en: `Hear ${profile.firstName}'s Voice`,
+                  zh: `听 ${profile.firstName} 发语音`,
+                  ko: `${profile.firstName} 음성 듣기`,
+                  ja: `${profile.firstName}のボイスを聴く`,
+                  fr: `Voix de ${profile.firstName}`,
+                })}
+              </span>
+            </button>
             <button
               type="button"
               disabled={typing}
@@ -1183,7 +2171,7 @@ export function ChatModal({
             </div>
           </div>
 
-          {/* Composer */}
+          {/* Composer (Text + Voice Bar Recorder) */}
           <div className="px-3.5 sm:px-6 py-3 border-t border-[#E6E1D8] bg-white shrink-0">
             <div className="max-w-[820px] mx-auto">
             {!gateReached && userCount > 0 && (
@@ -1191,25 +2179,121 @@ export function ChatModal({
                 {t('chat.remaining', { n: remaining })}
               </p>
             )}
-            <form onSubmit={handleSubmit} className="flex items-center gap-2">
-              <input
-                type="text"
-                disabled={gateReached}
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                placeholder={t('chat.inputPh')}
-                className="flex-1 h-11 px-4 rounded-xl border border-[#E6E1D8] bg-[#F8F7F4] text-[14.5px] text-[#171614] placeholder:text-[#7C766D] focus:outline-none focus:border-[#171614] disabled:opacity-50"
-              />
+            <div className="flex items-center gap-2">
+              {/* Toggle between Voice Bar Mode & Text Keyboard Mode */}
               <button
-                type="submit"
-                disabled={gateReached || typing || !input.trim()}
-                aria-label={t('chat.send')}
-                className="h-11 px-4 rounded-xl bg-[#171614] text-white text-[13.5px] font-semibold inline-flex items-center gap-1.5 hover:bg-[#2E2C28] transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0"
+                type="button"
+                disabled={gateReached || typing}
+                onClick={() => {
+                  if (isRecording) stopVoiceRecording(false);
+                  setComposerMode((m) => (m === 'text' ? 'voice' : 'text'));
+                }}
+                aria-label={
+                  composerMode === 'text'
+                    ? lang === 'zh'
+                      ? '切换到语音条发送'
+                      : 'Switch to voice bar'
+                    : lang === 'zh'
+                      ? '切换到文字输入'
+                      : 'Switch to keyboard'
+                }
+                title={
+                  composerMode === 'text'
+                    ? lang === 'zh'
+                      ? '发语音条聊天'
+                      : 'Send voice bar'
+                    : lang === 'zh'
+                      ? '打字聊天'
+                      : 'Type message'
+                }
+                className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-45 ${
+                  composerMode === 'voice'
+                    ? 'bg-[#171614] border-[#171614] text-white'
+                    : 'bg-[#F8F7F4] border-[#E6E1D8] text-[#4D4943] hover:border-[#171614] hover:text-[#171614]'
+                }`}
               >
-                <Send className="w-4 h-4" />
-                <span className="hidden sm:inline">{t('chat.send')}</span>
+                {composerMode === 'text' ? (
+                  <Mic className="w-4.5 h-4.5" />
+                ) : (
+                  <Keyboard className="w-4.5 h-4.5" />
+                )}
               </button>
-            </form>
+
+              {composerMode === 'text' ? (
+                <form onSubmit={handleSubmit} className="flex-1 flex items-center gap-2">
+                  <input
+                    type="text"
+                    disabled={gateReached}
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    placeholder={t('chat.inputPh')}
+                    className="flex-1 h-11 px-4 rounded-xl border border-[#E6E1D8] bg-[#F8F7F4] text-[14.5px] text-[#171614] placeholder:text-[#7C766D] focus:outline-none focus:border-[#171614] disabled:opacity-50"
+                  />
+                  <button
+                    type="submit"
+                    disabled={gateReached || typing || !input.trim()}
+                    aria-label={t('chat.send')}
+                    className="h-11 px-4 rounded-xl bg-[#171614] text-white text-[13.5px] font-semibold inline-flex items-center gap-1.5 hover:bg-[#2E2C28] transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Send className="w-4 h-4" />
+                    <span className="hidden sm:inline">{t('chat.send')}</span>
+                  </button>
+                </form>
+              ) : isRecording ? (
+                <div className="flex-1 h-11 px-3 rounded-xl border border-[#EF4444]/45 bg-[#FEF2F2] flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#EF4444] animate-pulse shrink-0" />
+                    <span className="font-mono-tabular text-[13px] font-bold text-[#B91C1C]">
+                      00:{String(recordingSec).padStart(2, '0')}
+                    </span>
+                    <div className="hidden sm:flex items-center gap-1 h-5">
+                      {[40, 82, 58, 92, 50, 76, 62].map((h, i) => (
+                        <span
+                          key={i}
+                          className="w-[3px] rounded-full bg-[#EF4444]/80 voice-bar-playing"
+                          style={{ height: `${h}%`, animationDelay: `${i * 0.11}s` }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => stopVoiceRecording(false)}
+                      className="h-8 px-2.5 rounded-lg bg-white border border-[#E5E7EB] text-[12px] font-semibold text-[#4B5563] hover:text-[#111827] cursor-pointer"
+                    >
+                      {lang === 'zh' ? '取消' : 'Cancel'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => stopVoiceRecording(true)}
+                      className="h-8 px-3 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[12px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Square className="w-3 h-3 fill-current" />
+                      <span>{lang === 'zh' ? '发送语音' : 'Send Voice'}</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={gateReached || typing}
+                  onClick={() => void startVoiceRecording()}
+                  className="flex-1 h-11 px-4 rounded-xl bg-[#F4EFE6] hover:bg-[#EAE1D2] border border-[#D7CBB8] text-[#171614] text-[13.5px] font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-45 cursor-pointer"
+                >
+                  <Mic className="w-4 h-4 text-[#8A7452]" />
+                  <span>
+                    {pickLang(lang, {
+                      en: 'Tap to Record Voice Message · Companion Replies in Voice',
+                      zh: '点击录制语音条 · 对方将以语音回复',
+                      ko: '눌러서 음성 메시지 녹음 · 음성 답장 받기',
+                      ja: 'タップしてボイス録音・音声で返信',
+                      fr: 'Appuyez pour enregistrer un message vocal',
+                    })}
+                  </span>
+                </button>
+              )}
+            </div>
             </div>
           </div>
 

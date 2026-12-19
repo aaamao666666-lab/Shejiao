@@ -10,6 +10,7 @@ import {
   type CompanionProfile,
 } from '../data/profiles';
 import { EditorialPortrait } from './EditorialPortrait';
+import { getWabotChatAttrs, useCompanionOverrides } from '../lib/companionOverrides';
 
 interface DiscoverSectionProps {
   lang: Lang;
@@ -41,6 +42,7 @@ export function DiscoverSection({
     interests: [],
   });
   const [draft, setDraft] = useState<FilterState>(applied);
+  const overrides = useCompanionOverrides();
 
   const t = (k: string, vars?: Record<string, string | number>) => translate(lang, k, vars);
 
@@ -169,6 +171,7 @@ export function DiscoverSection({
               </div>
               <button
                 type="button"
+                {...getWabotChatAttrs(lockedProfile, overrides)}
                 onClick={() => onStartChat(lockedProfile)}
                 className="h-9 px-4 rounded-lg bg-[#171614] text-white text-[12.5px] font-semibold hover:bg-[#2E2C28] transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
@@ -278,6 +281,7 @@ export function DiscoverSection({
                         return (
                           <button
                             type="button"
+                            {...getWabotChatAttrs(profile, overrides)}
                             onClick={() => onStartChat(profile)}
                             className={`h-10 px-3 rounded-lg text-[13px] font-semibold transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
                               isExclusive

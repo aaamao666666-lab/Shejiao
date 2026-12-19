@@ -14,7 +14,7 @@ import {
   Trophy,
   X,
 } from 'lucide-react';
-import { translate, type Lang } from '../data/i18n';
+import { pickLang, translate, type Lang } from '../data/i18n';
 import { PROFILES, type CompanionProfile } from '../data/profiles';
 import { EditorialPortrait } from './EditorialPortrait';
 import { YouTubeLogo } from './BrandLogos';
@@ -428,7 +428,13 @@ export function SportsWatchPartyModal({
               LIVE
             </span>
             <h3 className="text-[13.5px] sm:text-[14.5px] font-semibold text-white truncate">
-              {isZh ? '球赛直播 · 邀约一起看' : 'Live Match · Watch Together'}
+              {pickLang(lang, {
+                en: 'Invite Her to Watch the Match',
+                zh: '邀请她一起看球赛',
+                ko: '그녀와 함께 경기 보기 초대',
+                ja: '彼女を誘って一緒に試合観戦',
+                fr: 'Inviter à regarder le match ensemble',
+              })}
             </h3>
           </div>
 
@@ -560,7 +566,13 @@ export function SportsWatchPartyModal({
                       />
                     </div>
                     <p className="text-[11px] text-[#059669] font-medium truncate">
-                      {isZh ? '邀请你一起看球 · 评论互动中' : 'Invites you to watch · Live comments'}
+                      {pickLang(lang, {
+                        en: 'Invite her to watch together · Live comments',
+                        zh: '邀请她一起看球赛 · 评论互动中',
+                        ko: '함께 경기 보기 초대 · 실시간 댓글',
+                        ja: '一緒に試合観戦へ招待 · コメント中',
+                        fr: 'Invitation à regarder ensemble · En direct',
+                      })}
                     </p>
                   </div>
                 </button>

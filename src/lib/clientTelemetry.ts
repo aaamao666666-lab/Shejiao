@@ -17,6 +17,10 @@ export interface TrackUserPayload {
   name?: string;
   email?: string | null;
   telegramHandle?: string | null;
+  loginProvider?: 'google' | 'telegram' | 'email';
+  avatarUrl?: string;
+  telegramMessagedSupport?: boolean;
+  telegramSupportMessage?: string;
   city?: string;
   lang?: string;
   isPhotoVerified?: boolean;
