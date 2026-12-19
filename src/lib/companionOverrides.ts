@@ -35,41 +35,18 @@ export function resolveCompanionAvatar(
 }
 
 export function getWabotChatAttrs(
-  profile: CompanionProfile,
-  overrides: CompanionOverridesMap = cachedOverrides
-): {
-  'data-wabot-id': string;
-  'data-wabot-name': string;
-  'data-wabot-avatar'?: string;
-} {
-  const avatar = resolveCompanionAvatar(profile, overrides);
-  return {
-    'data-wabot-id': profile.id,
-    'data-wabot-name': profile.name,
-    ...(avatar ? { 'data-wabot-avatar': avatar } : {}),
-  };
+  _profile: CompanionProfile,
+  _overrides: CompanionOverridesMap = cachedOverrides
+): Record<string, never> {
+  return {};
 }
 
 export function isWabotActive(): boolean {
-  if (typeof window === 'undefined') return false;
-  return Boolean((window as unknown as { __wabotChat?: unknown }).__wabotChat);
+  return false;
 }
 
-export function openWabotForProfile(profile: CompanionProfile): boolean {
-  if (typeof window === 'undefined') return false;
-  const w = window as unknown as {
-    __wabotChat?: unknown;
-    WabotChat?: { open?: (c: { id: string; name: string; avatar?: string }) => void };
-  };
-  if (w.WabotChat?.open) {
-    w.WabotChat.open({
-      id: profile.id,
-      name: profile.name,
-      avatar: resolveCompanionAvatar(profile),
-    });
-    return true;
-  }
-  return Boolean(w.__wabotChat);
+export function openWabotForProfile(_profile: CompanionProfile): boolean {
+  return false;
 }
 
 export async function refreshCompanionOverrides(): Promise<CompanionOverridesMap> {

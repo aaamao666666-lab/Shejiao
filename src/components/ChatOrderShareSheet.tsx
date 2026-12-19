@@ -34,6 +34,7 @@ import type {
   SharedOrderCardData,
 } from '../types';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';
+import { LuxuryChristmasTreeSvg, SantaClausEmblemSvg } from './ChristmasOrnaments';
 
 interface ChatOrderShareSheetProps {
   lang: Lang;
@@ -42,6 +43,7 @@ interface ChatOrderShareSheetProps {
   initialMode?: ShareOrderMode;
   profile: CompanionProfile;
   lastOrder: SavedOrder | null;
+  christmasMode?: boolean;
   onClose: () => void;
   onSendOrder: (card: SharedOrderCardData) => void;
 }
@@ -104,6 +106,36 @@ const BOUQUET_STYLES = [
   { id: 'orchid', zh: '高雅白蝴蝶兰', en: 'White Orchid Planter', price: 148 },
 ];
 
+const SANTA_HOLIDAY_GIFTS = [
+  {
+    id: 'santa-velvet-parfum',
+    en: "Santa's Velvet Holiday Parfum Coffret",
+    zh: '圣诞老人限定 · 绒面奢宠香氛礼盒',
+    descEn: 'Hand-wrapped crimson velvet gift box with gold foil Christmas seal',
+    descZh: '圣诞红丝绒手工包装 · 附圣诞老人金箔火漆与手写祝福卡',
+    price: 260,
+    image: TRAVEL_GIFTS[0]?.image || '/assets/travel/gift_bouquet.jpg',
+  },
+  {
+    id: 'santa-champagne-hamper',
+    en: 'Christmas Eve Vintage Champagne & Truffle Hamper',
+    zh: '圣诞雪夜 · 巴黎年份香槟与松露礼篮',
+    descEn: 'Chilled vintage brut, Belgian truffles & pine ribbon sleigh delivery',
+    descZh: '年份香槟配手工松露巧克力 · 圣诞雪橇专送同城速达',
+    price: 340,
+    image: TRAVEL_GIFTS[1]?.image || TRAVEL_GIFTS[0]?.image || '/assets/travel/gift_bouquet.jpg',
+  },
+  {
+    id: 'santa-cashmere-scarf',
+    en: "Santa's Winter Cashmere & Gold-Foil Silk Set",
+    zh: '圣诞星愿 · 暖冬羊绒围巾与金箔丝绸礼盒',
+    descEn: 'Ultra-soft Scottish cashmere wrapped in pine & champagne-gold ribbon',
+    descZh: '甄选苏格兰暖冬羊绒 · 圣诞树松枝与香槟金丝带礼装',
+    price: 420,
+    image: TRAVEL_GIFTS[2]?.image || TRAVEL_GIFTS[0]?.image || '/assets/travel/gift_bouquet.jpg',
+  },
+];
+
 function makeOrderNo(category: ShareOrderCategory): string {
   const num = Math.floor(1000 + Math.random() * 9000);
   return `${ORDER_PREFIX[category]}-${num}`;
@@ -116,6 +148,7 @@ export function ChatOrderShareSheet({
   initialMode,
   profile,
   lastOrder,
+  christmasMode = true,
   onClose,
   onSendOrder,
 }: ChatOrderShareSheetProps) {
@@ -296,6 +329,24 @@ export function ChatOrderShareSheet({
       return list;
     }
 
+    if (category === 'gift' && christmasMode) {
+      SANTA_HOLIDAY_GIFTS.forEach((item) => {
+        list.push({
+          id: `santa-${item.id}`,
+          category: 'gift',
+          titleEn: item.en,
+          titleZh: item.zh,
+          subtitleEn: item.descEn,
+          subtitleZh: item.descZh,
+          provider: lang === 'zh' ? '圣诞老人限定礼坊' : "Santa's Atelier",
+          originalPrice: item.price,
+          discountedPrice: Math.round(item.price * DISCOUNT_RATE),
+          image: item.image,
+          source: 'curated',
+        });
+      });
+    }
+
     list.push(...liveItems);
 
     const curatedSource =
@@ -337,6 +388,7 @@ export function ChatOrderShareSheet({
 
   const selected = candidates.find((c) => c.id === selectedId) ?? candidates[0];
   const isFlower = category === 'flower';
+  const isSantaGift = category === 'gift' && christmasMode;
   const isSplit = mode === 'split';
   const perPerson = selected ? Math.round(selected.discountedPrice / 2) : 0;
 
@@ -398,39 +450,58 @@ export function ChatOrderShareSheet({
         <div
           {...handleProps}
           className={`text-white px-4 pt-2 pb-3 shrink-0 cursor-grab active:cursor-grabbing select-none transition-colors ${
-            isFlower
-              ? 'bg-gradient-to-r from-[#2D1A1F] via-[#3A2026] to-[#23181B]'
-              : 'bg-[#171614]'
+            isSantaGift
+              ? 'bg-gradient-to-r from-[#7F1D22] via-[#5E161C] to-[#0F3D2E]'
+              : isFlower
+                ? 'bg-gradient-to-r from-[#2D1A1F] via-[#3A2026] to-[#23181B]'
+                : 'bg-[#171614]'
           }`}
         >
           <div className="flex justify-center mb-2">
             <span className="w-11 h-1.5 rounded-full bg-white/30" />
           </div>
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] font-semibold shrink-0 ${
-                  isFlower
-                    ? 'bg-[#B06773]/30 border-[#E5B3BC]/40 text-[#F7DCE1]'
-                    : 'bg-[#8A7452]/30 border-[#C5AE87]/40 text-[#E5D4B3]'
-                }`}
-              >
-                <Tag className="w-3 h-3" />
-                {t('chat.shareDiscountBadge')}
-              </span>
-              <h4 className="text-[14.5px] font-semibold tracking-tight truncate">
-                {isFlower
-                  ? lang === 'zh'
-                    ? `挑选附近花店 · 送花给 ${profile.firstName}`
-                    : `Pick a Florist · Send Flowers to ${profile.firstName}`
-                  : category === 'restaurant'
+            <div className="flex items-center gap-2.5 min-w-0">
+              {isSantaGift ? (
+                <SantaClausEmblemSvg className="w-9 h-9 shrink-0 drop-shadow-[0_2px_6px_rgba(0,0,0,0.28)]" />
+              ) : (
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] font-semibold shrink-0 ${
+                    isFlower
+                      ? 'bg-[#B06773]/30 border-[#E5B3BC]/40 text-[#F7DCE1]'
+                      : 'bg-[#8A7452]/30 border-[#C5AE87]/40 text-[#E5D4B3]'
+                  }`}
+                >
+                  <Tag className="w-3 h-3" />
+                  {t('chat.shareDiscountBadge')}
+                </span>
+              )}
+              <div className="min-w-0">
+                <h4 className="text-[14.5px] font-semibold tracking-tight truncate">
+                  {isSantaGift
                     ? lang === 'zh'
-                      ? `先选餐厅 · 约 ${profile.firstName} 一起吃饭`
-                      : `Pick a Restaurant · Dine with ${profile.firstName}`
-                    : lang === 'zh'
-                      ? `给 ${profile.firstName} 发送赠送或行程订单`
-                      : `Send Gift or Travel Order to ${profile.firstName}`}
-              </h4>
+                      ? `圣诞老人限定礼坊 · 送给 ${profile.firstName}`
+                      : `Santa's Gift Atelier · For ${profile.firstName}`
+                    : isFlower
+                      ? lang === 'zh'
+                        ? `挑选附近花店 · 送花给 ${profile.firstName}`
+                        : `Pick a Florist · Send Flowers to ${profile.firstName}`
+                      : category === 'restaurant'
+                        ? lang === 'zh'
+                          ? `先选餐厅 · 约 ${profile.firstName} 一起吃饭`
+                          : `Pick a Restaurant · Dine with ${profile.firstName}`
+                        : lang === 'zh'
+                          ? `给 ${profile.firstName} 发送赠送或行程订单`
+                          : `Send Gift or Travel Order to ${profile.firstName}`}
+                </h4>
+                {isSantaGift && (
+                  <p className="text-[11px] text-[#FDE68A]/90 truncate">
+                    {lang === 'zh'
+                      ? '圣诞老人雪橇专送 · 平台 8 折礼遇 · 含金箔圣诞贺卡'
+                      : "Santa's Express Delivery · 20% OFF · Gold-Foil Holiday Card"}
+                  </p>
+                )}
+              </div>
             </div>
             <button
               type="button"
@@ -630,8 +701,22 @@ export function ChatOrderShareSheet({
 
         {/* Compact Footer: Mode + Delivery Time / Greeting Card + Send */}
         <div className="px-3.5 py-3 bg-white border-t border-[#E6E1D8] space-y-2 shrink-0">
-          {/* Mode Toggle (Hidden or Flower-focused for flowers) */}
-          {isFlower ? (
+          {/* Mode Toggle (Santa Holiday Banner for Gift / Flower-focused for flowers) */}
+          {isSantaGift ? (
+            <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#FDF2F2] via-[#FAF6EE] to-[#EEF7F3] border border-[#E5C5C7] text-[12px]">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[#7F1D22] min-w-0">
+                <LuxuryChristmasTreeSvg className="w-4 h-4.5 shrink-0" />
+                <span className="truncate">
+                  {lang === 'zh'
+                    ? `圣诞老人代送 · 全额赠送给 ${profile.firstName}`
+                    : `Santa Delivery · Holiday Gift for ${profile.firstName}`}
+                </span>
+              </span>
+              <span className="text-[11px] font-medium text-[#0F3D2E] whitespace-nowrap shrink-0">
+                {lang === 'zh' ? '含金箔圣诞贺卡' : 'Gold Card Included'}
+              </span>
+            </div>
+          ) : isFlower ? (
             <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[#FDF5F6] border border-[#EEDADF] text-[12px]">
               <span className="inline-flex items-center gap-1.5 font-semibold text-[#8F4A56]">
                 <Flower2 className="w-3.5 h-3.5" />
@@ -769,26 +854,38 @@ export function ChatOrderShareSheet({
               disabled={!selected}
               onClick={handleConfirmSend}
               className={`h-10 px-4 rounded-xl text-white text-[13px] font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0 ${
-                isFlower
-                  ? 'bg-[#8F4A56] hover:bg-[#7A3D48]'
-                  : 'bg-[#171614] hover:bg-[#2E2C28]'
+                isSantaGift
+                  ? 'bg-gradient-to-r from-[#8B1E24] to-[#0F3D2E] hover:from-[#74181D] hover:to-[#0A2E22] border border-[#D4B475]/45 shadow-sm'
+                  : isFlower
+                    ? 'bg-[#8F4A56] hover:bg-[#7A3D48]'
+                    : 'bg-[#171614] hover:bg-[#2E2C28]'
               }`}
             >
-              {isFlower ? <Flower2 className="w-3.5 h-3.5" /> : <Send className="w-3.5 h-3.5" />}
+              {isSantaGift ? (
+                <Gift className="w-3.5 h-3.5 text-[#FDE68A]" />
+              ) : isFlower ? (
+                <Flower2 className="w-3.5 h-3.5" />
+              ) : (
+                <Send className="w-3.5 h-3.5" />
+              )}
               <span>
-                {isFlower
+                {isSantaGift
                   ? lang === 'zh'
-                    ? '确认赠送鲜花'
-                    : 'Send Flower Gift'
-                  : category === 'restaurant' && mode === 'split'
+                    ? '圣诞老人立即代送'
+                    : 'Send with Santa'
+                  : isFlower
                     ? lang === 'zh'
-                      ? '发出一起吃饭邀请'
-                      : 'Send Dinner Invite'
-                    : mode === 'gift'
+                      ? '确认赠送鲜花'
+                      : 'Send Flower Gift'
+                    : category === 'restaurant' && mode === 'split'
                       ? lang === 'zh'
-                        ? '立即赠送发送'
-                        : 'Send Gift Order'
-                      : t('chat.shareSendBtn')}
+                        ? '发出一起吃饭邀请'
+                        : 'Send Dinner Invite'
+                      : mode === 'gift'
+                        ? lang === 'zh'
+                          ? '立即赠送发送'
+                          : 'Send Gift Order'
+                        : t('chat.shareSendBtn')}
               </span>
             </button>
           </div>

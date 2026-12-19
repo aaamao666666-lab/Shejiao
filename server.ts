@@ -227,6 +227,73 @@ function getAiClient() {
   });
 }
 
+// Dedicated module-scope audioAi client on v1beta for Gemini 3.8 TTS models
+const audioAi =
+  process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
+    ? new GoogleGenAI({
+        apiKey: process.env.GEMINI_API_KEY,
+        apiVersion: 'v1beta',
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      })
+    : null;
+
+const ttsAudioCache = new Map<string, { audioBase64: string; mimeType: string; durationSec: number }>();
+
+function buildExpressiveVoiceScript(rawText: string, lang: string): string {
+  const clean = rawText
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) return '';
+
+  // Add subtle natural breathing pauses and warm light chuckles for unhurried, cheerful chatting
+  let script = clean;
+  if (lang === 'zh') {
+    // Convert laughter cues into expressive vocal bursts while keeping natural flow
+    script = script
+      .replace(/哈哈[哈呀~～，,]*/g, '<laugh> ')
+      .replace(/呵呵[呵~～，,]*/g, '<laugh> ')
+      .replace(/嘻嘻[嘻~～，,]*/g, '<laugh> ');
+    // Insert gentle breathing pauses after major sentence endings so delivery is calm and unhurried
+    script = script.replace(/([。！？～])(?=[^\s$])/g, '$1 <breath> ');
+    // If no laugh marker present yet and tone is warm/friendly, add a subtle breath at natural comma
+    if (!script.includes('<breath>')) {
+      script = script.replace(/([，,])/, '$1 <breath> ');
+    }
+  } else {
+    script = script
+      .replace(/\b(haha|hehe)\b[!,.~]*/gi, '<laugh>')
+      .replace(/([.!?])(?=\s+\S)/g, '$1 <breath>');
+    if (!script.includes('<breath>')) {
+      script = script.replace(/(—|,)(?=\s+\S)/, '$1 <breath>');
+    }
+  }
+  return script;
+}
+
+function pickCompanionTtsVoice(profileId: string): string {
+  const voices = ['Kore', 'Zephyr'];
+  let hash = 0;
+  for (let i = 0; i < profileId.length; i += 1) {
+    hash = (hash * 31 + profileId.charCodeAt(i)) >>> 0;
+  }
+  return voices[hash % voices.length];
+}
+
+function langToTtsLocale(lang: string): string {
+  switch (lang) {
+    case 'zh':
+      return 'zh-CN';
+    case 'ko':
+      return 'ko-KR';
+    case 'ja':
+      return 'ja-JP';
+    case 'fr':
+      return 'fr-FR';
+    default:
+      return 'en-US';
+  }
+}
+
 interface PhotonFeature {
   properties?: {
     osm_id?: number;
@@ -975,6 +1042,14 @@ async function startServer() {
       waveform: number[];
       transcript?: string;
     };
+    activityInvite?: {
+      kind: 'ktv' | 'cinema' | 'share';
+      titleZh: string;
+      titleEn: string;
+      subtitleZh: string;
+      subtitleEn: string;
+      shareUrl?: string;
+    };
   }
 
   interface StoredChatThread {
@@ -1491,6 +1566,19 @@ async function startServer() {
           transcript: cleanStr(v.transcript, 600) || undefined,
         };
       }
+      let safeActivity: StoredChatMessage['activityInvite'] = undefined;
+      if (m.activityInvite && typeof m.activityInvite === 'object') {
+        const a = m.activityInvite as Record<string, unknown>;
+        const kind = a.kind === 'ktv' ? 'ktv' : a.kind === 'cinema' ? 'cinema' : 'share';
+        safeActivity = {
+          kind,
+          titleZh: cleanStr(a.titleZh, 140),
+          titleEn: cleanStr(a.titleEn, 140),
+          subtitleZh: cleanStr(a.subtitleZh, 220),
+          subtitleEn: cleanStr(a.subtitleEn, 220),
+          shareUrl: cleanStr(a.shareUrl, 300) || undefined,
+        };
+      }
       return {
         id: cleanStr(m.id, 64, `m-${Date.now()}`),
         sender: m.sender === 'user' ? 'user' : m.sender === 'system' ? 'system' : 'bot',
@@ -1498,6 +1586,7 @@ async function startServer() {
         ts: typeof m.ts === 'number' ? m.ts : Date.now(),
         orderShare: safeOrder,
         voice: safeVoice,
+        activityInvite: safeActivity,
       };
     });
     store.threads[profileId] = {
@@ -2355,13 +2444,203 @@ async function startServer() {
     });
   });
 
+  // Expressive conversational companion voice synthesis (warm, unhurried, paused, smiling & light laughter)
+  app.post('/api/companion-tts', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      text?: string;
+      lang?: string;
+      profileId?: string;
+      profileName?: string;
+    };
+    const rawText = typeof body.text === 'string' ? body.text.trim().slice(0, 320) : '';
+    const lang = typeof body.lang === 'string' ? body.lang : 'zh';
+    const profileId = typeof body.profileId === 'string' ? body.profileId : 'default';
+    const speakerName =
+      typeof body.profileName === 'string' && body.profileName.trim()
+        ? body.profileName.trim().replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, '').slice(0, 24) || 'Companion'
+        : 'Companion';
+
+    if (!rawText) {
+      res.status(400).json({ error: 'Text is required for TTS.' });
+      return;
+    }
+
+    if (!audioAi) {
+      res.status(503).json({ error: 'Gemini TTS service is not configured on this server.' });
+      return;
+    }
+
+    const cacheKey = `${profileId}:${lang}:${rawText}`;
+    const cached = ttsAudioCache.get(cacheKey);
+    if (cached) {
+      res.json(cached);
+      return;
+    }
+
+    const voice = pickCompanionTtsVoice(profileId);
+    const locale = langToTtsLocale(lang);
+    const expressiveScript = buildExpressiveVoiceScript(rawText, lang);
+    const styleDirective =
+      lang === 'zh'
+        ? '温柔自然、轻松愉快的年轻女性日常微信语音聊天，语速舒缓平稳，句间有自然的轻停顿与呼吸感，声音里带着淡淡的笑意和亲切情绪，有说有笑，真实不机械，切忌播音腔或赶时间。'
+        : 'Warm, relaxed, genuine young woman sending a casual voice note to a close friend — unhurried conversational pace, soft natural pauses between thoughts, gentle smile in her voice, light affectionate chuckle, expressive and authentic.';
+
+    let audioBase64 = '';
+    let mimeType = 'audio/wav';
+
+    try {
+      const interaction = await audioAi.interactions.create({
+        model: 'gemini-3.8-flash-tts',
+        input: [
+          {
+            type: 'text',
+            text: `${speakerName}: ${expressiveScript}`,
+            annotations: [
+              {
+                type: 'speech_metadata',
+                speaker: speakerName,
+                style: styleDirective,
+              } as Record<string, unknown>,
+            ],
+          } as Record<string, unknown>,
+        ] as unknown as string,
+        response_format: { type: 'audio' } as unknown as Record<string, unknown>,
+        generation_config: {
+          speech_config: {
+            speakers: [
+              {
+                speaker: speakerName,
+                voice,
+              },
+            ],
+          },
+        } as Record<string, unknown>,
+        store: false,
+      });
+
+      const out = (interaction as unknown as { output_audio?: { data?: string; mime_type?: string } }).output_audio;
+      if (out?.data) {
+        audioBase64 = out.data;
+        mimeType = out.mime_type || 'audio/wav';
+      }
+    } catch (primaryErr) {
+      console.warn('[companion-tts] gemini-3.8-flash-tts failed, trying lite tts:', primaryErr);
+    }
+
+    if (!audioBase64) {
+      try {
+        const fallbackInteraction = await audioAi.interactions.create({
+          model: 'gemini-3.8-flash-lite-tts',
+          input: [
+            {
+              type: 'text',
+              text: rawText,
+              annotations: [
+                {
+                  type: 'speech_metadata',
+                  style: styleDirective,
+                } as Record<string, unknown>,
+              ],
+            } as Record<string, unknown>,
+          ] as unknown as string,
+          response_format: { type: 'audio' } as unknown as Record<string, unknown>,
+          generation_config: {
+            speech_config: [
+              {
+                language: locale,
+                voice,
+              },
+            ],
+          } as Record<string, unknown>,
+          store: false,
+        });
+
+        const out = (fallbackInteraction as unknown as { output_audio?: { data?: string; mime_type?: string } }).output_audio;
+        if (out?.data) {
+          audioBase64 = out.data;
+          mimeType = out.mime_type || 'audio/wav';
+        }
+      } catch (fallbackErr) {
+        console.warn('[companion-tts] gemini-3.8-flash-lite-tts failed:', fallbackErr);
+      }
+    }
+
+    if (!audioBase64) {
+      res.status(502).json({ error: 'Unable to synthesize companion voice right now.' });
+      return;
+    }
+
+    const byteLen = Buffer.from(audioBase64, 'base64').length;
+    // Unary Gemini 3.8 TTS WAV is 24kHz mono 16-bit (48,000 bytes/sec after 44-byte header)
+    const durationSec = Math.max(2, Math.min(28, Math.round(Math.max(0, byteLen - 44) / 48000)));
+
+    const payload = { audioBase64, mimeType, durationSec };
+    if (ttsAudioCache.size >= 40) {
+      const oldestKey = ttsAudioCache.keys().next().value;
+      if (oldestKey) ttsAudioCache.delete(oldestKey);
+    }
+    ttsAudioCache.set(cacheKey, payload);
+    res.json(payload);
+  });
+
   const isProd = process.env.NODE_ENV === 'production';
   const distDir = path.resolve(__dirname, 'dist');
 
   if (!isProd || !fs.existsSync(distDir)) {
+    // When HMR/WS is disabled in middlewareMode, Vite 8's default /@vite/client still
+    // attempts a WebSocket connection to port 24678, causing an uncaught rejection.
+    // Serve a clean WebSocket-free shim with the exact Vite client exports so CSS & modules work seamlessly.
+    app.get('/@vite/client', (_req, res) => {
+      res.type('application/javascript').send(`
+const sheetsMap = new Map();
+export function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+    sheetsMap.set(id, style);
+  } else if (style.textContent !== content) {
+    style.textContent = content;
+  }
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    style.remove();
+    sheetsMap.delete(id);
+  }
+}
+const noop = () => {};
+export function createHotContext() {
+  return {
+    data: {},
+    accept: noop,
+    acceptExports: noop,
+    dispose: noop,
+    prune: noop,
+    decline: noop,
+    invalidate: noop,
+    on: noop,
+    off: noop,
+    send: noop,
+  };
+}
+export function injectQuery(url, queryToInject) {
+  if (url[0] !== '.' && url[0] !== '/') return url;
+  const pathname = url.replace(/[?#].*$/, '');
+  const { search, hash } = new URL(url, 'http://vite.dev');
+  return \`\${pathname}?\${queryToInject}\${search ? '&' + search.slice(1) : ''}\${hash || ''}\`;
+}
+export class ErrorOverlay extends HTMLElement {}
+`);
+    });
+
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
     });
     app.use(vite.middlewares);

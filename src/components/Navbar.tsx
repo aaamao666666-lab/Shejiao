@@ -3,6 +3,7 @@ import { Check, ChevronDown, Globe } from 'lucide-react';
 import { SUPPORTED_LANGUAGES, translate, type Lang } from '../data/i18n';
 import type { AppPage } from '../types';
 import { TelegramLogo, UrbanCompanionLogo } from './BrandLogos';
+import { LuxuryChristmasTreeSvg } from './ChristmasOrnaments';
 
 interface NavbarProps {
   lang: Lang;
@@ -18,6 +19,7 @@ interface NavbarProps {
   onOpenLogin: () => void;
   onSignOut: () => void;
   headerBg?: string;
+  christmasMode?: boolean;
 }
 
 export function Navbar({
@@ -34,6 +36,7 @@ export function Navbar({
   onOpenLogin,
   onSignOut,
   headerBg,
+  christmasMode = false,
 }: NavbarProps) {
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const langMenuRef = useRef<HTMLDivElement | null>(null);
@@ -79,18 +82,27 @@ export function Navbar({
       style={headerBg ? { backgroundColor: headerBg } : undefined}
       className="sticky top-0 z-40 bg-[#F8F7F4]/95 backdrop-blur-md border-b border-[#E6E1D8] transition-colors duration-700"
     >
+      {christmasMode && (
+        <div
+          aria-hidden="true"
+          className="h-[2px] w-full bg-gradient-to-r from-[#0F3D2E] via-[#D4B475] to-[#9E2A2B]"
+        />
+      )}
       {/* Primary Top Bar */}
       <div className="max-w-[1200px] mx-auto px-4 sm:px-7 h-12 md:h-15 flex items-center justify-between gap-4">
         {/* Zone 1: Brand Wordmark */}
         <button
           type="button"
           onClick={() => onNavigate('home')}
-          className="flex items-center gap-2.5 text-[#171614] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8A7452] rounded-sm cursor-pointer"
+          className="flex items-center gap-2 text-[#171614] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8A7452] rounded-sm cursor-pointer"
         >
           <UrbanCompanionLogo size="md" />
           <span className="font-display text-[20px] sm:text-[22px] font-semibold tracking-tight leading-none">
             City Life
           </span>
+          {christmasMode && (
+            <LuxuryChristmasTreeSvg className="w-5 h-5.5 -ml-0.5 shrink-0 drop-shadow-[0_1px_2px_rgba(15,61,46,0.2)]" />
+          )}
         </button>
 
         {/* Zone 2: Desktop Unified Minimal Editorial Navigation */}

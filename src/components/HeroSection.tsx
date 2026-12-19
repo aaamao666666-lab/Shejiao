@@ -17,12 +17,14 @@ import { PROFILES, profileJob, type CompanionProfile } from '../data/profiles';
 import type { AppPage, EntertainmentTab } from '../types';
 import { EditorialPortrait } from './EditorialPortrait';
 import { YouTubeLogo } from './BrandLogos';
+import { LuxuryChristmasTreeSvg } from './ChristmasOrnaments';
 import { getWabotChatAttrs, useCompanionOverrides } from '../lib/companionOverrides';
 
 interface HeroSectionProps {
   lang: Lang;
   savedCount: number;
   threadCount: number;
+  christmasMode?: boolean;
   onSelectProfile: (profile: CompanionProfile) => void;
   onStartChat: (profile: CompanionProfile) => void;
   onNavigate: (page: AppPage) => void;
@@ -35,6 +37,7 @@ export function HeroSection({
   lang,
   savedCount,
   threadCount,
+  christmasMode = false,
   onSelectProfile,
   onStartChat,
   onNavigate,
@@ -286,6 +289,27 @@ export function HeroSection({
           {/* Editorial Proposition + Direct Page Entry Portals (Second on Mobile, Left on Desktop) */}
           <div className="order-2 lg:order-1 lg:col-span-7 flex flex-col justify-between">
             <div>
+              {christmasMode && (
+                <div className="mb-3.5 px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-[#0F3D2E] via-[#154D3B] to-[#1A3B34] border border-[#D4B475]/45 text-white flex items-center justify-between gap-3 shadow-[0_10px_28px_rgba(15,61,46,0.18)]">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <LuxuryChristmasTreeSvg className="w-7 h-8 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-[12.5px] font-semibold tracking-wide text-[#FDE68A] truncate">
+                        {lang === 'zh'
+                          ? 'Merry Christmas · 圣诞雪季限定礼遇'
+                          : 'Merry Christmas · Winter Snow Edition'}
+                      </p>
+                      <p className="text-[11px] text-white/80 truncate">
+                        {lang === 'zh'
+                          ? '全站切换圣诞松绿金辉主题 · 聊天赠送解锁圣诞老人限定礼盒'
+                          : 'Holiday pine & gold atmosphere · Santa Claus gift box edition unlocked in chat'}
+                      </p>
+                    </div>
+                  </div>
+                  <LuxuryChristmasTreeSvg className="w-6 h-7 shrink-0 opacity-85 hidden sm:block" />
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-[12px] font-medium tracking-[0.14em] text-[#8A7452]">
                   {t('hero.eyebrow')}

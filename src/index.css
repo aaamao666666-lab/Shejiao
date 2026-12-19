@@ -17,6 +17,187 @@
   --color-bronze-tint: #F4EFE6;
 }
 
+/* ============================================================================
+   Synchronized Site-Wide Atmospheric Theme Tokens
+   Every module card, border, badge, and button adapts seamlessly to Weather,
+   Time of Day, and Christmas Season (excluding WhatsApp Chat & Admin Console).
+   ============================================================================ */
+.atmo-root {
+  --atmo-btn-bg: #171614;
+  --atmo-btn-hover: #2E2C28;
+  --atmo-btn-shadow: 0 2px 10px rgba(23, 22, 20, 0.14);
+  --atmo-accent: #8A7452;
+  --atmo-accent-strong: #6E5632;
+  --atmo-accent-soft: #F4EFE6;
+  --atmo-accent-chip: #EFE5D2;
+  --atmo-surface: rgba(255, 255, 255, 0.94);
+  --atmo-surface-subtle: rgba(248, 247, 244, 0.88);
+  --atmo-border: #E6E1D8;
+  --atmo-border-strong: #D7D1C6;
+  --atmo-ink: #171614;
+  --atmo-ink-secondary: #4D4943;
+}
+
+.atmo-root[data-atmo="christmas"] {
+  --atmo-btn-bg: #0F3D2E;
+  --atmo-btn-hover: #0A2C21;
+  --atmo-btn-shadow: 0 4px 14px rgba(15, 61, 46, 0.24);
+  --atmo-accent: #9E2A2B;
+  --atmo-accent-strong: #0F3D2E;
+  --atmo-accent-soft: #EAF3EF;
+  --atmo-accent-chip: #E4F0EB;
+  --atmo-surface: rgba(255, 255, 255, 0.84);
+  --atmo-surface-subtle: rgba(242, 247, 245, 0.84);
+  --atmo-border: #D5E2DD;
+  --atmo-border-strong: #BDD1C9;
+  --atmo-ink: #10241D;
+  --atmo-ink-secondary: #3C544B;
+}
+
+.atmo-root[data-atmo="snow"] {
+  --atmo-btn-bg: #1E3A5F;
+  --atmo-btn-hover: #152B47;
+  --atmo-btn-shadow: 0 4px 14px rgba(30, 58, 95, 0.22);
+  --atmo-accent: #3B72A6;
+  --atmo-accent-strong: #1E3A5F;
+  --atmo-accent-soft: #E9F2FA;
+  --atmo-accent-chip: #E1EDF8;
+  --atmo-surface: rgba(255, 255, 255, 0.82);
+  --atmo-surface-subtle: rgba(241, 245, 250, 0.82);
+  --atmo-border: #D2E0EE;
+  --atmo-border-strong: #B9CDE2;
+  --atmo-ink: #112033;
+  --atmo-ink-secondary: #41566E;
+}
+
+.atmo-root[data-atmo="rain"] {
+  --atmo-btn-bg: #1B3B52;
+  --atmo-btn-hover: #122A3B;
+  --atmo-btn-shadow: 0 4px 14px rgba(27, 59, 82, 0.24);
+  --atmo-accent: #0E6B8A;
+  --atmo-accent-strong: #164E63;
+  --atmo-accent-soft: #E5F1F6;
+  --atmo-accent-chip: #DCEBF2;
+  --atmo-surface: rgba(248, 252, 255, 0.78);
+  --atmo-surface-subtle: rgba(235, 244, 249, 0.8);
+  --atmo-border: #C8DCE8;
+  --atmo-border-strong: #AECAD9;
+  --atmo-ink: #0F2331;
+  --atmo-ink-secondary: #3D5668;
+}
+
+.atmo-root[data-atmo="golden"] {
+  --atmo-btn-bg: #58311B;
+  --atmo-btn-hover: #412212;
+  --atmo-btn-shadow: 0 4px 14px rgba(88, 49, 27, 0.22);
+  --atmo-accent: #B45F2B;
+  --atmo-accent-strong: #8A451C;
+  --atmo-accent-soft: #FAF0E2;
+  --atmo-accent-chip: #F6E5CE;
+  --atmo-surface: rgba(255, 252, 247, 0.88);
+  --atmo-surface-subtle: rgba(252, 242, 231, 0.86);
+  --atmo-border: #ECDAC4;
+  --atmo-border-strong: #DFC5A7;
+  --atmo-ink: #24160E;
+  --atmo-ink-secondary: #5E4535;
+}
+
+.atmo-root[data-atmo="dawn"] {
+  --atmo-btn-bg: #4A2B37;
+  --atmo-btn-hover: #361E28;
+  --atmo-btn-shadow: 0 4px 14px rgba(74, 43, 55, 0.2);
+  --atmo-accent: #A05265;
+  --atmo-accent-strong: #7C3A4C;
+  --atmo-accent-soft: #F9EDF0;
+  --atmo-accent-chip: #F4E1E6;
+  --atmo-surface: rgba(255, 251, 250, 0.88);
+  --atmo-surface-subtle: rgba(251, 244, 238, 0.86);
+  --atmo-border: #EBD9D6;
+  --atmo-border-strong: #DEC3BE;
+  --atmo-ink: #231419;
+  --atmo-ink-secondary: #5D434A;
+}
+
+.atmo-root[data-atmo="dusk"],
+.atmo-root[data-atmo="night"] {
+  --atmo-btn-bg: #1E2C4D;
+  --atmo-btn-hover: #141F3A;
+  --atmo-btn-shadow: 0 4px 14px rgba(30, 44, 77, 0.24);
+  --atmo-accent: #3F5796;
+  --atmo-accent-strong: #273A6B;
+  --atmo-accent-soft: #E9EEF9;
+  --atmo-accent-chip: #DFE7F6;
+  --atmo-surface: rgba(250, 252, 255, 0.82);
+  --atmo-surface-subtle: rgba(235, 240, 249, 0.82);
+  --atmo-border: #CFD8EA;
+  --atmo-border-strong: #B8C5DF;
+  --atmo-ink: #121B2E;
+  --atmo-ink-secondary: #43516E;
+}
+
+/* Global module & button harmonization across all public sections when atmosphere != day */
+.atmo-root:not([data-atmo="day"]) :where(header, main, footer) :is(button, a).bg-\[\#171614\],
+.atmo-root:not([data-atmo="day"]) :where(header, main, footer) .bg-\[\#171614\] {
+  background-color: var(--atmo-btn-bg);
+  box-shadow: var(--atmo-btn-shadow);
+  transition: background-color 450ms ease, border-color 450ms ease, box-shadow 450ms ease;
+}
+
+.atmo-root:not([data-atmo="day"]) :where(header, main, footer) :is(button, a).bg-\[\#171614\]:hover {
+  background-color: var(--atmo-btn-hover);
+}
+
+.atmo-root:not([data-atmo="day"]) :where(header, main, footer) .bg-white {
+  background-color: var(--atmo-surface);
+  backdrop-filter: blur(12px);
+  transition: background-color 500ms ease, border-color 500ms ease;
+}
+
+.atmo-root:not([data-atmo="day"]) :where(header, main, footer) .bg-\[\#F8F7F4\],
+.atmo-root:not([data-atmo="day"]) :where(header, main, footer) .bg-\[\#F4EFE6\] {
+  background-color: var(--atmo-accent-soft);
+  transition: background-color 500ms ease;
+}
+
+.atmo-root:not([data-atmo="day"]) :where(header, main, footer) .bg-\[\#EFE5D2\] {
+  background-color: var(--atmo-accent-chip);
+  color: var(--atmo-ink);
+  transition: background-color 500ms ease, color 450ms ease;
+}
+
+.atmo-root:not([data-atmo="day"]) :where(header, main, footer) .border-\[\#E6E1D8\] {
+  border-color: var(--atmo-border);
+  transition: border-color 500ms ease;
+}
+
+.atmo-root:not([data-atmo="day"]) :where(header, main, footer) .border-\[\#D7D1C6\] {
+  border-color: var(--atmo-border-strong);
+  transition: border-color 500ms ease;
+}
+
+.atmo-root:not([data-atmo="day"]) :where(header, main, footer) .text-\[\#8A7452\] {
+  color: var(--atmo-accent);
+  transition: color 450ms ease;
+}
+
+.atmo-root:not([data-atmo="day"]) :where(header, main, footer) .bg-\[\#8A7452\] {
+  background-color: var(--atmo-accent);
+  transition: background-color 450ms ease;
+}
+
+.atmo-root:not([data-atmo="day"]) :where(header, main, footer) .text-\[\#171614\] {
+  color: var(--atmo-ink);
+}
+
+.atmo-root:not([data-atmo="day"]) :where(header, main, footer) .text-\[\#4D4943\] {
+  color: var(--atmo-ink-secondary);
+}
+
+/* Christmas gold-trimmed hairline sheen on primary buttons */
+.atmo-root[data-atmo="christmas"] :where(main, header) :is(button, a).bg-\[\#171614\] {
+  border: 1px solid rgba(212, 180, 117, 0.42);
+}
+
 @layer base {
   html {
     scroll-behavior: smooth;
@@ -202,6 +383,17 @@
   }
 }
 
+@keyframes twinkleSoft {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(0.88);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+}
+
 .animate-flame-pop {
   animation: flamePop 340ms cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -217,6 +409,10 @@
 
 .animate-heart-soft {
   animation: heartBeatSoft 2.6s ease-in-out infinite;
+}
+
+.animate-twinkle {
+  animation: twinkleSoft 2.4s ease-in-out infinite;
 }
 
 .typing-dot {

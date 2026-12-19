@@ -5,7 +5,6 @@ import {
   Headset,
   Send,
   SlidersHorizontal,
-  UserCheck,
   X,
 } from 'lucide-react';
 import { translate, type Lang } from '../data/i18n';
@@ -22,6 +21,8 @@ import { getWabotChatAttrs, useCompanionOverrides } from '../lib/companionOverri
 
 interface MatchmakerModalProps {
   lang: Lang;
+  open: boolean;
+  onClose: () => void;
   onViewProfile: (profile: CompanionProfile) => void;
   onStartChat: (profile: CompanionProfile) => void;
 }
@@ -45,10 +46,11 @@ const PURPOSES = [
 
 export function MatchmakerModal({
   lang,
+  open,
+  onClose,
   onViewProfile,
   onStartChat,
 }: MatchmakerModalProps) {
-  const [open, setOpen] = useState(false);
   const [selectedPurposes, setSelectedPurposes] = useState<string[]>([]);
   const [duration, setDuration] = useState('');
   const [salary, setSalary] = useState('');
@@ -59,84 +61,13 @@ export function MatchmakerModal({
   const [messages, setMessages] = useState<AdvisorMessage[]>([]);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const fabRef = useRef<HTMLButtonElement | null>(null);
-  const latestPosRef = useRef<{ x: number; y: number } | null>(null);
-  const dragStateRef = useRef<{
-    active: boolean;
-    moved: boolean;
-    startX: number;
-    startY: number;
-    origLeft: number;
-    origTop: number;
-  }>({ active: false, moved: false, startX: 0, startY: 0, origLeft: 16, origTop: 0 });
-  const [fabPos, setFabPos] = useState<{ x: number; y: number } | null>(() => {
-    try {
-      const raw = localStorage.getItem('uc_advisor_fab_pos_v2');
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as { x?: number; y?: number };
-      if (typeof parsed.x === 'number' && typeof parsed.y === 'number') {
-        return { x: parsed.x, y: parsed.y };
-      }
-    } catch {
-      // ignore
-    }
-    return null;
-  });
-  const [isScrolling, setIsScrolling] = useState(false);
-  const [isHovered, setIsHovered] = useState(false);
-  const [isDraggingFab, setIsDraggingFab] = useState(false);
-  const scrollIdleTimerRef = useRef<number | null>(null);
 
   const { sheetStyle, handleProps } = useBottomSheetDrag({
-    onDismiss: () => setOpen(false),
+    onDismiss: onClose,
   });
   const t = (k: string) => translate(lang, k);
   const overrides = useCompanionOverrides();
   const allCities = Array.from(new Set(PROFILES.map((p) => p.city)));
-  const isFabExpanded = isScrolling || isHovered || isDraggingFab;
-
-  // Expand smoothly while scrolling/swiping; collapse back into compact icon when stopped
-  useEffect(() => {
-    const handleScrollActivity = () => {
-      setIsScrolling(true);
-      if (scrollIdleTimerRef.current) {
-        window.clearTimeout(scrollIdleTimerRef.current);
-      }
-      scrollIdleTimerRef.current = window.setTimeout(() => {
-        setIsScrolling(false);
-      }, 1100);
-    };
-
-    window.addEventListener('scroll', handleScrollActivity, { passive: true });
-    window.addEventListener('wheel', handleScrollActivity, { passive: true });
-    window.addEventListener('touchmove', handleScrollActivity, { passive: true });
-    return () => {
-      window.removeEventListener('scroll', handleScrollActivity);
-      window.removeEventListener('wheel', handleScrollActivity);
-      window.removeEventListener('touchmove', handleScrollActivity);
-      if (scrollIdleTimerRef.current) {
-        window.clearTimeout(scrollIdleTimerRef.current);
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    const clampPos = () => {
-      setFabPos((prev) => {
-        if (!prev || typeof window === 'undefined') return prev;
-        const w = fabRef.current?.offsetWidth ?? 44;
-        const h = fabRef.current?.offsetHeight ?? 44;
-        const maxX = Math.max(8, window.innerWidth - w - 8);
-        const maxY = Math.max(8, window.innerHeight - h - 8);
-        const nx = Math.min(Math.max(8, prev.x), maxX);
-        const ny = Math.min(Math.max(8, prev.y), maxY);
-        return nx === prev.x && ny === prev.y ? prev : { x: nx, y: ny };
-      });
-    };
-    clampPos();
-    window.addEventListener('resize', clampPos);
-    return () => window.removeEventListener('resize', clampPos);
-  }, []);
 
   useEffect(() => {
     if (open && messages.length === 0) {
@@ -236,113 +167,13 @@ export function MatchmakerModal({
     window.setTimeout(() => setCopiedTg(false), 2000);
   };
 
-  const handleFabPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    setIsDraggingFab(true);
-    dragStateRef.current = {
-      active: true,
-      moved: false,
-      startX: e.clientX,
-      startY: e.clientY,
-      origLeft: rect.left,
-      origTop: rect.top,
-    };
-    e.currentTarget.setPointerCapture(e.pointerId);
-  };
-
-  const handleFabPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
-    const st = dragStateRef.current;
-    if (!st.active) return;
-    const dx = e.clientX - st.startX;
-    const dy = e.clientY - st.startY;
-    if (!st.moved && Math.hypot(dx, dy) > 5) {
-      st.moved = true;
-    }
-    if (!st.moved) return;
-    const w = e.currentTarget.offsetWidth || 44;
-    const h = e.currentTarget.offsetHeight || 44;
-    const maxX = Math.max(8, window.innerWidth - w - 8);
-    const maxY = Math.max(8, window.innerHeight - h - 8);
-    const nextPos = {
-      x: Math.min(Math.max(8, st.origLeft + dx), maxX),
-      y: Math.min(Math.max(8, st.origTop + dy), maxY),
-    };
-    latestPosRef.current = nextPos;
-    setFabPos(nextPos);
-  };
-
-  const handleFabPointerEnd = (e: React.PointerEvent<HTMLButtonElement>) => {
-    const st = dragStateRef.current;
-    if (!st.active) return;
-    st.active = false;
-    setIsDraggingFab(false);
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
-    if (st.moved && latestPosRef.current) {
-      try {
-        localStorage.setItem('uc_advisor_fab_pos_v2', JSON.stringify(latestPosRef.current));
-      } catch {
-        // ignore
-      }
-    }
-  };
-
-  const computedFabStyle = (() => {
-    if (!fabPos) {
-      return { right: '16px', bottom: '20px' };
-    }
-    const maxLeft =
-      typeof window !== 'undefined'
-        ? Math.max(8, window.innerWidth - (isFabExpanded ? 144 : 52))
-        : fabPos.x;
-    return {
-      left: `${Math.min(fabPos.x, maxLeft)}px`,
-      top: `${fabPos.y}px`,
-    };
-  })();
+  if (!open) return null;
 
   return (
-    <>
-      {/* Movable Private Advisor widget: compact circle at rest, expands smoothly while scrolling */}
-      <button
-        ref={fabRef}
-        type="button"
-        onMouseEnter={() => setIsHovered(true)}
-        onMouseLeave={() => setIsHovered(false)}
-        onPointerDown={handleFabPointerDown}
-        onPointerMove={handleFabPointerMove}
-        onPointerUp={handleFabPointerEnd}
-        onPointerCancel={handleFabPointerEnd}
-        onClick={() => {
-          if (dragStateRef.current.moved) {
-            dragStateRef.current.moved = false;
-            return;
-          }
-          setOpen(true);
-        }}
-        style={computedFabStyle}
-        aria-label={t('fab.tip')}
-        title={t('fab.tip')}
-        className={`fixed z-40 h-11 rounded-full bg-[#171614]/92 backdrop-blur-md text-white border border-[#C5AE87]/40 shadow-lg hover:bg-[#2E2C28] inline-flex items-center justify-center touch-none select-none cursor-grab active:cursor-grabbing transition-all duration-300 ease-out overflow-hidden ${
-          isFabExpanded ? 'px-3.5 gap-2' : 'w-11 px-0 gap-0 opacity-85 hover:opacity-100'
-        }`}
-      >
-        <UserCheck className="w-4 h-4 text-[#C5AE87] shrink-0" />
-        <span
-          className={`text-[12.5px] font-semibold whitespace-nowrap overflow-hidden transition-all duration-300 ease-out ${
-            isFabExpanded ? 'max-w-[140px] opacity-100' : 'max-w-0 opacity-0'
-          }`}
-        >
-          {t('fab.tip')}
-        </span>
-      </button>
-
-      {open && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:p-4 bg-[#171614]/60 backdrop-blur-xs"
-          onClick={() => setOpen(false)}
-        >
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:p-4 bg-[#171614]/60 backdrop-blur-xs"
+      onClick={onClose}
+    >
           <div
             onClick={(e) => e.stopPropagation()}
             style={sheetStyle}
@@ -394,7 +225,7 @@ export function MatchmakerModal({
 
                 <button
                   type="button"
-                  onClick={() => setOpen(false)}
+                  onClick={onClose}
                   aria-label="Close"
                   className="w-9 h-9 rounded-lg flex items-center justify-center text-white/75 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
                 >
@@ -591,7 +422,7 @@ export function MatchmakerModal({
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    setOpen(false);
+                                    onClose();
                                     onViewProfile(p);
                                   }}
                                   className="h-9 rounded-lg border border-[#E6E1D8] text-[12px] font-semibold text-[#171614] hover:border-[#171614] transition-colors cursor-pointer"
@@ -602,7 +433,7 @@ export function MatchmakerModal({
                                   type="button"
                                   {...getWabotChatAttrs(p, overrides)}
                                   onClick={() => {
-                                    setOpen(false);
+                                    onClose();
                                     onStartChat(p);
                                   }}
                                   className="h-9 rounded-lg bg-[#171614] text-white text-[12px] font-semibold hover:bg-[#2E2C28] transition-colors cursor-pointer"
@@ -642,7 +473,5 @@ export function MatchmakerModal({
             </div>
           </div>
         </div>
-      )}
-    </>
   );
 }

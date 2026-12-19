@@ -114,6 +114,15 @@ export interface VoiceMessageData {
   transcript?: string;
 }
 
+export interface ActivityInviteData {
+  kind: 'ktv' | 'cinema' | 'share';
+  titleZh: string;
+  titleEn: string;
+  subtitleZh: string;
+  subtitleEn: string;
+  shareUrl?: string;
+}
+
 export interface ChatMessage {
   id: string;
   sender: 'user' | 'bot' | 'system';
@@ -121,6 +130,7 @@ export interface ChatMessage {
   ts: number;
   orderShare?: SharedOrderCardData;
   voice?: VoiceMessageData;
+  activityInvite?: ActivityInviteData;
 }
 
 export interface ChatThread {

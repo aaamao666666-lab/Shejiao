@@ -7,11 +7,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isValidLang, pickLang, translate, type Lang } from './data/i18n';
 import { PROFILES, type CompanionProfile, type ProfileComment } from './data/profiles';
 import type { AppPage, ChatThread, EntertainmentTab, SavedOrder } from './types';
-import { openWabotForProfile, refreshCompanionOverrides } from './lib/companionOverrides';
+import { refreshCompanionOverrides } from './lib/companionOverrides';
 import { getOrCreateClientId, trackUserActivity } from './lib/clientTelemetry';
 import {
   computeHolographicWeather,
   getCurrentHourFloat,
+  isChristmasSeason,
   mapWmoCodeToCondition,
   type WeatherCondition,
 } from './lib/weatherSystem';
@@ -178,10 +179,18 @@ export default function App() {
     readStorage<boolean>('uc_certified_member', false)
   );
 
-  // Holographic Weather & Diurnal Atmosphere (drives site-wide warm/cool tones, Sun/Moon arc & Farm rain)
+  // Unified Private Advisor Modal open state (launched from unified Weather + Concierge edge dock)
+  const [advisorOpen, setAdvisorOpen] = useState(false);
+
+  // Holographic Weather, Christmas Season & Diurnal Atmosphere (drives site-wide module/button harmony)
+  const [christmasMode, setChristmasMode] = useState<boolean>(() => isChristmasSeason());
   const [weatherHour, setWeatherHour] = useState<number>(() => getCurrentHourFloat());
-  const [weatherCondition, setWeatherCondition] = useState<WeatherCondition>('clear');
-  const [weatherTempC, setWeatherTempC] = useState<number>(22);
+  const [weatherCondition, setWeatherCondition] = useState<WeatherCondition>(() =>
+    isChristmasSeason() ? 'snow' : 'clear'
+  );
+  const [weatherTempC, setWeatherTempC] = useState<number>(() =>
+    isChristmasSeason() ? -1 : 22
+  );
   const [weatherAutoMode, setWeatherAutoMode] = useState<boolean>(true);
 
   const weather = useMemo(
@@ -190,9 +199,10 @@ export default function App() {
         weatherHour,
         weatherCondition,
         weatherTempC,
-        weatherAutoMode
+        weatherAutoMode,
+        christmasMode
       ),
-    [weatherHour, weatherCondition, weatherTempC, weatherAutoMode]
+    [weatherHour, weatherCondition, weatherTempC, weatherAutoMode, christmasMode]
   );
 
   useEffect(() => {
@@ -205,7 +215,7 @@ export default function App() {
   }, [weatherAutoMode]);
 
   useEffect(() => {
-    if (isAdminRoute) return;
+    if (isAdminRoute || christmasMode) return;
     let cancelled = false;
     const fetchLiveWeather = async () => {
       try {
@@ -231,7 +241,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [isAdminRoute]);
+  }, [isAdminRoute, christmasMode]);
 
   const triggerFloatingAlert = useCallback(
     (
@@ -588,11 +598,6 @@ export default function App() {
   };
 
   const handleRequestChat = (profile: CompanionProfile) => {
-    if (openWabotForProfile(profile)) {
-      setFloatingAlert(null);
-      setUnreadCount(0);
-      return;
-    }
     if (exclusiveCompanionId && exclusiveCompanionId !== profile.id) {
       setExclusiveConflictProfile(profile);
       return;
@@ -904,10 +909,11 @@ export default function App() {
 
   return (
     <div
+      data-atmo={weather.themeKey}
       style={{ backgroundColor: weather.canvasBg }}
-      className="min-h-screen flex flex-col text-[#171614] relative transition-colors duration-1000"
+      className="atmo-root min-h-screen flex flex-col text-[#171614] relative transition-colors duration-1000"
     >
-      {/* Site-Wide Holographic Weather Sky Wash, Sun/Moon Arc & Interactive Capsule */}
+      {/* Site-Wide iPhone Spatial Rain/Snow Glass Effects + Unified Edge-Docked Weather & Private Advisor */}
       <HolographicWeatherStage
         lang={lang}
         weather={weather}
@@ -918,12 +924,33 @@ export default function App() {
         onChangeCondition={(nextCondition) => {
           setWeatherAutoMode(false);
           setWeatherCondition(nextCondition);
+          if (nextCondition === 'snow') {
+            setWeatherTempC(-1);
+          } else if (nextCondition === 'rain') {
+            setWeatherTempC(14);
+          } else if (weatherTempC <= 2) {
+            setWeatherTempC(21);
+          }
+        }}
+        onToggleChristmas={(enabled) => {
+          setChristmasMode(enabled);
+          if (enabled) {
+            setWeatherCondition('snow');
+            setWeatherTempC(-1);
+          } else if (weatherCondition === 'snow') {
+            setWeatherCondition('clear');
+            setWeatherTempC(21);
+          }
         }}
         onResetAuto={() => {
+          const xmas = isChristmasSeason();
           setWeatherAutoMode(true);
+          setChristmasMode(xmas);
           setWeatherHour(getCurrentHourFloat());
-          setWeatherCondition('clear');
+          setWeatherCondition(xmas ? 'snow' : 'clear');
+          setWeatherTempC(xmas ? -1 : 22);
         }}
+        onOpenAdvisor={() => setAdvisorOpen(true)}
       />
 
       <Navbar
@@ -932,6 +959,7 @@ export default function App() {
         activeThreadsCount={activeThreadsCount}
         unreadCount={unreadCount}
         headerBg={weather.headerBg}
+        christmasMode={weather.christmasMode}
         onNavigate={(page) => {
           if (page === 'messages') {
             setUnreadCount(0);
@@ -982,6 +1010,7 @@ export default function App() {
             lang={lang}
             savedCount={savedIds.length}
             threadCount={activeThreadsCount}
+            christmasMode={weather.christmasMode}
             onSelectProfile={(profile) => setDetailProfile(profile)}
             onStartChat={handleRequestChat}
             onNavigate={navigate}
@@ -1181,6 +1210,7 @@ export default function App() {
         lastOrder={lastOrder}
         telegramAccount={telegramAccount}
         isCertifiedMember={isCertifiedMember}
+        christmasMode={weather.christmasMode}
         onOpenMembershipGate={(kind, p, previewText) =>
           setMembershipGate({
             open: true,
@@ -1201,6 +1231,15 @@ export default function App() {
         onOpenTravel={() => {
           setChatProfile(null);
           navigate('travel');
+        }}
+        onOpenKtv={() => {
+          setChatProfile(null);
+          setLoungeTab('ktv');
+          navigate('lounge');
+        }}
+        onOpenCinema={() => {
+          setChatProfile(null);
+          navigate('cinema');
         }}
         onClose={() => setChatProfile(null)}
       />
@@ -1236,6 +1275,8 @@ export default function App() {
 
       <MatchmakerModal
         lang={lang}
+        open={advisorOpen}
+        onClose={() => setAdvisorOpen(false)}
         onViewProfile={(profile) => setDetailProfile(profile)}
         onStartChat={handleRequestChat}
       />

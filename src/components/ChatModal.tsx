@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   Building2,
   Calendar,
+  Check,
+  CheckCheck,
   CheckCircle2,
+  ChevronLeft,
   ExternalLink,
+  Film,
   Flame,
   Flower2,
   Gift,
@@ -13,10 +16,12 @@ import {
   Lock,
   MapPin,
   Mic,
+  Music,
   Pause,
   Plane,
   Play,
   Send,
+  Share2,
   ShieldAlert,
   Square,
   Store,
@@ -24,7 +29,7 @@ import {
   Users,
   Utensils,
   Volume2,
-  X,
+  VolumeX,
 } from 'lucide-react';
 import { pickLang, translate, type Lang } from '../data/i18n';
 import {
@@ -34,6 +39,7 @@ import {
   type CompanionProfile,
 } from '../data/profiles';
 import type {
+  ActivityInviteData,
   ChatMessage,
   ChatThread,
   SavedOrder,
@@ -46,6 +52,7 @@ import { EditorialPortrait } from './EditorialPortrait';
 import { InterestsDrawer } from './InterestsDrawer';
 import { TelegramLogo } from './BrandLogos';
 import { ChatOrderShareSheet } from './ChatOrderShareSheet';
+import { SantaClausEmblemSvg } from './ChristmasOrnaments';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';
 import { getOrCreateClientId } from '../lib/clientTelemetry';
 import {
@@ -60,6 +67,7 @@ interface ChatModalProps {
   lastOrder: SavedOrder | null;
   telegramAccount: string | null;
   isCertifiedMember?: boolean;
+  christmasMode?: boolean;
   onOpenMembershipGate?: (
     kind: 'partner_chat' | 'message',
     profile: CompanionProfile,
@@ -85,10 +93,17 @@ interface ChatModalProps {
   onUpdateThread: (profileId: string, nextThread: ChatThread) => void;
   onBotMessageReceived?: (profile: CompanionProfile, text: string) => void;
   onOpenTravel: () => void;
+  onOpenKtv?: () => void;
+  onOpenCinema?: () => void;
   onClose: () => void;
 }
 
 const GATE_LIMIT = 5;
+const MAX_COMPANION_VOICE_REPLIES = 3;
+
+function countBotVoiceMessages(msgs: ChatMessage[]): number {
+  return msgs.filter((m) => m.sender === 'bot' && Boolean(m.voice)).length;
+}
 
 function generateLocalReply(
   text: string,
@@ -100,6 +115,21 @@ function generateLocalReply(
   const lower = text.toLowerCase();
   const has = (word: string) => lower.includes(word);
 
+  if (
+    has('晚上好') ||
+    has('哈喽') ||
+    has('你好') ||
+    has('嗨') ||
+    has('朋友') ||
+    has('hello') ||
+    has('hi') ||
+    has('hey') ||
+    has('evening')
+  ) {
+    return lang === 'zh'
+      ? `哈哈，晚上好呀……刚泡了杯热茶，正准备歇一会儿呢。你今天忙完啦？要不要慢慢聊聊天，或者一起听听歌？`
+      : `Haha, good evening... I just made myself a warm cup of tea and settled in. How was your day — feel like chatting slowly or listening to some music together?`;
+  }
   if (has('name') || has('who') || has('名字') || has('你是') || has('是谁')) {
     return t('kb.name', { name: profile.firstName });
   }
@@ -125,16 +155,16 @@ function generateLocalReply(
   const pool =
     lang === 'zh'
       ? [
-          '跟我说说你这周过得怎么样吧？',
-          '听起来很舒服，你平时在城里最喜欢去哪里坐坐？',
-          '和你聊天挺轻松的，我们可以约一个安静的咖啡馆或美食餐厅，费用一起买单也很自在。',
-          '你理想中的周末下午是什么样的？',
+          '哈哈，听起来挺舒服的呀……跟我说说你这周过得怎么样嘛？',
+          '呵呵，跟你聊天感觉节奏挺放松的。你平时在城里最喜欢去哪儿坐坐呀？',
+          '嗯嗯，我觉得这样慢慢聊挺好的……周末有空的话，找家安静的咖啡馆或者吃顿好吃的也很自在呢。',
+          '哈哈，那你理想中一个舒服的周末下午是什么样的呀？',
         ]
       : [
-          'Tell me a bit about how your week has been going.',
-          'That sounds lovely — what neighborhood or café do you usually gravitate toward?',
-          'I enjoy this pace of conversation. A quiet gallery afternoon or shared tasting dinner sounds ideal.',
-          'What does a restorative weekend look like for you?',
+          'Haha, that sounds really nice... tell me a bit about how your week has been going?',
+          'I really enjoy how easygoing this pace feels — what neighborhood or café do you usually gravitate toward?',
+          'Mm, that sounds lovely... a quiet gallery afternoon or a relaxed dinner together would be wonderful.',
+          'Haha, what does a truly restorative weekend afternoon look like for you?',
         ];
   return pool[Math.floor(Math.random() * pool.length)];
 }
@@ -189,28 +219,29 @@ function generateCompanionVoiceReply(
   turnIndex: number
 ): string {
   const zhPool = [
-    `嗨，听到你的语音啦，声音听起来很温和呢。我今天刚忙完${profileJob(profile, 'zh')}的工作，晚上正好有空聊聊天。`,
-    `嗯嗯，这样直接发语音对话比打字亲切多了。你在${profile.city}这边平时喜欢去哪种氛围的餐厅呀？`,
-    `哈哈，听你说话感觉挺放松的。如果这周天气好，我们可以约一家安静的咖啡馆或者傍晚一起散步。`,
-    `收到你的语音条啦！我刚才还在挑周末要听的歌单，要不要也给我推荐一首你最近常听的歌？`,
+    `哈哈，嗨～刚刚听到你的语音啦……声音听起来很温和呢。我今天刚忙完${profileJob(profile, 'zh')}的事，正好给自己泡了杯茶，慢悠悠歇一会儿。`,
+    `嗯嗯，呵呵……这样有说有笑地发语音，确实比干巴巴打字亲切多了。我在${profile.city}这边，平时挺喜欢安静的小咖啡馆，你平时周末喜欢去哪儿转转呀？`,
+    `哈哈，听你这么聊着感觉好放松呀……好像一下子没那么累了呢。一会儿我这边稍微有点事不方便一直发语音，后面咱们就用文字慢慢聊好不好？`,
   ];
   const enPool = [
-    `Hi there, I just listened to your voice note — your voice sounds really warm. I just wrapped up my ${profileJob(profile, 'en')} work and have a quiet evening.`,
-    `Voice messages feel so much more personal than typing. What kind of cafés or lounges do you usually enjoy around ${profile.city}?`,
-    `I really like how relaxed this conversation feels. If the weather stays nice, a sunset walk or cozy dinner sounds lovely.`,
-    `Got your voice bar! I was just putting together a weekend playlist — send me another voice note with your favorite track.`,
+    `Haha, hey there... I just listened to your voice note, your voice sounds really warm. I just wrapped up my ${profileJob(profile, 'en')} work and made a quiet cup of tea.`,
+    `Mm, haha... chatting like this with real warmth feels so much nicer than rushing through texts. Around ${profile.city}, I love quiet cafés — where do you like to unwind?`,
+    `Haha, talking with you is honestly so relaxing... it really brightened my evening. I'll be stepping into a quieter spot shortly, so let's switch to texting after this, okay?`,
   ];
   const koPool = [
-    `안녕하세요, 보내주신 음성 메시지 잘 들었어요! 목소리가 정말 편안하네요. 오늘 저녁에 천천히 이야기 나눠요.`,
-    `이렇게 음성으로 대화하니까 훨씬 가까워진 느낌이에요. ${profile.city} 근처에서 좋아하는 카페가 있으신가요?`,
+    `하하, 안녕하세요... 보내주신 음성 메시지 잘 들었어요. 목소리가 참 따뜻하고 편안하네요. 오늘 일 마치고 차 한 잔 마시며 쉬고 있었어요.`,
+    `음, 이렇게 천천히 웃으면서 이야기하니까 훨씬 가까워진 느낌이에요. ${profile.city} 근처에서 좋아하시는 카페가 있나요?`,
+    `하하, 이야기 나누다 보니 기분이 참 좋아지네요... 조금 뒤엔 조용한 곳으로 이동해서, 다음부턴 편하게 문자로 천천히 대화해요.`,
   ];
   const jaPool = [
-    `こんにちは、ボイスメッセージ聞きましたよ。とても落ち着いた素敵な声ですね。今夜ゆっくりお話ししましょう。`,
-    `やっぱり声でやり取りできると親近感がありますね。週末は静かなカフェやディナーでもご一緒できたら嬉しいです。`,
+    `ふふ、こんにちは……ボイスメッセージ聞きましたよ。とても穏やかで優しい声ですね。ちょうどお茶を淹れてほっとしていたところです。`,
+    `うんうん、こうしてゆっくり笑いながらお話しできると親近感がありますね。週末は静かなカフェで過ごすのが好きなんです。`,
+    `あはは、お話ししているとすごく落ち着きますね……このあとは少し静かな場所にいるので、続きはゆっくりテキストでお話ししましょうね。`,
   ];
   const frPool = [
-    `Coucou, j'ai bien écouté ton message vocal, ta voix est très agréable. On pourrait se retrouver dans un café calme ce week-end.`,
-    `C'est tellement plus chaleureux de discuter par messages vocaux ! Qu'est-ce qui te ferait plaisir cette semaine ?`,
+    `Haha, coucou... je viens d'écouter ton message vocal, ta voix est vraiment douce et apaisante. Je me suis préparé un petit thé tranquille ce soir.`,
+    `Mmm, c'est tellement plus chaleureux de discuter en souriant comme ça... Qu'est-ce qui te ferait plaisir de faire ce week-end ?`,
+    `Haha, tu me fais sourire... je vais bientôt être dans un endroit calme, alors on continuera tranquillement par écrit juste après, d'accord ?`,
   ];
 
   const pool =
@@ -223,7 +254,35 @@ function generateCompanionVoiceReply(
           : lang === 'fr'
             ? frPool
             : enPool;
-  return pool[turnIndex % pool.length];
+  return pool[Math.min(turnIndex, pool.length - 1)];
+}
+
+function base64ToAudioBlobUrl(base64: string, mimeType = 'audio/wav'): string {
+  const binary = window.atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const blob = new Blob([bytes], { type: mimeType });
+  return URL.createObjectURL(blob);
+}
+
+function splitSpeechClauses(text: string): string[] {
+  const raw = text
+    .split(/(?<=[。！？!?～…；;，,])\s*/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (raw.length <= 1) return [text.trim()].filter(Boolean);
+  // Merge very tiny trailing fragments so pacing stays smooth and natural
+  const merged: string[] = [];
+  for (const part of raw) {
+    if (merged.length > 0 && part.length <= 3) {
+      merged[merged.length - 1] = `${merged[merged.length - 1]}${part}`;
+    } else {
+      merged.push(part);
+    }
+  }
+  return merged;
 }
 
 function playGentleAudioChime(durationSec: number): () => void {
@@ -280,6 +339,7 @@ export function ChatModal({
   lastOrder,
   telegramAccount,
   isCertifiedMember = false,
+  christmasMode = true,
   onOpenMembershipGate,
   onRequireTelegramLogin,
   onUnlockExclusiveTelegram,
@@ -287,10 +347,15 @@ export function ChatModal({
   onUpdateThread,
   onBotMessageReceived,
   onOpenTravel,
+  onOpenKtv,
+  onOpenCinema,
   onClose,
 }: ChatModalProps) {
   const [input, setInput] = useState('');
-  const [typing, setTyping] = useState(false);
+  const [replyActivity, setReplyActivity] = useState<'idle' | 'reading' | 'typing' | 'recording'>('idle');
+  const typing = replyActivity !== 'idle';
+  const [shareToast, setShareToast] = useState<string | null>(null);
+  const [santaBanner, setSantaBanner] = useState<string | null>(null);
 
   // Contact exchange gate & direct concierge Telegram application panel
   const [showLeaveForm, setShowLeaveForm] = useState(false);
@@ -314,6 +379,7 @@ export function ChatModal({
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSec, setRecordingSec] = useState(0);
   const [playingMsgId, setPlayingMsgId] = useState<string | null>(null);
+  const [loadingVoiceMsgId, setLoadingVoiceMsgId] = useState<string | null>(null);
   const [expandedTranscripts, setExpandedTranscripts] = useState<Record<string, boolean>>({});
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -324,6 +390,9 @@ export function ChatModal({
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
   const playTimerRef = useRef<number | null>(null);
   const chimeStopRef = useRef<(() => void) | null>(null);
+  const playbackSessionRef = useRef<number>(0);
+  const replySessionRef = useRef<number>(0);
+  const synthesizedVoiceUrlsRef = useRef<Map<string, string>>(new Map());
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const { sheetStyle, handleProps } = useBottomSheetDrag({ onDismiss: onClose });
@@ -332,6 +401,7 @@ export function ChatModal({
 
   // Seed initial system-framed dual-conversation guide if no thread exists yet
   useEffect(() => {
+    replySessionRef.current += 1;
     if (!profile) return;
     if (!thread) {
       const topTags = profileTags(profile, lang).slice(0, 2).join(' · ');
@@ -353,7 +423,7 @@ export function ChatModal({
       });
     }
     setInput('');
-    setTyping(false);
+    setReplyActivity('idle');
     setShowLeaveForm(false);
     setApplyBarOpen(false);
     setContactInput(telegramAccount ?? '');
@@ -374,8 +444,17 @@ export function ChatModal({
   // Clean up audio, speechSynthesis, and MediaRecorder on unmount
   useEffect(() => {
     return () => {
+      replySessionRef.current += 1;
       stopVoicePlayback();
       cancelRecordingCleanup();
+      synthesizedVoiceUrlsRef.current.forEach((url) => {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // ignore
+        }
+      });
+      synthesizedVoiceUrlsRef.current.clear();
     };
   }, []);
 
@@ -396,14 +475,18 @@ export function ChatModal({
 
   const messages: ChatMessage[] = thread?.messages ?? [];
   const userCount = thread?.userCount ?? 0;
+  const botVoiceCount = countBotVoiceMessages(messages);
+  const voiceQuotaRemaining = Math.max(0, MAX_COMPANION_VOICE_REPLIES - botVoiceCount);
+  const canUseCompanionVoice = voiceReplyEnabled && voiceQuotaRemaining > 0;
 
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [messages.length, typing, userCount]);
+  }, [messages.length, replyActivity, userCount]);
 
   function stopVoicePlayback() {
+    playbackSessionRef.current += 1;
     if (activeAudioRef.current) {
       try {
         activeAudioRef.current.pause();
@@ -429,6 +512,7 @@ export function ChatModal({
       // ignore
     }
     setPlayingMsgId(null);
+    setLoadingVoiceMsgId(null);
   }
 
   function cancelRecordingCleanup() {
@@ -459,51 +543,127 @@ export function ChatModal({
   const gateReached = userCount >= GATE_LIMIT;
   const remaining = Math.max(0, GATE_LIMIT - userCount);
 
-  const playVoiceMessage = (msg: ChatMessage) => {
+  const synthesizeCompanionVoiceAudio = async (
+    text: string
+  ): Promise<{ audioUrl?: string; durationSec?: number }> => {
+    try {
+      const res = await fetch('/api/companion-tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text,
+          lang,
+          profileId: profile.id,
+          profileName: profile.firstName,
+        }),
+      });
+      if (!res.ok) return {};
+      const data = (await res.json()) as {
+        audioBase64?: string;
+        mimeType?: string;
+        durationSec?: number;
+      };
+      if (!data.audioBase64) return {};
+      const audioUrl = base64ToAudioBlobUrl(data.audioBase64, data.mimeType || 'audio/wav');
+      return {
+        audioUrl,
+        durationSec: data.durationSec,
+      };
+    } catch {
+      return {};
+    }
+  };
+
+  // Realistic human response pacing: pause to read first, then show typing/recording naturally (never instant)
+  const waitHumanReplyPace = async (
+    mode: 'typing' | 'recording',
+    replyLength: number,
+    sessionId: number,
+    parallelTask?: Promise<unknown>
+  ): Promise<boolean> => {
+    // Phase 1: Natural reading / thinking pause before indicator appears (1.4s - 2.6s)
+    setReplyActivity('reading');
+    const readPauseMs = 1400 + Math.floor(Math.random() * 1200);
+    await new Promise((resolve) => window.setTimeout(resolve, readPauseMs));
+    if (replySessionRef.current !== sessionId) return false;
+
+    // Phase 2: Natural typing or voice-recording duration scaled by message length (2.6s - 4.8s)
+    setReplyActivity(mode);
+    const baseMs = mode === 'recording' ? 2800 : 2500;
+    const lengthBonusMs = Math.min(2000, Math.round(replyLength * (mode === 'recording' ? 38 : 34)));
+    const jitterMs = Math.floor(Math.random() * 800);
+    const composeWait = new Promise<void>((resolve) =>
+      window.setTimeout(resolve, baseMs + lengthBonusMs + jitterMs)
+    );
+
+    if (parallelTask) {
+      await Promise.all([composeWait, parallelTask.catch(() => undefined)]);
+    } else {
+      await composeWait;
+    }
+
+    if (replySessionRef.current !== sessionId) return false;
+    setReplyActivity('idle');
+    return true;
+  };
+
+  const playAudioUrlClip = (msgId: string, audioUrl: string, durationSec: number) => {
+    const audio = new Audio(audioUrl);
+    activeAudioRef.current = audio;
+    audio.onended = () => {
+      activeAudioRef.current = null;
+      setPlayingMsgId((curr) => (curr === msgId ? null : curr));
+    };
+    audio.onerror = () => {
+      activeAudioRef.current = null;
+      setPlayingMsgId((curr) => (curr === msgId ? null : curr));
+    };
+    audio.play().catch(() => {
+      chimeStopRef.current = playGentleAudioChime(durationSec);
+      playTimerRef.current = window.setTimeout(() => {
+        setPlayingMsgId((curr) => (curr === msgId ? null : curr));
+      }, Math.max(1800, durationSec * 1000));
+    });
+  };
+
+  const playVoiceMessage = async (msg: ChatMessage) => {
     if (!msg.voice) return;
     if (playingMsgId === msg.id) {
       stopVoicePlayback();
       return;
     }
     stopVoicePlayback();
+    const myPlaybackSession = playbackSessionRef.current;
     setPlayingMsgId(msg.id);
 
     const { audioUrl, durationSec, transcript } = msg.voice;
+    const cachedUrl = audioUrl || synthesizedVoiceUrlsRef.current.get(msg.id);
 
-    // 1. Real recorded Blob audio playback for user voice recordings
-    if (audioUrl) {
-      const audio = new Audio(audioUrl);
-      activeAudioRef.current = audio;
-      audio.onended = () => {
-        activeAudioRef.current = null;
-        setPlayingMsgId((curr) => (curr === msg.id ? null : curr));
-      };
-      audio.onerror = () => {
-        activeAudioRef.current = null;
-        setPlayingMsgId((curr) => (curr === msg.id ? null : curr));
-      };
-      audio.play().catch(() => {
-        // Fallback timer if autoplay prevented
-        chimeStopRef.current = playGentleAudioChime(durationSec);
-        playTimerRef.current = window.setTimeout(() => {
-          setPlayingMsgId((curr) => (curr === msg.id ? null : curr));
-        }, Math.max(1800, durationSec * 1000));
-      });
+    // 1. Play real recorded Blob audio or synthesized Gemini expressive WAV audio directly
+    if (cachedUrl) {
+      playAudioUrlClip(msg.id, cachedUrl, durationSec);
       return;
     }
 
-    // 2. Spoken synthesis for companion voice bars (or simulated user voice bar)
+    // 2. For companion voice bars loaded without cached audioUrl (e.g., after reload), fetch expressive TTS on demand
     const spokenText = (transcript || msg.text || '').replace(/^\[.*?\]\s*/, '').trim();
-    const fallbackMs = Math.max(2200, Math.min(12000, durationSec * 1000));
+    if (msg.sender === 'bot' && spokenText) {
+      setLoadingVoiceMsgId(msg.id);
+      const synth = await synthesizeCompanionVoiceAudio(spokenText);
+      if (playbackSessionRef.current !== myPlaybackSession) return;
+      setLoadingVoiceMsgId(null);
+      if (synth.audioUrl) {
+        synthesizedVoiceUrlsRef.current.set(msg.id, synth.audioUrl);
+        playAudioUrlClip(msg.id, synth.audioUrl, synth.durationSec || durationSec);
+        return;
+      }
+    }
 
+    // 3. Calm, clause-by-clause paused SpeechSynthesis fallback (relaxed rate + natural breathing pauses)
+    const fallbackMs = Math.max(2400, Math.min(14000, durationSec * 1000));
     if (spokenText && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined') {
       try {
-        const utterance = new SpeechSynthesisUtterance(spokenText);
         const locale = langToSpeechLocale(lang);
-        utterance.lang = locale;
-        utterance.rate = msg.sender === 'bot' ? 0.98 : 1.02;
-        utterance.pitch = msg.sender === 'bot' ? 1.12 : 0.96;
-
         const voices = window.speechSynthesis.getVoices();
         const matchingVoice =
           voices.find(
@@ -512,32 +672,53 @@ export function ChatModal({
               /female|ting|mei|xiaoxiao|yuna|kyoko|samantha|victoria|amelie|google/i.test(v.name)
           ) ||
           voices.find((v) => v.lang.toLowerCase().startsWith(locale.slice(0, 2).toLowerCase()));
-        if (matchingVoice) {
-          utterance.voice = matchingVoice;
-        }
 
-        let finished = false;
-        const complete = () => {
-          if (finished) return;
-          finished = true;
-          if (playTimerRef.current) {
-            window.clearTimeout(playTimerRef.current);
-            playTimerRef.current = null;
-          }
-          setPlayingMsgId((curr) => (curr === msg.id ? null : curr));
-        };
-
-        utterance.onend = complete;
-        utterance.onerror = () => {
-          chimeStopRef.current = playGentleAudioChime(durationSec);
-          playTimerRef.current = window.setTimeout(complete, Math.min(3500, fallbackMs));
-        };
-
+        const clauses = splitSpeechClauses(spokenText);
         window.speechSynthesis.cancel();
-        window.speechSynthesis.speak(utterance);
 
-        // Safety timer in case browser suppresses speechSynthesis end event
-        playTimerRef.current = window.setTimeout(complete, fallbackMs + 2500);
+        const speakClauseAt = (idx: number) => {
+          if (playbackSessionRef.current !== myPlaybackSession) return;
+          if (idx >= clauses.length) {
+            setPlayingMsgId((curr) => (curr === msg.id ? null : curr));
+            return;
+          }
+          const clause = clauses[idx];
+          const utterance = new SpeechSynthesisUtterance(clause);
+          utterance.lang = locale;
+          // Gentle, unhurried, warm conversational cadence with slight expressive variation
+          utterance.rate = msg.sender === 'bot' ? (idx % 2 === 0 ? 0.89 : 0.92) : 0.98;
+          utterance.pitch = msg.sender === 'bot' ? (/[？?～哈哈呵]/.test(clause) ? 1.09 : 1.04) : 0.96;
+          if (matchingVoice) {
+            utterance.voice = matchingVoice;
+          }
+
+          let advanced = false;
+          const next = () => {
+            if (advanced || playbackSessionRef.current !== myPlaybackSession) return;
+            advanced = true;
+            if (playTimerRef.current) {
+              window.clearTimeout(playTimerRef.current);
+              playTimerRef.current = null;
+            }
+            const pauseMs = /[。！？!?…]/.test(clause.slice(-1)) ? 380 : 250;
+            playTimerRef.current = window.setTimeout(() => speakClauseAt(idx + 1), pauseMs);
+          };
+
+          utterance.onend = next;
+          utterance.onerror = () => {
+            if (playbackSessionRef.current !== myPlaybackSession) return;
+            chimeStopRef.current = playGentleAudioChime(durationSec);
+            playTimerRef.current = window.setTimeout(() => {
+              setPlayingMsgId((curr) => (curr === msg.id ? null : curr));
+            }, Math.min(3200, fallbackMs));
+          };
+
+          window.speechSynthesis.speak(utterance);
+          // Safety guard per clause
+          playTimerRef.current = window.setTimeout(next, Math.max(3200, clause.length * 420));
+        };
+
+        speakClauseAt(0);
         return;
       } catch {
         // fall through to Web Audio chime
@@ -555,23 +736,57 @@ export function ChatModal({
     nextCount: number,
     autoSpeak = true
   ) => {
-    setTyping(true);
-    await new Promise((resolve) => window.setTimeout(resolve, 680));
-    setTyping(false);
+    const sessionId = ++replySessionRef.current;
+    const currentBotVoices = countBotVoiceMessages(baseMessages);
 
-    const botVoiceCount = baseMessages.filter((m) => m.sender === 'bot' && Boolean(m.voice)).length;
-    const replyTranscript = generateCompanionVoiceReply(profile, lang, botVoiceCount);
-    const estDuration = Math.max(
-      3,
-      Math.min(11, Math.round(replyTranscript.length / (lang === 'zh' || lang === 'ja' ? 5.2 : 13)))
-    );
+    // Strictly cap companion voice replies to 3 sentences/messages; switch to natural text chat afterwards
+    if (!voiceReplyEnabled || currentBotVoices >= MAX_COMPANION_VOICE_REPLIES) {
+      const textReply = generateLocalReply('聊天', profile, lang);
+      const ok = await waitHumanReplyPace('typing', textReply.length, sessionId);
+      if (!ok) return;
+
+      const botMsg: ChatMessage = {
+        id: `b-txt-${Date.now()}`,
+        sender: 'bot',
+        text: textReply,
+        ts: Date.now(),
+      };
+      onUpdateThread(profile.id, {
+        messages: [...baseMessages, botMsg],
+        userCount: nextCount,
+        updatedAt: Date.now(),
+      });
+      onBotMessageReceived?.(profile, textReply);
+      return;
+    }
+
+    const replyTranscript = generateCompanionVoiceReply(profile, lang, currentBotVoices);
+    let synthResult: { audioUrl?: string; durationSec?: number } = {};
+    const synthPromise = synthesizeCompanionVoiceAudio(replyTranscript).then((res) => {
+      synthResult = res;
+    });
+
+    const ok = await waitHumanReplyPace('recording', replyTranscript.length, sessionId, synthPromise);
+    if (!ok) return;
+
+    const estDuration =
+      synthResult.durationSec ??
+      Math.max(
+        4,
+        Math.min(14, Math.round(replyTranscript.length / (lang === 'zh' || lang === 'ja' ? 4.4 : 11.5)))
+      );
+    const botMsgId = `b-voice-${Date.now()}`;
+    if (synthResult.audioUrl) {
+      synthesizedVoiceUrlsRef.current.set(botMsgId, synthResult.audioUrl);
+    }
     const botVoice: VoiceMessageData = {
       durationSec: estDuration,
-      waveform: createVoiceWaveform(Date.now() + botVoiceCount * 17),
+      audioUrl: synthResult.audioUrl,
+      waveform: createVoiceWaveform(Date.now() + currentBotVoices * 17),
       transcript: replyTranscript,
     };
     const botMsg: ChatMessage = {
-      id: `b-voice-${Date.now()}`,
+      id: botMsgId,
       sender: 'bot',
       text: lang === 'zh' ? `[语音消息 ${estDuration}"]` : `[Voice ${estDuration}"]`,
       ts: Date.now(),
@@ -590,8 +805,8 @@ export function ChatModal({
 
     if (autoSpeak) {
       window.setTimeout(() => {
-        playVoiceMessage(botMsg);
-      }, 120);
+        void playVoiceMessage(botMsg);
+      }, 180);
     }
   };
 
@@ -627,7 +842,7 @@ export function ChatModal({
   };
 
   const handleTriggerCompanionVoice = () => {
-    if (typing) return;
+    if (typing || botVoiceCount >= MAX_COMPANION_VOICE_REPLIES) return;
     void deliverCompanionVoiceReply(messages, userCount, true);
   };
 
@@ -749,6 +964,7 @@ export function ChatModal({
     const cleaned = rawText.trim();
     if (!cleaned || gateReached || typing) return;
 
+    const sessionId = ++replySessionRef.current;
     const userMsg: ChatMessage = {
       id: `u-${Date.now()}`,
       sender: 'user',
@@ -757,6 +973,8 @@ export function ChatModal({
     };
     const nextMessages = [...messages, userMsg];
     const nextCount = userCount + 1;
+    const currentBotVoices = countBotVoiceMessages(nextMessages);
+    const shouldReplyWithVoice = voiceReplyEnabled && currentBotVoices < MAX_COMPANION_VOICE_REPLIES;
 
     onUpdateThread(profile.id, {
       messages: nextMessages,
@@ -764,82 +982,86 @@ export function ChatModal({
       updatedAt: Date.now(),
     });
     setInput('');
-    setTyping(true);
 
+    // Fetch optional webhook reply during reading phase so there is never an instant "秒回"
     let replyText = '';
-    try {
-      const endpoint = (localStorage.getItem('uc_bot_endpoint') || '').trim();
-      const key = (localStorage.getItem('uc_bot_key') || '').trim();
-      const enabled = localStorage.getItem('uc_bot_enabled') !== '0';
+    const fetchExternalReply = async () => {
+      try {
+        const endpoint = (localStorage.getItem('uc_bot_endpoint') || '').trim();
+        const key = (localStorage.getItem('uc_bot_key') || '').trim();
+        const enabled = localStorage.getItem('uc_bot_enabled') !== '0';
 
-      if (enabled && endpoint && /^https?:\/\//.test(endpoint)) {
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (key) headers.Authorization = `Bearer ${key}`;
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            profile_id: profile.id,
-            name: profile.name,
-            message: cleaned,
-            lang,
-            ts: Date.now(),
-          }),
-        });
-        if (res.ok) {
-          const data = await res.json();
-          replyText = data.reply || data.message || data.content || data.text || '';
+        if (enabled && endpoint && /^https?:\/\//.test(endpoint)) {
+          const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+          if (key) headers.Authorization = `Bearer ${key}`;
+          const res = await fetch(endpoint, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              profile_id: profile.id,
+              name: profile.name,
+              message: cleaned,
+              lang,
+              ts: Date.now(),
+            }),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            replyText = data.reply || data.message || data.content || data.text || '';
+          }
+        }
+      } catch {
+        replyText = '';
+      }
+      if (!replyText) {
+        replyText = generateLocalReply(cleaned, profile, lang);
+        // On the 3rd (final) voice message, gently cue switching to text chat afterwards
+        if (shouldReplyWithVoice && currentBotVoices === MAX_COMPANION_VOICE_REPLIES - 1) {
+          replyText =
+            lang === 'zh'
+              ? `${replyText} 呵呵，我一会儿手边有点事，后面咱们就打字慢慢聊哦～`
+              : `${replyText} Haha, I'll be in a quieter spot shortly, so let's switch to texting after this~`;
         }
       }
-    } catch {
-      replyText = '';
+    };
+
+    // Wait for natural reply text + expressive TTS synthesis (if within first 3 voice messages)
+    let synthResult: { audioUrl?: string; durationSec?: number } = {};
+    const prepareTask = fetchExternalReply().then(async () => {
+      if (shouldReplyWithVoice) {
+        synthResult = await synthesizeCompanionVoiceAudio(replyText);
+      }
+    });
+
+    const ok = await waitHumanReplyPace(
+      shouldReplyWithVoice ? 'recording' : 'typing',
+      Math.max(24, cleaned.length + 18),
+      sessionId,
+      prepareTask
+    );
+    if (!ok) return;
+
+    const botMsgId = `b-${Date.now()}`;
+    if (shouldReplyWithVoice && synthResult.audioUrl) {
+      synthesizedVoiceUrlsRef.current.set(botMsgId, synthResult.audioUrl);
     }
 
-    if (!isCertifiedMember) {
-      await new Promise((resolve) => window.setTimeout(resolve, 450));
-      setTyping(false);
-      const gateMsg: ChatMessage = {
-        id: `sys-chat-gate-${Date.now()}`,
-        sender: 'system',
-        text:
-          lang === 'zh'
-            ? `暂未认证会员：您发送的消息已记录，但当前账号尚未开通认证会员权限。找另一半聊天与 1 对 1 专属对话均需联系官方客服 @Wendy990031 开通对接。`
-            : `Unverified Member: Your message is saved, but verified membership is required. Partner chat & 1-on-1 conversations must be activated through Support (@Wendy990031).`,
-        ts: Date.now(),
-      };
-      onUpdateThread(profile.id, {
-        messages: [...nextMessages, gateMsg],
-        userCount: nextCount,
-        updatedAt: Date.now(),
-      });
-      onOpenMembershipGate?.(
-        'partner_chat',
-        profile,
-        lang === 'zh'
-          ? `暂未认证会员，与 ${profile.firstName} 私聊或找另一半需联系客服 @Wendy990031 对接开通。`
-          : `Unverified member — partner chat with ${profile.firstName} requires Support (@Wendy990031).`
-      );
-      return;
-    }
-
-    if (!replyText) {
-      await new Promise((resolve) => window.setTimeout(resolve, 650));
-      replyText = generateLocalReply(cleaned, profile, lang);
-    }
-
-    setTyping(false);
-    const botVoice: VoiceMessageData | undefined = voiceReplyEnabled
+    const botVoice: VoiceMessageData | undefined = shouldReplyWithVoice
       ? {
-          durationSec: Math.max(
-            3,
-            Math.min(10, Math.round(replyText.length / (lang === 'zh' || lang === 'ja' ? 5.2 : 13)))
-          ),
+          durationSec:
+            synthResult.durationSec ??
+            Math.max(
+              4,
+              Math.min(13, Math.round(replyText.length / (lang === 'zh' || lang === 'ja' ? 4.4 : 11.5)))
+            ),
+          audioUrl: synthResult.audioUrl,
           waveform: createVoiceWaveform(Date.now()),
           transcript: replyText,
         }
       : undefined;
+
     const botMsg: ChatMessage = {
-      id: `b-${Date.now()}`,
+      id: botMsgId,
       sender: 'bot',
       text: replyText,
       ts: Date.now(),
@@ -848,6 +1070,139 @@ export function ChatModal({
     onUpdateThread(profile.id, {
       messages: [...nextMessages, botMsg],
       userCount: nextCount,
+      updatedAt: Date.now(),
+    });
+    onBotMessageReceived?.(profile, replyText);
+  };
+
+  // Send in-chat interactive invite card for KTV Singing, Cinema Movie, or Profile/Room Share
+  const sendActivityInvite = async (kind: 'ktv' | 'cinema' | 'share') => {
+    if (typing) return;
+
+    const shareUrl =
+      typeof window !== 'undefined'
+        ? `${window.location.origin}/#discover`
+        : 'https://citylife.app/#discover';
+
+    if (kind === 'share') {
+      try {
+        await navigator.clipboard?.writeText(
+          lang === 'zh'
+            ? `我在同城生活与 ${profile.name}（${profile.city}）在线互动，一起来体验 KTV 唱歌、看电影与精致约会吧：${shareUrl}`
+            : `Chatting with ${profile.name} (${profile.city}) on City Life — join us for KTV, Cinema & curated local dining: ${shareUrl}`
+        );
+      } catch {
+        // ignore clipboard denial in sandboxed iframe
+      }
+      const notice =
+        lang === 'zh'
+          ? `已复制 ${profile.firstName} 的专属名片与邀请链接！`
+          : `Copied ${profile.firstName}'s profile & room invite link!`;
+      setShareToast(notice);
+      window.setTimeout(() => {
+        setShareToast((curr) => (curr === notice ? null : curr));
+      }, 2800);
+    }
+
+    const inviteData: ActivityInviteData =
+      kind === 'ktv'
+        ? {
+            kind: 'ktv',
+            titleZh: `邀请 ${profile.firstName} 一起 KTV 唱歌`,
+            titleEn: `KTV Singing Duet with ${profile.firstName}`,
+            subtitleZh: 'VIP 线上包厢已就绪 · 实时点歌开麦合唱',
+            subtitleEn: 'VIP Online KTV Room ready · Queue songs & sing live',
+          }
+        : kind === 'cinema'
+          ? {
+              kind: 'cinema',
+              titleZh: `邀请 ${profile.firstName} 一起看电影 / 直播`,
+              titleEn: `Watch Movie Together with ${profile.firstName}`,
+              subtitleZh: '私人同步放映厅 · 边看电影边发语音聊天',
+              subtitleEn: 'Private synced screening room · Chat while watching',
+            }
+          : {
+              kind: 'share',
+              titleZh: `已分享 ${profile.name} 的专属私密空间`,
+              titleEn: `Shared ${profile.name}'s Private Lounge Card`,
+              subtitleZh: `${profileJob(profile, 'zh')} · ${profile.city} · 当前在线`,
+              subtitleEn: `${profileJob(profile, 'en')} · ${profile.city} · Online Now`,
+              shareUrl,
+            };
+
+    const userMsg: ChatMessage = {
+      id: `act-${kind}-${Date.now()}`,
+      sender: 'user',
+      text: lang === 'zh' ? `[${inviteData.titleZh}]` : `[${inviteData.titleEn}]`,
+      ts: Date.now(),
+      activityInvite: inviteData,
+    };
+
+    const nextMessages = [...messages, userMsg];
+    onUpdateThread(profile.id, {
+      messages: nextMessages,
+      userCount,
+      updatedAt: Date.now(),
+    });
+
+    const sessionId = ++replySessionRef.current;
+    const currentBotVoices = countBotVoiceMessages(nextMessages);
+    const shouldReplyWithVoice = voiceReplyEnabled && currentBotVoices < MAX_COMPANION_VOICE_REPLIES;
+
+    const replyText =
+      kind === 'ktv'
+        ? lang === 'zh'
+          ? `哈哈，好呀……我正好想唱几首轻松的歌，点开上面的 KTV 卡片我们进包厢一起唱吧～`
+          : `Haha, I'd love to sing together... tap the KTV card above and let's jump into the VIP lounge~`
+        : kind === 'cinema'
+          ? lang === 'zh'
+            ? `呵呵，太合我心意了……刚想找部老电影放松一下，点开观影卡片我们一起看吧～`
+            : `Hehe, that sounds wonderful... tap the movie card above and let's start our private screening~`
+          : lang === 'zh'
+            ? `哈哈，谢谢你的分享呀……有空随时来找我聊天，或者一起听歌看电影哦～`
+            : `Haha, thank you for sharing... feel free to message me anytime or invite me to KTV or a movie~`;
+
+    let synthResult: { audioUrl?: string; durationSec?: number } = {};
+    const synthPromise = shouldReplyWithVoice
+      ? synthesizeCompanionVoiceAudio(replyText).then((res) => {
+          synthResult = res;
+        })
+      : undefined;
+
+    const ok = await waitHumanReplyPace(
+      shouldReplyWithVoice ? 'recording' : 'typing',
+      replyText.length,
+      sessionId,
+      synthPromise
+    );
+    if (!ok) return;
+
+    const botMsgId = `b-act-${Date.now()}`;
+    if (shouldReplyWithVoice && synthResult.audioUrl) {
+      synthesizedVoiceUrlsRef.current.set(botMsgId, synthResult.audioUrl);
+    }
+
+    const botMsg: ChatMessage = {
+      id: botMsgId,
+      sender: 'bot',
+      text: replyText,
+      ts: Date.now(),
+      ...(shouldReplyWithVoice
+        ? {
+            voice: {
+              durationSec:
+                synthResult.durationSec ?? Math.max(4, Math.min(11, Math.round(replyText.length / 4.5))),
+              audioUrl: synthResult.audioUrl,
+              waveform: createVoiceWaveform(Date.now()),
+              transcript: replyText,
+            },
+          }
+        : {}),
+    };
+
+    onUpdateThread(profile.id, {
+      messages: [...nextMessages, botMsg],
+      userCount,
       updatedAt: Date.now(),
     });
     onBotMessageReceived?.(profile, replyText);
@@ -905,12 +1260,22 @@ export function ChatModal({
       userCount: nextCount,
       updatedAt: Date.now(),
     });
-    setTyping(true);
-
-    await new Promise((resolve) => window.setTimeout(resolve, 480));
-    setTyping(false);
+    if (christmasMode && cardWithStatus.category === 'gift') {
+      setSantaBanner(
+        lang === 'zh'
+          ? `圣诞老人已乘雪橇将「${cardTitle}」送达给 ${profile.firstName}！`
+          : `Santa's sleigh just delivered "${cardTitle}" to ${profile.firstName}!`
+      );
+      window.setTimeout(() => setSantaBanner(null), 3600);
+    }
+    const sessionId = ++replySessionRef.current;
 
     if (!isCertifiedMember) {
+      setReplyActivity('reading');
+      await new Promise((resolve) => window.setTimeout(resolve, 1100));
+      if (replySessionRef.current !== sessionId) return;
+      setReplyActivity('idle');
+
       const verifyNotice: ChatMessage = {
         id: `sys-verify-order-${Date.now()}`,
         sender: 'system',
@@ -929,6 +1294,9 @@ export function ChatModal({
     }
 
     const replyText = generateOrderShareReply(cardWithStatus, profile, lang);
+    const ok = await waitHumanReplyPace('typing', replyText.length, sessionId);
+    if (!ok) return;
+
     const botMsg: ChatMessage = {
       id: `b-order-${Date.now()}`,
       sender: 'bot',
@@ -996,8 +1364,7 @@ export function ChatModal({
       // ignore offline
     }
 
-    setTyping(true);
-    await new Promise((resolve) => window.setTimeout(resolve, 600));
+    const sessionId = ++replySessionRef.current;
     const happyReply =
       action === 'accepted_split'
         ? lang === 'zh'
@@ -1007,7 +1374,9 @@ export function ChatModal({
           ? `谢谢你的大方和贴心！我已经联系礼宾 @Wendy990031 登记我们的美食约会啦～`
           : `You are so generous, thank you! Let's finalize the table with @Wendy990031.`;
 
-    setTyping(false);
+    const ok = await waitHumanReplyPace('typing', happyReply.length, sessionId);
+    if (!ok) return;
+
     onUpdateThread(profile.id, {
       messages: [
         ...withConfirm,
@@ -1068,155 +1437,196 @@ export function ChatModal({
     }
   };
 
+  const formatMsgTime = (ts?: number) => {
+    const d = new Date(ts || Date.now());
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  };
+
   return (
     <>
-      {/* TRUE FULL-SCREEN CHAT OVERLAY */}
+      {/* FULL-SCREEN WHATSAPP-INSPIRED EMERALD CHAT VIEW */}
       <div
-        className="fixed inset-0 z-50 flex flex-col bg-[#F8F7F4]"
+        className="fixed inset-0 z-50 flex flex-col bg-[#EFEAE2]"
         onClick={onClose}
       >
         <div
           onClick={(e) => e.stopPropagation()}
           style={sheetStyle}
-          className="w-full h-[100dvh] bg-[#F8F7F4] overflow-hidden flex flex-col animate-modal-in relative"
+          className="w-full h-[100dvh] bg-[#EFEAE2] overflow-hidden flex flex-col animate-modal-in relative"
         >
-          {/* Swipe-Down Drag Handle + Chat Header */}
+          {/* Compact WhatsApp-Inspired Deep Emerald Header */}
           <div
             {...handleProps}
-            className="bg-[#171614] text-white px-3.5 sm:px-5 pt-2 pb-3 shrink-0 cursor-grab active:cursor-grabbing select-none"
+            className="bg-[#075E54] text-white px-3 sm:px-5 py-2.5 border-b border-[#064E46] shrink-0 cursor-grab active:cursor-grabbing select-none shadow-[0_1px_6px_rgba(7,94,84,0.22)]"
           >
-            <div className="flex flex-col items-center mb-2">
-              <span className="w-12 h-1.5 rounded-full bg-white/30" />
-              <span className="mt-1 text-[10px] text-white/45">
-                {lang === 'zh' ? '向下滑动可隐藏对话窗口' : 'Swipe down to hide chat'}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2.5 sm:gap-3">
+            <div className="max-w-[880px] mx-auto flex items-center gap-2 sm:gap-3">
+              {/* Refined compact native-style back button */}
               <button
                 type="button"
                 onClick={onClose}
                 aria-label={t('chat.back')}
-                className="h-9 px-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-[12.5px] font-medium text-white inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                title={t('chat.back')}
+                className="w-8 h-8 rounded-full hover:bg-white/15 active:bg-white/22 text-white/95 hover:text-white inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer"
               >
-                <ArrowLeft className="w-4 h-4" />
-                <span>{t('chat.back')}</span>
+                <ChevronLeft className="w-5 h-5" strokeWidth={2.2} />
               </button>
 
-              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full overflow-hidden shrink-0 border border-white/25">
-                <EditorialPortrait profile={profile} compact className="w-full h-full" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
-                  <h3 className="text-[15px] sm:text-[16px] font-semibold truncate">
-                    {profile.name}
-                  </h3>
-                  <span className="hidden sm:inline text-[11px] font-medium text-[#B5A17E] whitespace-nowrap">
-                    · {t('chat.relationship')}
-                  </span>
+              <div className="relative w-9 h-9 sm:w-10 sm:h-10 shrink-0">
+                <div className="w-full h-full rounded-full overflow-hidden ring-1 ring-white/25 shadow-2xs">
+                  <EditorialPortrait profile={profile} compact className="w-full h-full" />
                 </div>
-                <p className="text-[12px] text-white/65 truncate">
-                  {profileJob(profile, lang)} · {profile.city}
+                <span
+                  title={lang === 'zh' ? '当前在线' : 'Online'}
+                  className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#25D366] ring-2 ring-[#075E54]"
+                />
+              </div>
+
+              <div className="min-w-0 flex-1">
+                <h3 className="text-[15.5px] font-semibold tracking-tight leading-tight truncate text-white">
+                  {profile.name}
+                </h3>
+                <p className="text-[11.5px] text-[#CBEAE3] leading-tight truncate mt-0.5">
+                  {replyActivity === 'recording' ? (
+                    <span className="text-[#6EE7B7] font-medium inline-flex items-center gap-1">
+                      <Mic className="w-3 h-3 animate-pulse" />
+                      <span>
+                        {lang === 'zh' ? '对方正在说话...' : 'recording audio...'}
+                      </span>
+                    </span>
+                  ) : replyActivity === 'typing' ? (
+                    <span className="text-[#6EE7B7] font-medium">
+                      {lang === 'zh' ? '对方正在输入...' : 'typing...'}
+                    </span>
+                  ) : (
+                    <>
+                      <span className="text-[#6EE7B7] font-medium">
+                        {pickLang(lang, {
+                          en: 'Online',
+                          zh: '当前在线',
+                          ko: '현재 온라인',
+                          ja: 'オンライン中',
+                          fr: 'En ligne',
+                        })}
+                      </span>
+                      <span aria-hidden="true" className="mx-1.5 text-white/45">
+                        ·
+                      </span>
+                      <span>
+                        {profileJob(profile, lang)} · {profile.city}
+                      </span>
+                    </>
+                  )}
                 </p>
               </div>
 
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Close chat"
-                className="w-9 h-9 rounded-lg flex items-center justify-center text-white/70 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              {/* Uniform circular header utility buttons */}
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setVoiceReplyEnabled((v) => !v)}
+                  aria-label={
+                    lang === 'zh'
+                      ? voiceReplyEnabled
+                        ? '关闭语音回复'
+                        : '开启语音回复'
+                      : voiceReplyEnabled
+                        ? 'Mute companion voice'
+                        : 'Enable companion voice'
+                  }
+                  title={
+                    lang === 'zh'
+                      ? voiceReplyEnabled
+                        ? '人物语音回复：已开启'
+                        : '人物语音回复：已关闭'
+                      : voiceReplyEnabled
+                        ? 'Voice replies: On'
+                        : 'Voice replies: Off'
+                  }
+                  className={`w-8 h-8 rounded-full inline-flex items-center justify-center transition-colors cursor-pointer ${
+                    voiceReplyEnabled
+                      ? 'bg-white/16 text-white hover:bg-white/24'
+                      : 'text-white/65 hover:text-white hover:bg-white/12'
+                  }`}
+                >
+                  {voiceReplyEnabled ? (
+                    <Volume2 className="w-4 h-4" />
+                  ) : (
+                    <VolumeX className="w-4 h-4" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInterestsOpen(true)}
+                  aria-label={t('chat.interestsBtn')}
+                  title={t('chat.interestsBtn')}
+                  className="w-8 h-8 rounded-full text-white/85 hover:text-white hover:bg-white/15 inline-flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <Heart className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           </div>
 
-          {/* Interactive Flame Multiplier, 1-on-1 Exclusive Tag & Quick Actions Bar */}
-          <div className="bg-[#23211E] text-white px-3.5 sm:px-5 py-2 border-t border-white/10 flex items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div
-                key={userCount}
-                className="inline-flex items-center gap-1 text-[12px] font-medium animate-flame-pop whitespace-nowrap shrink-0"
-              >
-                <Flame
-                  className={`w-3.5 h-3.5 ${
-                    userCount > 0 ? 'text-[#FF7A38]' : 'text-white/50'
-                  }`}
-                  fill={userCount > 0 ? '#FF7A38' : 'none'}
-                />
-                <span className="text-white/80">{t('chat.flameLabel')}</span>
-                <span
-                  className={`font-mono-tabular font-semibold ${
-                    userCount > 0 ? 'text-[#FFB37B]' : 'text-white/60'
-                  }`}
+          {/* Clean Disciplined Sub-bar */}
+          <div className="bg-[#F7FAF8] text-[#3B4A54] px-3.5 sm:px-5 py-1.5 border-b border-[#E2EAE6] shrink-0">
+            <div className="max-w-[880px] mx-auto flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0 text-[12px]">
+                <div
+                  key={userCount}
+                  className="inline-flex items-center gap-1 font-medium animate-flame-pop whitespace-nowrap shrink-0"
                 >
-                  × {userCount}
+                  <Flame
+                    className={`w-3.5 h-3.5 ${
+                      userCount > 0 ? 'text-[#008069]' : 'text-[#8696A0]'
+                    }`}
+                    fill={userCount > 0 ? '#25D366' : 'none'}
+                  />
+                  <span className="text-[#54656F]">{t('chat.flameLabel')}</span>
+                  <span className="font-mono-tabular font-semibold text-[#075E54]">
+                    × {userCount}
+                  </span>
+                </div>
+
+                <span
+                  aria-hidden="true"
+                  className="hidden sm:inline text-[#C5D2CC]"
+                >
+                  ·
+                </span>
+
+                <span className="hidden sm:inline-flex items-center gap-1 text-[11.5px] text-[#667781] whitespace-nowrap shrink-0">
+                  <Lock className="w-3 h-3 shrink-0" />
+                  <span>{t('chat.exclusiveTag')}</span>
                 </span>
               </div>
 
-              <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-medium text-[#C5AE87] whitespace-nowrap shrink-0">
-                <Lock className="w-3 h-3 shrink-0" />
-                <span>{t('chat.exclusiveTag')}</span>
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setVoiceReplyEnabled((v) => !v)}
-                title={
-                  lang === 'zh'
-                    ? '开启或关闭人物语音回复'
-                    : 'Toggle companion voice replies'
-                }
-                className={`h-7.5 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap cursor-pointer ${
-                  voiceReplyEnabled
-                    ? 'bg-[#10B981]/25 border border-[#6EE7B7]/45 text-[#A7F3D0]'
-                    : 'bg-white/10 border border-white/15 text-white/70 hover:text-white'
-                }`}
-              >
-                <Volume2 className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">
-                  {lang === 'zh'
-                    ? voiceReplyEnabled
-                      ? '语音对话开'
-                      : '语音对话关'
-                    : voiceReplyEnabled
-                      ? 'Voice On'
-                      : 'Voice Off'}
-                </span>
-              </button>
               <button
                 type="button"
                 onClick={() => {
                   setContactInput((prev) => prev || telegramAccount || '');
                   setApplyBarOpen((prev) => !prev);
                 }}
-                className="h-7.5 px-2.5 rounded-lg bg-[#059669] hover:bg-[#047857] text-[11.5px] font-semibold text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                className="h-7 px-2.5 rounded-md bg-[#E7F8F0] hover:bg-[#D5F3E5] border border-[#B7E6D0] text-[11.5px] font-semibold text-[#075E54] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <TelegramLogo size="xs" />
                 <span>{lang === 'zh' ? '申请加飞机号' : 'Apply Telegram'}</span>
               </button>
-              <button
-                type="button"
-                disabled={typing}
-                onClick={() => openSharePicker('restaurant', 'split')}
-                className="h-7.5 px-2.5 rounded-lg bg-[#8A7452]/28 hover:bg-[#8A7452]/45 border border-[#C5AE87]/40 text-[11.5px] font-semibold text-[#F0DFBE] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap disabled:opacity-50 cursor-pointer"
-              >
-                <Utensils className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">{lang === 'zh' ? '一起吃饭 · 选餐厅' : 'Pick Restaurant'}</span>
-                <span className="sm:hidden">{lang === 'zh' ? '选餐厅' : 'Dine'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setInterestsOpen(true)}
-                className="h-7.5 px-2.5 rounded-lg bg-white/12 hover:bg-white/22 text-[11.5px] font-medium text-white inline-flex items-center gap-1 transition-colors whitespace-nowrap cursor-pointer"
-              >
-                <Heart className="w-3.5 h-3.5 text-[#E8B89A]" />
-                <span className="hidden sm:inline">{t('chat.interestsBtn')}</span>
-              </button>
             </div>
           </div>
+
+          {shareToast && (
+            <div className="bg-[#E7F8F0] border-b border-[#B7E6D0] px-4 py-1.5 text-center text-[12px] font-medium text-[#075E54] flex items-center justify-center gap-1.5 animate-modal-in shrink-0">
+              <Check className="w-3.5 h-3.5 text-[#008069]" />
+              <span>{shareToast}</span>
+            </div>
+          )}
+
+          {santaBanner && (
+            <div className="bg-gradient-to-r from-[#7F1D22] via-[#5E161C] to-[#0F3D2E] border-b border-[#D4B475]/50 px-4 py-2 text-white flex items-center justify-center gap-2.5 animate-modal-in shrink-0 shadow-sm">
+              <SantaClausEmblemSvg className="w-7 h-7 shrink-0" />
+              <span className="text-[12px] font-semibold text-[#FEF3C7]">{santaBanner}</span>
+            </div>
+          )}
 
           {/* Inline Concierge Telegram Application Strip (Requires Loggable Handle + Support Message Proof) */}
           {applyBarOpen && (
@@ -1348,12 +1758,12 @@ export function ChatModal({
             </div>
           )}
 
-          {/* Spacious Full-Screen Message Thread (Centered Column on Wide Displays) */}
+          {/* WhatsApp-Style Warm Neutral Message Canvas */}
           <div
             ref={scrollRef}
-            className="flex-1 min-h-0 overflow-y-auto px-3.5 sm:px-6 py-5 bg-[#F8F7F4]"
+            className="flex-1 min-h-0 overflow-y-auto px-3.5 sm:px-6 py-4 bg-[radial-gradient(circle_at_top,#F4EFE6_0%,#EAE4D9_100%)]"
           >
-            <div className="max-w-[820px] mx-auto flex flex-col gap-3.5">
+            <div className="max-w-[840px] mx-auto flex flex-col gap-3">
             {messages.map((m) => {
               if (m.orderShare) {
                 const card = m.orderShare;
@@ -1407,47 +1817,65 @@ export function ChatModal({
                             ? t('chat.shareCardHotel')
                             : t('chat.shareCardDining');
 
+                const isSantaGiftCard =
+                  christmasMode && card.category === 'gift' && !isCompanionInvite;
                 const isResolved = card.status && card.status !== 'pending';
 
                 return (
                   <div
                     key={m.id}
-                    className={`w-[92%] max-w-[360px] rounded-2xl overflow-hidden border shadow-sm ${
+                    className={`w-[92%] max-w-[356px] rounded-2xl overflow-hidden border shadow-[0_1px_4px_rgba(11,20,26,0.08)] ${
                       isCompanionInvite
-                        ? 'self-start border-[#10B981]/45 bg-white'
-                        : isFlowerCard
-                          ? 'self-end border-[#B06773]/50 bg-white'
-                          : 'self-end border-[#8A7452]/50 bg-white'
+                        ? 'self-start border-[#B7E6D0] bg-white'
+                        : isSantaGiftCard
+                          ? 'self-end border-[#D4B475]/70 bg-white'
+                          : isFlowerCard
+                            ? 'self-end border-[#E2C2C8] bg-white'
+                            : 'self-end border-[#C2E5D3] bg-white'
                     }`}
                   >
                     {/* Voucher Header */}
                     <div
                       className={`px-3.5 py-2.5 flex items-center justify-between gap-2 text-white ${
                         isCompanionInvite
-                          ? 'bg-gradient-to-r from-[#065F46] to-[#047857]'
-                          : isFlowerCard
-                            ? 'bg-gradient-to-r from-[#8F4A56] to-[#B06773]'
-                            : isGift
-                              ? 'bg-gradient-to-r from-[#6F5B3E] to-[#8A7452]'
-                              : 'bg-[#171614]'
+                          ? 'bg-gradient-to-r from-[#075E54] to-[#008069]'
+                          : isSantaGiftCard
+                            ? 'bg-gradient-to-r from-[#7F1D22] via-[#66191E] to-[#0F3D2E]'
+                            : isFlowerCard
+                              ? 'bg-gradient-to-r from-[#9B5160] to-[#B56977]'
+                              : isGift
+                                ? 'bg-gradient-to-r from-[#075E54] to-[#0E7C6B]'
+                                : 'bg-[#111B21]'
                       }`}
                     >
                       <div className="flex items-center gap-2 min-w-0">
-                        <span className="w-6.5 h-6.5 rounded-md bg-white/15 flex items-center justify-center shrink-0">
-                          <CategoryIcon className="w-3.5 h-3.5 text-white" />
-                        </span>
+                        {isSantaGiftCard ? (
+                          <SantaClausEmblemSvg className="w-7.5 h-7.5 shrink-0" />
+                        ) : (
+                          <span className="w-6.5 h-6.5 rounded-md bg-white/15 flex items-center justify-center shrink-0">
+                            <CategoryIcon className="w-3.5 h-3.5 text-white" />
+                          </span>
+                        )}
                         <div className="min-w-0">
                           <p className="text-[12px] font-semibold text-white truncate">
-                            {categoryHeading}
+                            {isSantaGiftCard
+                              ? lang === 'zh'
+                                ? `圣诞老人代送 · 给 ${profile.firstName}`
+                                : `Santa's Gift · For ${profile.firstName}`
+                              : categoryHeading}
                           </p>
-                          <p className="text-[10px] font-mono-tabular text-white/70 truncate">
+                          <p className="text-[10px] font-mono-tabular text-white/75 truncate">
                             {card.orderNo}
                           </p>
                         </div>
                       </div>
                       <span className="px-2 py-0.5 rounded-md bg-white/20 text-white text-[10px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0">
                         <Tag className="w-2.5 h-2.5" />
-                        {t('chat.shareDiscountBadge')}
+                        {isSantaGiftCard
+                          ? lang === 'zh'
+                            ? '圣诞限定 8折'
+                            : 'Holiday 20% OFF'
+                          : t('chat.shareDiscountBadge')}
                       </span>
                     </div>
 
@@ -1481,21 +1909,21 @@ export function ChatModal({
                       </div>
 
                       {/* City & Schedule */}
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#5C564E] pt-1 border-t border-[#EFECE6]">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#54656F] pt-1 border-t border-[#EDF2EF]">
                         <span className="inline-flex items-center gap-1">
-                          <MapPin className="w-3 h-3 text-[#8A7452]" />
+                          <MapPin className="w-3 h-3 text-[#008069]" />
                           <span>{card.city}</span>
                         </span>
                         <span className="inline-flex items-center gap-1 font-mono-tabular">
-                          <Calendar className="w-3 h-3 text-[#8A7452]" />
+                          <Calendar className="w-3 h-3 text-[#008069]" />
                           <span>{card.dateLabel}</span>
                         </span>
                       </div>
 
                       {/* Price & Mode Breakdown */}
-                      <div className="p-2.5 rounded-xl bg-[#F8F6F1] border border-[#EAE3D7] flex items-center justify-between gap-2">
+                      <div className="p-2.5 rounded-xl bg-[#F7FAF8] border border-[#E2EAE6] flex items-center justify-between gap-2">
                         <div>
-                          <p className="text-[11.5px] font-semibold text-[#171614]">
+                          <p className="text-[11.5px] font-semibold text-[#111B21]">
                             {card.splitBill
                               ? t('chat.sharePerPerson', { price: card.perPersonPrice })
                               : isGift
@@ -1509,8 +1937,8 @@ export function ChatModal({
                               card.status === 'verification_required' || (!isCertifiedMember && card.status === 'pending')
                                 ? 'text-[#B45309]'
                                 : isResolved
-                                  ? 'text-[#059669]'
-                                  : 'text-[#8A7452]'
+                                  ? 'text-[#008069]'
+                                  : 'text-[#075E54]'
                             }`}
                           >
                             {card.status === 'verification_required' || (!isCertifiedMember && card.status === 'pending') ? (
@@ -1572,7 +2000,7 @@ export function ChatModal({
                             onClick={() =>
                               void handleRespondCompanionOrder(m.id, card, 'accepted_split')
                             }
-                            className="h-9 px-2.5 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                            className="h-9 px-2.5 rounded-lg bg-[#00A884] hover:bg-[#008F72] text-white text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
                           >
                             <Users className="w-3.5 h-3.5" />
                             <span>
@@ -1591,7 +2019,7 @@ export function ChatModal({
                             onClick={() =>
                               void handleRespondCompanionOrder(m.id, card, 'accepted_full')
                             }
-                            className="h-9 px-2.5 rounded-lg bg-[#8A7452] hover:bg-[#766242] text-white text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+                            className="h-9 px-2.5 rounded-lg bg-[#075E54] hover:bg-[#064E46] text-white text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
                           >
                             <Gift className="w-3.5 h-3.5" />
                             <span>{lang === 'zh' ? '我来请客' : 'My Treat'}</span>
@@ -1628,15 +2056,15 @@ export function ChatModal({
                 return (
                   <div
                     key={m.id}
-                    className={`mx-auto w-full max-w-[600px] p-4 rounded-2xl border space-y-2.5 ${
+                    className={`mx-auto w-full max-w-[580px] px-4 py-3 rounded-xl border space-y-1.5 shadow-[0_1px_2px_rgba(11,20,26,0.05)] ${
                       isVerifyCard
-                        ? 'bg-[#FFFBEB] border-[#F59E0B]/45 text-[#78350F]'
-                        : 'bg-[#F4EFE6] border-[#8A7452]/35 text-[#4D4943]'
+                        ? 'bg-[#FFFBEB] border-[#F59E0B]/40 text-[#78350F]'
+                        : 'bg-white/88 backdrop-blur-xs border-[#DCE5DF] text-[#3B4A54]'
                     }`}
                   >
                     <p
-                      className={`text-[11px] font-semibold tracking-wider uppercase flex items-center gap-1.5 ${
-                        isVerifyCard ? 'text-[#B45309]' : 'text-[#8A7452]'
+                      className={`text-[11.5px] font-semibold flex items-center gap-1.5 ${
+                        isVerifyCard ? 'text-[#B45309]' : 'text-[#075E54]'
                       }`}
                     >
                       {isVerifyCard && <ShieldAlert className="w-3.5 h-3.5 shrink-0" />}
@@ -1646,11 +2074,11 @@ export function ChatModal({
                             ? '暂未认证会员 · 需要联系客服开通与核验'
                             : 'Verification Required · Contact Support'
                           : lang === 'zh'
-                            ? '系统对话设定 · 双人专属通道'
-                            : 'System Conversation Setup'}
+                            ? '系统对话设定 · 双人专属加密通道'
+                            : 'Private 1-on-1 Conversation'}
                       </span>
                     </p>
-                    <p className="text-[13px] leading-relaxed text-[#171614]">{m.text}</p>
+                    <p className="text-[12.5px] leading-relaxed text-[#3B4A54]">{m.text}</p>
                     {isVerifyCard && (
                       <div className="pt-1 flex flex-wrap items-center gap-2">
                         <button
@@ -1658,7 +2086,7 @@ export function ChatModal({
                           onClick={() =>
                             onOpenMembershipGate?.('partner_chat', profile, m.text)
                           }
-                          className="h-8.5 px-3.5 rounded-lg bg-[#171614] hover:bg-[#2E2C28] text-white text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                          className="h-8 px-3 rounded-lg bg-[#075E54] hover:bg-[#064E46] text-white text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                         >
                           <TelegramLogo size="xs" />
                           <span>
@@ -1673,16 +2101,80 @@ export function ChatModal({
                 );
               }
 
+              if (m.activityInvite) {
+                const inv = m.activityInvite;
+                const InvIcon =
+                  inv.kind === 'ktv' ? Music : inv.kind === 'cinema' ? Film : Share2;
+                return (
+                  <div
+                    key={m.id}
+                    className="self-end w-[90%] max-w-[336px] rounded-2xl overflow-hidden border border-[#C2E5D3] bg-white shadow-[0_1px_4px_rgba(11,20,26,0.08)]"
+                  >
+                    <div className="px-3.5 py-2.5 bg-gradient-to-r from-[#075E54] to-[#0E7C6B] text-white flex items-center gap-2">
+                      <span className="w-7 h-7 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
+                        <InvIcon className="w-4 h-4 text-white" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-[12.5px] font-semibold truncate">
+                          {lang === 'zh' ? inv.titleZh : inv.titleEn}
+                        </p>
+                        <p className="text-[10.5px] text-white/80 truncate">
+                          {lang === 'zh' ? inv.subtitleZh : inv.subtitleEn}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="p-3 bg-[#F7FAF8] flex items-center justify-between gap-2">
+                      <span className="text-[11.5px] font-medium text-[#3B4A54]">
+                        {inv.kind === 'ktv'
+                          ? lang === 'zh'
+                            ? 'VIP 私人欢唱包间邀请'
+                            : 'VIP KTV Invitation'
+                          : inv.kind === 'cinema'
+                            ? lang === 'zh'
+                              ? '私人影院同步观影'
+                              : 'Private Movie Screening'
+                            : lang === 'zh'
+                              ? '名片与房间链接已分享'
+                              : 'Invite Link Shared'}
+                      </span>
+                      {inv.kind === 'ktv' && onOpenKtv ? (
+                        <button
+                          type="button"
+                          onClick={onOpenKtv}
+                          className="h-8 px-3 rounded-lg bg-[#008069] hover:bg-[#075E54] text-white text-[11.5px] font-semibold cursor-pointer whitespace-nowrap"
+                        >
+                          {lang === 'zh' ? '进入 KTV 唱歌' : 'Enter KTV'}
+                        </button>
+                      ) : inv.kind === 'cinema' && onOpenCinema ? (
+                        <button
+                          type="button"
+                          onClick={onOpenCinema}
+                          className="h-8 px-3 rounded-lg bg-[#008069] hover:bg-[#075E54] text-white text-[11.5px] font-semibold cursor-pointer whitespace-nowrap"
+                        >
+                          {lang === 'zh' ? '进入影院观影' : 'Watch Now'}
+                        </button>
+                      ) : (
+                        <span className="text-[11px] font-semibold text-[#008069] inline-flex items-center gap-1">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>{lang === 'zh' ? '已复制' : 'Copied'}</span>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              }
+
               if (m.voice) {
                 const isUser = m.sender === 'user';
                 const isPlaying = playingMsgId === m.id;
+                const isLoadingVoice = loadingVoiceMsgId === m.id;
                 const showTranscript = Boolean(expandedTranscripts[m.id]);
                 const barWidthClass =
                   m.voice.durationSec >= 9
-                    ? 'min-w-[230px] sm:min-w-[268px]'
+                    ? 'min-w-[232px] sm:min-w-[268px]'
                     : m.voice.durationSec >= 5
-                      ? 'min-w-[198px] sm:min-w-[232px]'
-                      : 'min-w-[168px] sm:min-w-[196px]';
+                      ? 'min-w-[200px] sm:min-w-[232px]'
+                      : 'min-w-[172px] sm:min-w-[198px]';
 
                 return (
                   <div
@@ -1694,19 +2186,17 @@ export function ChatModal({
                     <div
                       className={`${barWidthClass} px-3 py-2.5 rounded-2xl transition-all ${
                         isUser
-                          ? 'bg-[#171614] text-white rounded-br-sm shadow-sm'
-                          : 'bg-white text-[#171614] border border-[#E6E1D8] rounded-bl-sm shadow-xs'
+                          ? 'bg-[#D9FDD3] text-[#111B21] border border-[#C3ECC0] rounded-tr-xs shadow-[0_1px_1.5px_rgba(11,20,26,0.08)]'
+                          : 'bg-white text-[#111B21] border border-[#E5E9E7] rounded-tl-xs shadow-[0_1px_1.5px_rgba(11,20,26,0.07)]'
                       }`}
                     >
                       <div className="flex items-center gap-2.5">
                         <button
                           type="button"
-                          onClick={() => playVoiceMessage(m)}
+                          onClick={() => void playVoiceMessage(m)}
                           aria-label={isPlaying ? 'Pause voice message' : 'Play voice message'}
-                          className={`w-8.5 h-8.5 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 cursor-pointer ${
-                            isUser
-                              ? 'bg-[#8A7452] hover:bg-[#9E8660] text-white'
-                              : 'bg-[#10B981] hover:bg-[#059669] text-white'
+                          className={`w-8.5 h-8.5 rounded-full bg-[#00A884] hover:bg-[#008F72] text-white flex items-center justify-center shrink-0 transition-transform active:scale-95 cursor-pointer ${
+                            isLoadingVoice ? 'animate-pulse opacity-80' : ''
                           }`}
                         >
                           {isPlaying ? (
@@ -1718,7 +2208,7 @@ export function ChatModal({
 
                         {/* Animated Voice Waveform Bars */}
                         <div
-                          onClick={() => playVoiceMessage(m)}
+                          onClick={() => void playVoiceMessage(m)}
                           className="flex-1 flex items-center gap-[3px] h-7 cursor-pointer"
                         >
                           {(m.voice.waveform?.length ? m.voice.waveform : createVoiceWaveform(12)).map(
@@ -1730,11 +2220,11 @@ export function ChatModal({
                                 } ${
                                   isUser
                                     ? isPlaying
-                                      ? 'bg-[#E5D4B3]'
-                                      : 'bg-white/45'
+                                      ? 'bg-[#008069]'
+                                      : 'bg-[#8EC59B]'
                                     : isPlaying
-                                      ? 'bg-[#059669]'
-                                      : 'bg-[#C8C1B4]'
+                                      ? 'bg-[#00A884]'
+                                      : 'bg-[#C4D0CA]'
                                 }`}
                                 style={{
                                   height: `${Math.max(24, Math.min(96, pct))}%`,
@@ -1745,21 +2235,23 @@ export function ChatModal({
                           )}
                         </div>
 
-                        <span
-                          className={`font-mono-tabular text-[12px] font-semibold shrink-0 ${
-                            isUser ? 'text-[#E5D4B3]' : 'text-[#4D4943]'
-                          }`}
-                        >
-                          {m.voice.durationSec}"
-                        </span>
+                        <div className="flex flex-col items-end shrink-0">
+                          <span className="font-mono-tabular text-[11.5px] font-semibold text-[#3B4A54]">
+                            {m.voice.durationSec}"
+                          </span>
+                          <span className="inline-flex items-center gap-0.5 text-[10px] text-[#667781] font-mono-tabular leading-none mt-0.5">
+                            <span>{formatMsgTime(m.ts)}</span>
+                            {isUser && <CheckCheck className="w-3 h-3 text-[#53BDEB]" />}
+                          </span>
+                        </div>
                       </div>
 
                       {showTranscript && m.voice.transcript && (
                         <p
                           className={`mt-2 pt-2 border-t text-[12.5px] leading-relaxed ${
                             isUser
-                              ? 'border-white/15 text-white/85'
-                              : 'border-[#EFECE6] text-[#4D4943]'
+                              ? 'border-[#B6E2B3] text-[#1F2C33]'
+                              : 'border-[#EDF1EF] text-[#3B4A54]'
                           }`}
                         >
                           {m.voice.transcript}
@@ -1776,7 +2268,7 @@ export function ChatModal({
                             [m.id]: !prev[m.id],
                           }))
                         }
-                        className="px-2 py-0.5 text-[11px] font-medium text-[#7C766D] hover:text-[#171614] transition-colors cursor-pointer"
+                        className="px-1.5 py-0.5 text-[11px] font-medium text-[#008069] hover:text-[#075E54] transition-colors cursor-pointer"
                       >
                         {showTranscript
                           ? lang === 'zh'
@@ -1791,25 +2283,46 @@ export function ChatModal({
                 );
               }
 
+              const isUserText = m.sender === 'user';
               return (
                 <div
                   key={m.id}
-                  className={`max-w-[84%] px-4 py-3 rounded-2xl text-[14.5px] leading-relaxed ${
-                    m.sender === 'user'
-                      ? 'self-end bg-[#171614] text-white rounded-br-sm'
-                      : 'self-start bg-white text-[#171614] border border-[#E6E1D8] rounded-bl-sm'
+                  className={`max-w-[82%] px-3.5 py-2.5 rounded-2xl text-[14.5px] leading-relaxed ${
+                    isUserText
+                      ? 'self-end bg-[#D9FDD3] text-[#111B21] border border-[#C3ECC0] rounded-tr-xs shadow-[0_1px_1.5px_rgba(11,20,26,0.08)]'
+                      : 'self-start bg-white text-[#111B21] border border-[#E5E9E7] rounded-tl-xs shadow-[0_1px_1.5px_rgba(11,20,26,0.07)]'
                   }`}
                 >
-                  {m.text}
+                  <p className="whitespace-pre-wrap break-words">{m.text}</p>
+                  <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-[#667781] font-mono-tabular leading-none">
+                    <span>{formatMsgTime(m.ts)}</span>
+                    {isUserText && <CheckCheck className="w-3.5 h-3.5 text-[#53BDEB]" />}
+                  </div>
                 </div>
               );
             })}
 
-            {typing && (
-              <div className="self-start px-4 py-3.5 rounded-2xl rounded-bl-sm bg-white border border-[#E6E1D8] inline-flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#8A7452] typing-dot" />
-                <span className="w-1.5 h-1.5 rounded-full bg-[#8A7452] typing-dot" />
-                <span className="w-1.5 h-1.5 rounded-full bg-[#8A7452] typing-dot" />
+            {replyActivity === 'recording' && (
+              <div className="self-start px-3.5 py-2.5 rounded-2xl rounded-tl-xs bg-white border border-[#E5E9E7] shadow-[0_1px_1.5px_rgba(11,20,26,0.07)] inline-flex items-center gap-2 text-[12px] text-[#075E54] font-medium">
+                <Mic className="w-3.5 h-3.5 text-[#00A884] animate-pulse shrink-0" />
+                <span>{lang === 'zh' ? '正在录制语音...' : 'Recording voice...'}</span>
+                <div className="flex items-center gap-[2.5px] h-3.5">
+                  {[42, 85, 58, 92, 50].map((h, i) => (
+                    <span
+                      key={i}
+                      className="w-[2.5px] rounded-full bg-[#00A884] voice-bar-playing"
+                      style={{ height: `${h}%`, animationDelay: `${i * 0.11}s` }}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {replyActivity === 'typing' && (
+              <div className="self-start px-4 py-3 rounded-2xl rounded-tl-xs bg-white border border-[#E5E9E7] shadow-[0_1px_1.5px_rgba(11,20,26,0.07)] inline-flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#00A884] typing-dot" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[#00A884] typing-dot" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[#00A884] typing-dot" />
               </div>
             )}
             </div>
@@ -1817,10 +2330,10 @@ export function ChatModal({
 
           {/* Exclusive Telegram Contact Exchange Gate after 5 messages */}
           {gateReached && (
-            <div className="mx-3.5 my-2.5 p-3.5 rounded-xl bg-[#F4EFE6] border border-[#8A7452]/40 shrink-0">
+            <div className="mx-3.5 my-2.5 p-3.5 rounded-xl bg-[#F4FAF7] border border-[#BFE6D3] shrink-0">
               <div className="flex items-center gap-2">
                 <TelegramLogo size="xs" />
-                <h4 className="text-[13.5px] font-semibold text-[#171614]">
+                <h4 className="text-[13.5px] font-semibold text-[#111B21]">
                   {t('gate.title')}
                 </h4>
               </div>
@@ -2103,197 +2616,248 @@ export function ChatModal({
             </div>
           )}
 
-          {/* Quick Order Share & Companion Voice Strip */}
-          <div className="px-3.5 sm:px-6 py-2 border-t border-[#EAE5DC] bg-[#F8F6F1] shrink-0">
-            <div className="max-w-[820px] mx-auto flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            <button
-              type="button"
-              disabled={typing}
-              onClick={handleTriggerCompanionVoice}
-              className="h-8 px-2.5 rounded-lg bg-[#ECFDF5] border border-[#6EE7B7] hover:border-[#059669] text-[12px] font-semibold text-[#065F46] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 cursor-pointer"
-            >
-              <Volume2 className="w-3.5 h-3.5 text-[#059669]" />
-              <span>
-                {pickLang(lang, {
-                  en: `Hear ${profile.firstName}'s Voice`,
-                  zh: `听 ${profile.firstName} 发语音`,
-                  ko: `${profile.firstName} 음성 듣기`,
-                  ja: `${profile.firstName}のボイスを聴く`,
-                  fr: `Voix de ${profile.firstName}`,
-                })}
-              </span>
-            </button>
-            <button
-              type="button"
-              disabled={typing}
-              onClick={() => openSharePicker('restaurant', 'split')}
-              className="h-8 px-2.5 rounded-lg bg-white border border-[#E6E1D8] hover:border-[#8A7452] text-[12px] font-semibold text-[#171614] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 cursor-pointer"
-            >
-              <Utensils className="w-3.5 h-3.5 text-[#8A7452]" />
-              <span>{lang === 'zh' ? '选餐厅一起吃饭' : 'Pick Restaurant'}</span>
-            </button>
-            <button
-              type="button"
-              disabled={typing}
-              onClick={() => openSharePicker('flower', 'gift')}
-              className="h-8 px-2.5 rounded-lg bg-[#FDF5F6] border border-[#E6CDD3] hover:border-[#8F4A56] text-[12px] font-semibold text-[#6E343F] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 cursor-pointer"
-            >
-              <Flower2 className="w-3.5 h-3.5 text-[#8F4A56]" />
-              <span>{lang === 'zh' ? '送花 · 选花店' : 'Send Flowers'}</span>
-            </button>
-            <button
-              type="button"
-              disabled={typing}
-              onClick={() => openSharePicker('gift', 'gift')}
-              className="h-8 px-2.5 rounded-lg bg-white border border-[#E6E1D8] hover:border-[#8A7452] text-[12px] font-semibold text-[#171614] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 cursor-pointer"
-            >
-              <Gift className="w-3.5 h-3.5 text-[#8A7452]" />
-              <span>{lang === 'zh' ? '赠送礼物' : 'Send Gift'}</span>
-            </button>
-            <button
-              type="button"
-              disabled={typing}
-              onClick={() => openSharePicker('hotel', 'split')}
-              className="h-8 px-2.5 rounded-lg bg-white border border-[#E6E1D8] hover:border-[#8A7452] text-[12px] font-semibold text-[#171614] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 cursor-pointer"
-            >
-              <Building2 className="w-3.5 h-3.5 text-[#8A7452]" />
-              <span>{t('chat.shareHotel')}</span>
-            </button>
-            <button
-              type="button"
-              disabled={typing}
-              onClick={() => openSharePicker('flight', 'split')}
-              className="h-8 px-2.5 rounded-lg bg-white border border-[#E6E1D8] hover:border-[#8A7452] text-[12px] font-semibold text-[#171614] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 cursor-pointer"
-            >
-              <Plane className="w-3.5 h-3.5 text-[#8A7452]" />
-              <span>{t('chat.shareFlight')}</span>
-            </button>
+          {/* Uniform Web-Standard Feature Toolbar: Gift · Flowers · Singing · Movie · Share · Voice · Dining/Hotel/Flight */}
+          <div className="px-3 sm:px-5 py-2 border-t border-[#E2EAE6] bg-[#F7FAF8] shrink-0">
+            <div className="max-w-[840px] mx-auto flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <button
+                type="button"
+                disabled={typing}
+                onClick={() => openSharePicker('gift', 'gift')}
+                className={`h-8 px-2.5 rounded-lg border text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 cursor-pointer ${
+                  christmasMode
+                    ? 'bg-[#FDF4F4] border-[#E8C5C7] hover:border-[#9E2A2B] text-[#7F1D22]'
+                    : 'bg-white border-[#DCE5E0] hover:border-[#00A884] hover:bg-[#EFFBF5] text-[#1F2C33]'
+                }`}
+              >
+                <Gift className={`w-3.5 h-3.5 ${christmasMode ? 'text-[#9E2A2B]' : 'text-[#008069]'}`} />
+                <span>
+                  {christmasMode
+                    ? lang === 'zh'
+                      ? '圣诞送礼'
+                      : 'Santa Gift'
+                    : lang === 'zh'
+                      ? '赠送礼物'
+                      : 'Send Gift'}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={typing}
+                onClick={() => openSharePicker('flower', 'gift')}
+                className="h-8 px-2.5 rounded-lg bg-white border border-[#DCE5E0] hover:border-[#00A884] hover:bg-[#EFFBF5] text-[12px] font-medium text-[#1F2C33] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 cursor-pointer"
+              >
+                <Flower2 className="w-3.5 h-3.5 text-[#008069]" />
+                <span>{lang === 'zh' ? '送鲜花' : 'Flowers'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={typing}
+                onClick={() => void sendActivityInvite('ktv')}
+                className="h-8 px-2.5 rounded-lg bg-white border border-[#DCE5E0] hover:border-[#00A884] hover:bg-[#EFFBF5] text-[12px] font-medium text-[#1F2C33] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 cursor-pointer"
+              >
+                <Music className="w-3.5 h-3.5 text-[#008069]" />
+                <span>{lang === 'zh' ? '一起唱歌' : 'Sing KTV'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={typing}
+                onClick={() => void sendActivityInvite('cinema')}
+                className="h-8 px-2.5 rounded-lg bg-white border border-[#DCE5E0] hover:border-[#00A884] hover:bg-[#EFFBF5] text-[12px] font-medium text-[#1F2C33] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 cursor-pointer"
+              >
+                <Film className="w-3.5 h-3.5 text-[#008069]" />
+                <span>{lang === 'zh' ? '一起看电影' : 'Watch Movie'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={typing}
+                onClick={() => void sendActivityInvite('share')}
+                className="h-8 px-2.5 rounded-lg bg-white border border-[#DCE5E0] hover:border-[#00A884] hover:bg-[#EFFBF5] text-[12px] font-medium text-[#1F2C33] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 cursor-pointer"
+              >
+                <Share2 className="w-3.5 h-3.5 text-[#008069]" />
+                <span>{lang === 'zh' ? '分享' : 'Share'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={typing || botVoiceCount >= MAX_COMPANION_VOICE_REPLIES}
+                onClick={handleTriggerCompanionVoice}
+                className="h-8 px-2.5 rounded-lg bg-[#EDF9F3] border border-[#BDE5D2] hover:border-[#00A884] hover:bg-[#E1F6EC] text-[12px] font-medium text-[#075E54] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
+              >
+                <Volume2 className="w-3.5 h-3.5 text-[#008069]" />
+                <span>
+                  {botVoiceCount >= MAX_COMPANION_VOICE_REPLIES
+                    ? lang === 'zh'
+                      ? '已切文字聊天'
+                      : 'Text Chat Mode'
+                    : pickLang(lang, {
+                        en: `Hear ${profile.firstName} (${voiceQuotaRemaining}/3)`,
+                        zh: `听 ${profile.firstName} 语音 (${voiceQuotaRemaining}/3)`,
+                        ko: `${profile.firstName} 음성 (${voiceQuotaRemaining}/3)`,
+                        ja: `${profile.firstName}ボイス (${voiceQuotaRemaining}/3)`,
+                        fr: `Voix (${voiceQuotaRemaining}/3)`,
+                      })}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={typing}
+                onClick={() => openSharePicker('restaurant', 'split')}
+                className="h-8 px-2.5 rounded-lg bg-white border border-[#DCE5E0] hover:border-[#00A884] hover:bg-[#EFFBF5] text-[12px] font-medium text-[#1F2C33] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 cursor-pointer"
+              >
+                <Utensils className="w-3.5 h-3.5 text-[#008069]" />
+                <span>{lang === 'zh' ? '选餐厅' : 'Dining'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={typing}
+                onClick={() => openSharePicker('hotel', 'split')}
+                className="h-8 px-2.5 rounded-lg bg-white border border-[#DCE5E0] hover:border-[#00A884] hover:bg-[#EFFBF5] text-[12px] font-medium text-[#1F2C33] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 cursor-pointer"
+              >
+                <Building2 className="w-3.5 h-3.5 text-[#008069]" />
+                <span>{t('chat.shareHotel')}</span>
+              </button>
+              <button
+                type="button"
+                disabled={typing}
+                onClick={() => openSharePicker('flight', 'split')}
+                className="h-8 px-2.5 rounded-lg bg-white border border-[#DCE5E0] hover:border-[#00A884] hover:bg-[#EFFBF5] text-[12px] font-medium text-[#1F2C33] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 cursor-pointer"
+              >
+                <Plane className="w-3.5 h-3.5 text-[#008069]" />
+                <span>{t('chat.shareFlight')}</span>
+              </button>
             </div>
           </div>
 
-          {/* Composer (Text + Voice Bar Recorder) */}
-          <div className="px-3.5 sm:px-6 py-3 border-t border-[#E6E1D8] bg-white shrink-0">
-            <div className="max-w-[820px] mx-auto">
-            {!gateReached && userCount > 0 && (
-              <p className="mb-1.5 text-[11px] text-[#7C766D] tabular-nums">
-                {t('chat.remaining', { n: remaining })}
-              </p>
-            )}
-            <div className="flex items-center gap-2">
-              {/* Toggle between Voice Bar Mode & Text Keyboard Mode */}
-              <button
-                type="button"
-                disabled={gateReached || typing}
-                onClick={() => {
-                  if (isRecording) stopVoiceRecording(false);
-                  setComposerMode((m) => (m === 'text' ? 'voice' : 'text'));
-                }}
-                aria-label={
-                  composerMode === 'text'
-                    ? lang === 'zh'
-                      ? '切换到语音条发送'
-                      : 'Switch to voice bar'
-                    : lang === 'zh'
-                      ? '切换到文字输入'
-                      : 'Switch to keyboard'
-                }
-                title={
-                  composerMode === 'text'
-                    ? lang === 'zh'
-                      ? '发语音条聊天'
-                      : 'Send voice bar'
-                    : lang === 'zh'
-                      ? '打字聊天'
-                      : 'Type message'
-                }
-                className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-45 ${
-                  composerMode === 'voice'
-                    ? 'bg-[#171614] border-[#171614] text-white'
-                    : 'bg-[#F8F7F4] border-[#E6E1D8] text-[#4D4943] hover:border-[#171614] hover:text-[#171614]'
-                }`}
-              >
-                {composerMode === 'text' ? (
-                  <Mic className="w-4.5 h-4.5" />
-                ) : (
-                  <Keyboard className="w-4.5 h-4.5" />
-                )}
-              </button>
-
-              {composerMode === 'text' ? (
-                <form onSubmit={handleSubmit} className="flex-1 flex items-center gap-2">
-                  <input
-                    type="text"
-                    disabled={gateReached}
-                    value={input}
-                    onChange={(e) => setInput(e.target.value)}
-                    placeholder={t('chat.inputPh')}
-                    className="flex-1 h-11 px-4 rounded-xl border border-[#E6E1D8] bg-[#F8F7F4] text-[14.5px] text-[#171614] placeholder:text-[#7C766D] focus:outline-none focus:border-[#171614] disabled:opacity-50"
-                  />
-                  <button
-                    type="submit"
-                    disabled={gateReached || typing || !input.trim()}
-                    aria-label={t('chat.send')}
-                    className="h-11 px-4 rounded-xl bg-[#171614] text-white text-[13.5px] font-semibold inline-flex items-center gap-1.5 hover:bg-[#2E2C28] transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <Send className="w-4 h-4" />
-                    <span className="hidden sm:inline">{t('chat.send')}</span>
-                  </button>
-                </form>
-              ) : isRecording ? (
-                <div className="flex-1 h-11 px-3 rounded-xl border border-[#EF4444]/45 bg-[#FEF2F2] flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#EF4444] animate-pulse shrink-0" />
-                    <span className="font-mono-tabular text-[13px] font-bold text-[#B91C1C]">
-                      00:{String(recordingSec).padStart(2, '0')}
-                    </span>
-                    <div className="hidden sm:flex items-center gap-1 h-5">
-                      {[40, 82, 58, 92, 50, 76, 62].map((h, i) => (
-                        <span
-                          key={i}
-                          className="w-[3px] rounded-full bg-[#EF4444]/80 voice-bar-playing"
-                          style={{ height: `${h}%`, animationDelay: `${i * 0.11}s` }}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => stopVoiceRecording(false)}
-                      className="h-8 px-2.5 rounded-lg bg-white border border-[#E5E7EB] text-[12px] font-semibold text-[#4B5563] hover:text-[#111827] cursor-pointer"
-                    >
-                      {lang === 'zh' ? '取消' : 'Cancel'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => stopVoiceRecording(true)}
-                      className="h-8 px-3 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[12px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <Square className="w-3 h-3 fill-current" />
-                      <span>{lang === 'zh' ? '发送语音' : 'Send Voice'}</span>
-                    </button>
-                  </div>
-                </div>
-              ) : (
+          {/* WhatsApp-Inspired Clean Composer Bar (Text + Voice Bar Recorder) */}
+          <div className="px-3 sm:px-5 py-2.5 border-t border-[#DDE3E7] bg-[#F0F2F5] shrink-0">
+            <div className="max-w-[840px] mx-auto">
+              {!gateReached && userCount > 0 && (
+                <p className="mb-1.5 px-1 text-[11px] text-[#667781] tabular-nums">
+                  {t('chat.remaining', { n: remaining })}
+                </p>
+              )}
+              <div className="flex items-center gap-2">
+                {/* Circular Voice / Keyboard Mode Toggle */}
                 <button
                   type="button"
                   disabled={gateReached || typing}
-                  onClick={() => void startVoiceRecording()}
-                  className="flex-1 h-11 px-4 rounded-xl bg-[#F4EFE6] hover:bg-[#EAE1D2] border border-[#D7CBB8] text-[#171614] text-[13.5px] font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-45 cursor-pointer"
+                  onClick={() => {
+                    if (isRecording) stopVoiceRecording(false);
+                    setComposerMode((m) => (m === 'text' ? 'voice' : 'text'));
+                  }}
+                  aria-label={
+                    composerMode === 'text'
+                      ? lang === 'zh'
+                        ? '切换到语音条发送'
+                        : 'Switch to voice bar'
+                      : lang === 'zh'
+                        ? '切换到文字输入'
+                        : 'Switch to keyboard'
+                  }
+                  title={
+                    composerMode === 'text'
+                      ? lang === 'zh'
+                        ? '发语音条聊天'
+                        : 'Send voice bar'
+                      : lang === 'zh'
+                        ? '打字聊天'
+                        : 'Type message'
+                  }
+                  className={`w-10 h-10 rounded-full border flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-45 ${
+                    composerMode === 'voice'
+                      ? 'bg-[#00A884] border-[#00A884] text-white'
+                      : 'bg-white border-[#D6DDE1] text-[#54656F] hover:border-[#00A884] hover:text-[#008069]'
+                  }`}
                 >
-                  <Mic className="w-4 h-4 text-[#8A7452]" />
-                  <span>
-                    {pickLang(lang, {
-                      en: 'Tap to Record Voice Message · Companion Replies in Voice',
-                      zh: '点击录制语音条 · 对方将以语音回复',
-                      ko: '눌러서 음성 메시지 녹음 · 음성 답장 받기',
-                      ja: 'タップしてボイス録音・音声で返信',
-                      fr: 'Appuyez pour enregistrer un message vocal',
-                    })}
-                  </span>
+                  {composerMode === 'text' ? (
+                    <Mic className="w-4.5 h-4.5" />
+                  ) : (
+                    <Keyboard className="w-4.5 h-4.5" />
+                  )}
                 </button>
-              )}
-            </div>
+
+                {composerMode === 'text' ? (
+                  <form onSubmit={handleSubmit} className="flex-1 flex items-center gap-2">
+                    <input
+                      type="text"
+                      disabled={gateReached}
+                      value={input}
+                      onChange={(e) => setInput(e.target.value)}
+                      placeholder={t('chat.inputPh')}
+                      className="flex-1 h-10 px-4 rounded-full border border-[#D6DDE1] bg-white text-[14px] text-[#111B21] placeholder:text-[#8696A0] focus:outline-none focus:border-[#00A884] disabled:opacity-50"
+                    />
+                    <button
+                      type="submit"
+                      disabled={gateReached || typing || !input.trim()}
+                      aria-label={t('chat.send')}
+                      className="w-10 h-10 sm:w-auto sm:px-4 rounded-full bg-[#00A884] hover:bg-[#008F72] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0 shadow-2xs"
+                    >
+                      <Send className="w-4 h-4" />
+                      <span className="hidden sm:inline">{t('chat.send')}</span>
+                    </button>
+                  </form>
+                ) : isRecording ? (
+                  <div className="flex-1 h-10 px-3 rounded-full border border-[#8ADDB8] bg-[#E7F8F0] flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#00A884] animate-pulse shrink-0" />
+                      <span className="font-mono-tabular text-[12.5px] font-semibold text-[#075E54]">
+                        00:{String(recordingSec).padStart(2, '0')}
+                      </span>
+                      <div className="hidden sm:flex items-center gap-1 h-4.5">
+                        {[40, 82, 58, 92, 50, 76, 62].map((h, i) => (
+                          <span
+                            key={i}
+                            className="w-[3px] rounded-full bg-[#00A884] voice-bar-playing"
+                            style={{ height: `${h}%`, animationDelay: `${i * 0.11}s` }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => stopVoiceRecording(false)}
+                        className="h-7 px-2.5 rounded-full bg-white border border-[#C6E6D6] text-[11.5px] font-medium text-[#3B4A54] hover:text-[#111B21] cursor-pointer"
+                      >
+                        {lang === 'zh' ? '取消' : 'Cancel'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => stopVoiceRecording(true)}
+                        className="h-7 px-3 rounded-full bg-[#00A884] hover:bg-[#008F72] text-white text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Square className="w-2.5 h-2.5 fill-current" />
+                        <span>{lang === 'zh' ? '发送语音' : 'Send'}</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={gateReached || typing}
+                    onClick={() => void startVoiceRecording()}
+                    className="flex-1 h-10 px-4 rounded-full bg-white hover:bg-[#E7F8F0] border border-[#CFE4D9] text-[#075E54] text-[13px] font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-45 cursor-pointer"
+                  >
+                    <Mic className="w-4 h-4 text-[#00A884]" />
+                    <span className="truncate">
+                      {canUseCompanionVoice
+                        ? pickLang(lang, {
+                            en: 'Tap to Record Voice · Replies in Voice',
+                            zh: '点击录制语音条 · 对方将以语音回复',
+                            ko: '눌러서 음성 녹음 · 음성 답장 받기',
+                            ja: 'タップしてボイス録音・音声で返信',
+                            fr: 'Appuyez pour enregistrer un vocal',
+                          })
+                        : pickLang(lang, {
+                            en: 'Tap to Record Voice · Text Chat Mode',
+                            zh: '点击录制语音条 · 后面对方以文字聊天',
+                            ko: '눌러서 음성 녹음 · 텍스트로 답장',
+                            ja: 'タップしてボイス録音・テキストで返信',
+                            fr: 'Enregistrer un vocal · Réponse par écrit',
+                          })}
+                    </span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
@@ -2305,6 +2869,7 @@ export function ChatModal({
             initialMode={shareMode}
             profile={profile}
             lastOrder={lastOrder}
+            christmasMode={christmasMode}
             onClose={() => setShareSheetOpen(false)}
             onSendOrder={(card) => {
               void sendOrderShare(card);
