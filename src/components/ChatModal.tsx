@@ -151,22 +151,30 @@ function generateLocalReply(
   if (has('trip') || has('travel') || has('旅行') || has('旅游') || has('去哪')) {
     return t('kb.travel');
   }
+  if (has('吃') || has('饭') || has('饿') || has('餐') || has('咖啡') || has('茶') || has('food') || has('eat') || has('dinner') || has('coffee')) {
+    return lang === 'zh'
+      ? `呵呵，刚好我也想找点清淡舒服的吃的呢……你在${profile.city}平时偏爱中餐、日料还是法餐呀？`
+      : `Haha, I was just thinking about good food too... do you prefer cozy bistros or Asian tasting menus around ${profile.city}?`;
+  }
+  if (has('天气') || has('冷') || has('热') || has('雨') || has('雪') || has('圣诞') || has('weather') || has('snow') || has('rain') || has('christmas')) {
+    return lang === 'zh'
+      ? `嗯嗯，这两天确实挺有冬日和圣诞的氛围了呢……外面冷的话，待在暖暖的室内喝杯热饮聊天最舒服啦。`
+      : `Mm, it really does feel festive and cozy outside... warm drinks indoors make weather like this so enjoyable.`;
+  }
+  if (has('在干嘛') || has('在做什么') || has('忙吗') || has('干嘛呢') || has('doing') || has('busy')) {
+    return lang === 'zh'
+      ? `哈哈，没怎么忙呀……刚放下一天的工作，正在手机前听着轻音乐歇一会儿，正好看到你发消息呢。`
+      : `Haha, not busy at all... just wrapped up for the day, relaxing with soft music when your message popped up.`;
+  }
+  if (has('累') || has('烦') || has('难过') || has('开心') || has('睡') || has('困') || has('tired') || has('sleep') || has('happy')) {
+    return lang === 'zh'
+      ? `听你这么说……辛苦啦，先好好放松一下别太累着自己，我陪你慢悠悠聊会儿天解解闷呀。`
+      : `Aw, take it easy and give yourself a breather — I'm right here to keep you company at a relaxed pace.`;
+  }
 
-  const pool =
-    lang === 'zh'
-      ? [
-          '哈哈，听起来挺舒服的呀……跟我说说你这周过得怎么样嘛？',
-          '呵呵，跟你聊天感觉节奏挺放松的。你平时在城里最喜欢去哪儿坐坐呀？',
-          '嗯嗯，我觉得这样慢慢聊挺好的……周末有空的话，找家安静的咖啡馆或者吃顿好吃的也很自在呢。',
-          '哈哈，那你理想中一个舒服的周末下午是什么样的呀？',
-        ]
-      : [
-          'Haha, that sounds really nice... tell me a bit about how your week has been going?',
-          'I really enjoy how easygoing this pace feels — what neighborhood or café do you usually gravitate toward?',
-          'Mm, that sounds lovely... a quiet gallery afternoon or a relaxed dinner together would be wonderful.',
-          'Haha, what does a truly restorative weekend afternoon look like for you?',
-        ];
-  return pool[Math.floor(Math.random() * pool.length)];
+  return lang === 'zh'
+    ? `嗯嗯，我明白你的意思啦……你刚刚说的「${text.slice(0, 14)}${text.length > 14 ? '…' : ''}」挺有意思的，能再跟我多聊聊吗？`
+    : `Mm, I hear you... what you mentioned about "${text.slice(0, 22)}${text.length > 22 ? '...' : ''}" sounds interesting — tell me a bit more?`;
 }
 
 function generateOrderShareReply(
@@ -267,13 +275,25 @@ function base64ToAudioBlobUrl(base64: string, mimeType = 'audio/wav'): string {
   return URL.createObjectURL(blob);
 }
 
+async function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Failed to read audio blob'));
+    reader.onload = () => {
+      const res = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = res.indexOf(',');
+      resolve(commaIdx >= 0 ? res.slice(commaIdx + 1) : res);
+    };
+    reader.readAsDataURL(blob);
+  });
+}
+
 function splitSpeechClauses(text: string): string[] {
   const raw = text
     .split(/(?<=[。！？!?～…；;，,])\s*/)
     .map((s) => s.trim())
     .filter(Boolean);
   if (raw.length <= 1) return [text.trim()].filter(Boolean);
-  // Merge very tiny trailing fragments so pacing stays smooth and natural
   const merged: string[] = [];
   for (const part of raw) {
     if (merged.length > 0 && part.length <= 3) {
@@ -731,49 +751,163 @@ export function ChatModal({
     }, fallbackMs);
   };
 
+  const requestSmartChatReply = async (opts: {
+    userMessage: string;
+    historySource: ChatMessage[];
+    replyMode: 'voice' | 'text';
+    isFinalVoice?: boolean;
+    audioBase64?: string;
+    audioMimeType?: string;
+  }): Promise<{ reply: string; userTranscript?: string }> => {
+    try {
+      const endpoint = (localStorage.getItem('uc_bot_endpoint') || '').trim();
+      const key = (localStorage.getItem('uc_bot_key') || '').trim();
+      const enabled = localStorage.getItem('uc_bot_enabled') !== '0';
+
+      const history = opts.historySource
+        .filter((m) => (m.sender === 'user' || m.sender === 'bot') && (m.voice?.transcript || m.text))
+        .slice(-10)
+        .map((m) => ({
+          sender: m.sender as 'user' | 'bot',
+          text: m.voice?.transcript || m.text,
+        }));
+
+      const res = await fetch('/api/chat-reply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          profileId: profile.id,
+          profileName: profile.firstName,
+          profileAge: profile.age,
+          profileJob: profileJob(profile, lang),
+          profileCity: profile.city,
+          profileAbout: profileAbout(profile, lang),
+          profileTags: profileTags(profile, lang),
+          message: opts.userMessage,
+          audioBase64: opts.audioBase64,
+          audioMimeType: opts.audioMimeType,
+          lang,
+          replyMode: opts.replyMode,
+          isFinalVoice: Boolean(opts.isFinalVoice),
+          history,
+          customEndpoint: enabled && /^https?:\/\//i.test(endpoint) ? endpoint : undefined,
+          customKey: enabled && key ? key : undefined,
+        }),
+      });
+
+      if (res.ok) {
+        const data = (await res.json()) as {
+          reply?: string;
+          userTranscript?: string;
+        };
+        return {
+          reply: (data.reply || '').trim(),
+          userTranscript: (data.userTranscript || '').trim() || undefined,
+        };
+      }
+    } catch {
+      // fall through to local fallback
+    }
+    return { reply: '' };
+  };
+
   const deliverCompanionVoiceReply = async (
     baseMessages: ChatMessage[],
     nextCount: number,
-    autoSpeak = true
+    autoSpeak = true,
+    opts?: {
+      userPrompt?: string;
+      audioBase64?: string;
+      audioMimeType?: string;
+      userVoiceMsgId?: string;
+    }
   ) => {
     const sessionId = ++replySessionRef.current;
     const currentBotVoices = countBotVoiceMessages(baseMessages);
+    const shouldSpeakVoice = voiceReplyEnabled && currentBotVoices < MAX_COMPANION_VOICE_REPLIES;
+    const isFinalVoice = shouldSpeakVoice && currentBotVoices === MAX_COMPANION_VOICE_REPLIES - 1;
 
-    // Strictly cap companion voice replies to 3 sentences/messages; switch to natural text chat afterwards
-    if (!voiceReplyEnabled || currentBotVoices >= MAX_COMPANION_VOICE_REPLIES) {
-      const textReply = generateLocalReply('聊天', profile, lang);
-      const ok = await waitHumanReplyPace('typing', textReply.length, sessionId);
-      if (!ok) return;
+    const latestUserPrompt =
+      opts?.userPrompt ||
+      [...baseMessages]
+        .reverse()
+        .find((m) => m.sender === 'user')
+        ?.text ||
+      (lang === 'zh' ? '嗨，聊聊你在忙什么呀？' : 'Hey, what are you up to right now?');
 
+    let replyText = '';
+    let userTranscript: string | undefined;
+    let synthResult: { audioUrl?: string; durationSec?: number } = {};
+
+    const prepareTask = (async () => {
+      const smart = await requestSmartChatReply({
+        userMessage: latestUserPrompt,
+        historySource: baseMessages,
+        replyMode: shouldSpeakVoice ? 'voice' : 'text',
+        isFinalVoice,
+        audioBase64: opts?.audioBase64,
+        audioMimeType: opts?.audioMimeType,
+      });
+      userTranscript = smart.userTranscript;
+      replyText = smart.reply;
+
+      if (!replyText) {
+        replyText = shouldSpeakVoice
+          ? generateCompanionVoiceReply(profile, lang, currentBotVoices)
+          : generateLocalReply(userTranscript || latestUserPrompt, profile, lang);
+      }
+
+      if (shouldSpeakVoice && replyText) {
+        synthResult = await synthesizeCompanionVoiceAudio(replyText);
+      }
+    })();
+
+    const ok = await waitHumanReplyPace(
+      shouldSpeakVoice ? 'recording' : 'typing',
+      Math.max(24, latestUserPrompt.length + 18),
+      sessionId,
+      prepareTask
+    );
+    if (!ok) return;
+
+    // Update user voice bubble with transcribed speech if we transcribed an audio recording
+    const syncedBase =
+      userTranscript && opts?.userVoiceMsgId
+        ? baseMessages.map((m) =>
+            m.id === opts.userVoiceMsgId && m.voice
+              ? {
+                  ...m,
+                  voice: {
+                    ...m.voice,
+                    transcript: userTranscript,
+                  },
+                }
+              : m
+          )
+        : baseMessages;
+
+    // Strictly cap companion voice replies to 3 messages; switch cleanly to text chat afterwards
+    if (!shouldSpeakVoice) {
       const botMsg: ChatMessage = {
         id: `b-txt-${Date.now()}`,
         sender: 'bot',
-        text: textReply,
+        text: replyText,
         ts: Date.now(),
       };
       onUpdateThread(profile.id, {
-        messages: [...baseMessages, botMsg],
+        messages: [...syncedBase, botMsg],
         userCount: nextCount,
         updatedAt: Date.now(),
       });
-      onBotMessageReceived?.(profile, textReply);
+      onBotMessageReceived?.(profile, replyText);
       return;
     }
-
-    const replyTranscript = generateCompanionVoiceReply(profile, lang, currentBotVoices);
-    let synthResult: { audioUrl?: string; durationSec?: number } = {};
-    const synthPromise = synthesizeCompanionVoiceAudio(replyTranscript).then((res) => {
-      synthResult = res;
-    });
-
-    const ok = await waitHumanReplyPace('recording', replyTranscript.length, sessionId, synthPromise);
-    if (!ok) return;
 
     const estDuration =
       synthResult.durationSec ??
       Math.max(
         4,
-        Math.min(14, Math.round(replyTranscript.length / (lang === 'zh' || lang === 'ja' ? 4.4 : 11.5)))
+        Math.min(14, Math.round(replyText.length / (lang === 'zh' || lang === 'ja' ? 4.4 : 11.5)))
       );
     const botMsgId = `b-voice-${Date.now()}`;
     if (synthResult.audioUrl) {
@@ -783,7 +917,7 @@ export function ChatModal({
       durationSec: estDuration,
       audioUrl: synthResult.audioUrl,
       waveform: createVoiceWaveform(Date.now() + currentBotVoices * 17),
-      transcript: replyTranscript,
+      transcript: replyText,
     };
     const botMsg: ChatMessage = {
       id: botMsgId,
@@ -794,7 +928,7 @@ export function ChatModal({
     };
 
     onUpdateThread(profile.id, {
-      messages: [...baseMessages, botMsg],
+      messages: [...syncedBase, botMsg],
       userCount: nextCount,
       updatedAt: Date.now(),
     });
@@ -810,9 +944,15 @@ export function ChatModal({
     }
   };
 
-  const sendVoiceBar = async (durationSec: number, audioUrl?: string) => {
+  const sendVoiceBar = async (
+    durationSec: number,
+    audioUrl?: string,
+    audioBase64?: string,
+    audioMimeType?: string
+  ) => {
     if (gateReached || typing) return;
     const clampedSec = Math.max(1, Math.min(60, Math.round(durationSec)));
+    const userMsgId = `u-voice-${Date.now()}`;
     const userVoice: VoiceMessageData = {
       durationSec: clampedSec,
       audioUrl,
@@ -823,7 +963,7 @@ export function ChatModal({
           : `My voice message (${clampedSec}s)`,
     };
     const userMsg: ChatMessage = {
-      id: `u-voice-${Date.now()}`,
+      id: userMsgId,
       sender: 'user',
       text: lang === 'zh' ? `[语音消息 ${clampedSec}"]` : `[Voice ${clampedSec}"]`,
       ts: Date.now(),
@@ -838,7 +978,15 @@ export function ChatModal({
       updatedAt: Date.now(),
     });
 
-    await deliverCompanionVoiceReply(nextMessages, nextCount, true);
+    await deliverCompanionVoiceReply(nextMessages, nextCount, true, {
+      userPrompt:
+        lang === 'zh'
+          ? '嗨，刚才给你发了一段语音，听听我们聊聊近况吧。'
+          : 'Hey, I just sent you a quick voice note!',
+      audioBase64,
+      audioMimeType,
+      userVoiceMsgId: userMsgId,
+    });
   };
 
   const handleTriggerCompanionVoice = () => {
@@ -914,20 +1062,25 @@ export function ChatModal({
     }
 
     if (recorder && recorder.state !== 'inactive') {
-      recorder.onstop = () => {
+      recorder.onstop = async () => {
         stream?.getTracks().forEach((tr) => tr.stop());
         const chunks = audioChunksRef.current;
         audioChunksRef.current = [];
         let blobUrl: string | undefined;
+        let audioBase64: string | undefined;
+        const mimeType = recorder.mimeType || 'audio/webm';
         if (chunks.length > 0) {
           try {
-            const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+            const blob = new Blob(chunks, { type: mimeType });
             blobUrl = URL.createObjectURL(blob);
+            if (blob.size > 0 && blob.size <= 3_500_000) {
+              audioBase64 = await blobToBase64(blob);
+            }
           } catch {
             blobUrl = undefined;
           }
         }
-        void sendVoiceBar(elapsedSec, blobUrl);
+        void sendVoiceBar(elapsedSec, blobUrl, audioBase64, mimeType);
       };
       try {
         recorder.stop();
@@ -983,39 +1136,20 @@ export function ChatModal({
     });
     setInput('');
 
-    // Fetch optional webhook reply during reading phase so there is never an instant "秒回"
+    // Fetch external auto-chat site / persona-grounded AI reply via backend during natural reading pause
     let replyText = '';
-    const fetchExternalReply = async () => {
-      try {
-        const endpoint = (localStorage.getItem('uc_bot_endpoint') || '').trim();
-        const key = (localStorage.getItem('uc_bot_key') || '').trim();
-        const enabled = localStorage.getItem('uc_bot_enabled') !== '0';
+    let synthResult: { audioUrl?: string; durationSec?: number } = {};
+    const prepareTask = (async () => {
+      const smart = await requestSmartChatReply({
+        userMessage: cleaned,
+        historySource: nextMessages,
+        replyMode: shouldReplyWithVoice ? 'voice' : 'text',
+        isFinalVoice: shouldReplyWithVoice && currentBotVoices === MAX_COMPANION_VOICE_REPLIES - 1,
+      });
+      replyText = smart.reply;
 
-        if (enabled && endpoint && /^https?:\/\//.test(endpoint)) {
-          const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-          if (key) headers.Authorization = `Bearer ${key}`;
-          const res = await fetch(endpoint, {
-            method: 'POST',
-            headers,
-            body: JSON.stringify({
-              profile_id: profile.id,
-              name: profile.name,
-              message: cleaned,
-              lang,
-              ts: Date.now(),
-            }),
-          });
-          if (res.ok) {
-            const data = await res.json();
-            replyText = data.reply || data.message || data.content || data.text || '';
-          }
-        }
-      } catch {
-        replyText = '';
-      }
       if (!replyText) {
         replyText = generateLocalReply(cleaned, profile, lang);
-        // On the 3rd (final) voice message, gently cue switching to text chat afterwards
         if (shouldReplyWithVoice && currentBotVoices === MAX_COMPANION_VOICE_REPLIES - 1) {
           replyText =
             lang === 'zh'
@@ -1023,15 +1157,11 @@ export function ChatModal({
               : `${replyText} Haha, I'll be in a quieter spot shortly, so let's switch to texting after this~`;
         }
       }
-    };
 
-    // Wait for natural reply text + expressive TTS synthesis (if within first 3 voice messages)
-    let synthResult: { audioUrl?: string; durationSec?: number } = {};
-    const prepareTask = fetchExternalReply().then(async () => {
-      if (shouldReplyWithVoice) {
+      if (shouldReplyWithVoice && replyText) {
         synthResult = await synthesizeCompanionVoiceAudio(replyText);
       }
-    });
+    })();
 
     const ok = await waitHumanReplyPace(
       shouldReplyWithVoice ? 'recording' : 'typing',

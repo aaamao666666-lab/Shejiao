@@ -32,6 +32,7 @@ import {
   UserCheck,
   Users,
   Utensils,
+  Webhook,
   X,
 } from 'lucide-react';
 import { SUPPORTED_LANGUAGES, pickLang, type Lang } from '../data/i18n';
@@ -242,6 +243,24 @@ export function AdminConsoleModal({
   const [uploadingPhotoKey, setUploadingPhotoKey] = useState<string | null>(null);
   const [photoFeedback, setPhotoFeedback] = useState<string>('');
 
+  // External auto-chat website connection state
+  const [botPanelOpen, setBotPanelOpen] = useState(false);
+  const [botEnabled, setBotEnabled] = useState(false);
+  const [botEndpoint, setBotEndpoint] = useState('');
+  const [botApiKey, setBotApiKey] = useState('');
+  const [botHasApiKey, setBotHasApiKey] = useState(false);
+  const [botApiKeyMask, setBotApiKeyMask] = useState('');
+  const [botModel, setBotModel] = useState('');
+  const [botLastStatus, setBotLastStatus] = useState<'ok' | 'error' | 'untested'>('untested');
+  const [botLastError, setBotLastError] = useState('');
+  const [botSaving, setBotSaving] = useState(false);
+  const [botTesting, setBotTesting] = useState(false);
+  const [botTestResult, setBotTestResult] = useState<{
+    ok: boolean;
+    message: string;
+    preview?: string;
+  } | null>(null);
+
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const { sheetStyle, handleProps } = useBottomSheetDrag({ onDismiss: onClose });
   const isZh = lang === 'zh';
@@ -357,10 +376,38 @@ export function AdminConsoleModal({
     }
   }, []);
 
+  const fetchBotConfig = useCallback(async (authToken: string) => {
+    try {
+      const res = await fetch('/api/admin/bot-config', {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (!res.ok) return;
+      const d = (await res.json()) as {
+        enabled?: boolean;
+        endpoint?: string;
+        hasApiKey?: boolean;
+        apiKeyMask?: string;
+        model?: string;
+        lastStatus?: 'ok' | 'error' | 'untested';
+        lastError?: string;
+      };
+      setBotEnabled(Boolean(d.enabled));
+      setBotEndpoint(d.endpoint || '');
+      setBotHasApiKey(Boolean(d.hasApiKey));
+      setBotApiKeyMask(d.apiKeyMask || '');
+      setBotModel(d.model || '');
+      setBotLastStatus(d.lastStatus || 'untested');
+      setBotLastError(d.lastError || '');
+    } catch {
+      // ignore
+    }
+  }, []);
+
   useEffect(() => {
     if (!open) return;
     if (token) {
       void fetchOverview(token);
+      void fetchBotConfig(token);
       const timer = window.setInterval(() => {
         void fetchOverview(token, true);
       }, 5000);
@@ -377,7 +424,106 @@ export function AdminConsoleModal({
         setNeedsSetup(false);
       })
       .finally(() => setCheckingAuth(false));
-  }, [open, token, fetchOverview]);
+  }, [open, token, fetchOverview, fetchBotConfig]);
+
+  const handleSaveBotConfig = async (runTest = false) => {
+    if (!token) return;
+    const trimmedUrl = botEndpoint.trim();
+    if (runTest) setBotTesting(true);
+    else setBotSaving(true);
+    setBotTestResult(null);
+
+    try {
+      const saveRes = await fetch('/api/admin/bot-config', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          enabled: runTest ? true : botEnabled,
+          endpoint: trimmedUrl,
+          apiKey: botApiKey.trim() || undefined,
+          model: botModel.trim(),
+        }),
+      });
+      if (saveRes.ok) {
+        const saved = (await saveRes.json()) as {
+          enabled?: boolean;
+          endpoint?: string;
+          hasApiKey?: boolean;
+          lastStatus?: 'ok' | 'error' | 'untested';
+        };
+        setBotEnabled(Boolean(saved.enabled));
+        setBotHasApiKey(Boolean(saved.hasApiKey));
+        if (saved.lastStatus) setBotLastStatus(saved.lastStatus);
+        try {
+          localStorage.setItem('uc_bot_endpoint', trimmedUrl);
+          localStorage.setItem('uc_bot_enabled', saved.enabled ? '1' : '0');
+          if (botApiKey.trim()) localStorage.setItem('uc_bot_key', botApiKey.trim());
+        } catch {
+          // ignore
+        }
+      }
+
+      if (!runTest) {
+        setBotTestResult({
+          ok: true,
+          message: isZh
+            ? trimmedUrl
+              ? '自动聊天网站配置已保存并全站生效。'
+              : '已保存配置（当前使用内置智能对话引擎）。'
+            : trimmedUrl
+              ? 'Auto-chat website config saved & active.'
+              : 'Saved (using built-in smart chat engine).',
+        });
+        return;
+      }
+
+      const testRes = await fetch('/api/admin/bot-config/test', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          endpoint: trimmedUrl,
+          apiKey: botApiKey.trim() || undefined,
+          model: botModel.trim(),
+        }),
+      });
+      const td = (await testRes.json()) as {
+        ok?: boolean;
+        latencyMs?: number;
+        replyPreview?: string;
+        error?: string;
+      };
+      if (td.ok) {
+        setBotLastStatus('ok');
+        setBotLastError('');
+        setBotEnabled(true);
+        setBotTestResult({
+          ok: true,
+          message: isZh
+            ? `连接成功（${td.latencyMs ?? 0}ms）`
+            : `Connected (${td.latencyMs ?? 0}ms)`,
+          preview: td.replyPreview,
+        });
+      } else {
+        setBotLastStatus('error');
+        setBotLastError(td.error || 'Connection failed');
+        setBotTestResult({
+          ok: false,
+          message: isZh
+            ? `连接失败：${td.error || '请检查网址或接口返回格式'}`
+            : `Failed: ${td.error || 'Check URL or response format'}`,
+        });
+      }
+    } finally {
+      setBotSaving(false);
+      setBotTesting(false);
+    }
+  };
 
   useEffect(() => {
     const preset = presets[selectedPresetIdx] ?? presets[0];
@@ -2044,6 +2190,32 @@ export function AdminConsoleModal({
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setBotPanelOpen((v) => !v)}
+                      className={`h-8.5 px-2.5 rounded-lg border text-[12px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                        botEnabled && botEndpoint && botLastStatus !== 'error'
+                          ? 'bg-[#ECFDF5] border-[#6EE7B7] text-[#065F46]'
+                          : botLastStatus === 'error'
+                            ? 'bg-[#FEF2F2] border-[#FCA5A5] text-[#B91C1C]'
+                            : 'bg-white border-[#E6E1D8] text-[#171614] hover:border-[#8A7452]'
+                      }`}
+                    >
+                      <Webhook className="w-3.5 h-3.5" />
+                      <span>
+                        {botEnabled && botEndpoint
+                          ? botLastStatus === 'error'
+                            ? isZh
+                              ? '自动聊天连接异常'
+                              : 'Bot Error'
+                            : isZh
+                              ? '自动聊天已连接'
+                              : 'Auto-Chat Linked'
+                          : isZh
+                            ? '连接自动聊天网站'
+                            : 'Connect Auto-Chat'}
+                      </span>
+                    </button>
                     {messages.length > 0 && (
                       <button
                         type="button"
@@ -2069,6 +2241,121 @@ export function AdminConsoleModal({
                     </button>
                   </div>
                 </div>
+
+                {/* External Auto-Chat Website Configuration Panel */}
+                {botPanelOpen && (
+                  <div className="px-4 py-3 bg-[#FAF8F3] border-b border-[#E6E1D8] space-y-2.5 shrink-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-[12.5px] font-semibold text-[#171614] flex items-center gap-1.5">
+                          <Webhook className="w-3.5 h-3.5 text-[#8A7452]" />
+                          <span>
+                            {isZh
+                              ? '接入您的外部自动聊天网站（服务端直连，无跨域限制）'
+                              : 'Connect Your External Auto-Chat Website (Server-Side Relay)'}
+                          </span>
+                        </p>
+                        <p className="text-[11px] text-[#6B655D]">
+                          {isZh
+                            ? '支持自定义 POST 聊天接口或 OpenAI 兼容 /v1/chat/completions 地址；未配置或超时时自动由内置上下文智能引擎精准接管回复。'
+                            : 'Supports custom JSON POST webhooks or OpenAI-compatible /chat/completions endpoints.'}
+                        </p>
+                      </div>
+                      <label className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#171614] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={botEnabled}
+                          onChange={(e) => setBotEnabled(e.target.checked)}
+                          className="rounded border-[#C5AE87] text-[#171614]"
+                        />
+                        <span>{isZh ? '启用外部网站回复' : 'Enable External Site'}</span>
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                      <input
+                        type="url"
+                        value={botEndpoint}
+                        onChange={(e) => setBotEndpoint(e.target.value)}
+                        placeholder={
+                          isZh
+                            ? '输入自动聊天网站接口地址，如 https://your-chat-site.com/api/chat'
+                            : 'https://your-auto-chat-site.com/api/chat'
+                        }
+                        className="sm:col-span-6 h-8.5 px-3 rounded-lg border border-[#D7D1C6] bg-white text-[12.5px] text-[#171614] focus:outline-none focus:border-[#8A7452]"
+                      />
+                      <input
+                        type="password"
+                        value={botApiKey}
+                        onChange={(e) => setBotApiKey(e.target.value)}
+                        placeholder={
+                          botHasApiKey
+                            ? `${isZh ? '已保存密钥' : 'Saved'}: ${botApiKeyMask}`
+                            : isZh
+                              ? 'API Key / Token（选填）'
+                              : 'API Key / Bearer Token (optional)'
+                        }
+                        className="sm:col-span-3 h-8.5 px-3 rounded-lg border border-[#D7D1C6] bg-white text-[12.5px] text-[#171614] focus:outline-none focus:border-[#8A7452]"
+                      />
+                      <input
+                        type="text"
+                        value={botModel}
+                        onChange={(e) => setBotModel(e.target.value)}
+                        placeholder={isZh ? '模型名（选填）' : 'Model (optional)'}
+                        className="sm:col-span-3 h-8.5 px-3 rounded-lg border border-[#D7D1C6] bg-white text-[12.5px] text-[#171614] focus:outline-none focus:border-[#8A7452]"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-[11.5px] min-w-0 flex-1">
+                        {botTestResult ? (
+                          <span
+                            className={
+                              botTestResult.ok ? 'text-[#047857] font-medium' : 'text-[#B3402F] font-medium'
+                            }
+                          >
+                            {botTestResult.message}
+                            {botTestResult.preview ? ` · 「${botTestResult.preview.slice(0, 60)}」` : ''}
+                          </span>
+                        ) : botLastError ? (
+                          <span className="text-[#B3402F]">
+                            {isZh ? `上次连接异常：${botLastError}` : `Last error: ${botLastError}`}
+                          </span>
+                        ) : (
+                          <span className="text-[#6B655D]">
+                            {isZh
+                              ? '当前状态：若暂未填入您的网站地址，系统将自动使用上下文精准回复（不会牛头不对马嘴）。'
+                              : 'If empty, built-in context-aware AI replies are active.'}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={botSaving || botTesting}
+                          onClick={() => void handleSaveBotConfig(false)}
+                          className="h-8 px-3 rounded-lg border border-[#D7D1C6] bg-white hover:border-[#171614] text-[12px] font-semibold text-[#171614] cursor-pointer disabled:opacity-50"
+                        >
+                          {botSaving ? (isZh ? '保存中…' : 'Saving…') : isZh ? '保存' : 'Save'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={botSaving || botTesting || !botEndpoint.trim()}
+                          onClick={() => void handleSaveBotConfig(true)}
+                          className="h-8 px-3 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[12px] font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          {botTesting
+                            ? isZh
+                              ? '测试中…'
+                              : 'Testing…'
+                            : isZh
+                              ? '保存并测试连接'
+                              : 'Save & Test'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {/* Messages Stream */}
                 <div

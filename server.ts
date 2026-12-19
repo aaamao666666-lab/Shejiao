@@ -1104,6 +1104,16 @@ async function startServer() {
     updatedAt: number;
   }
 
+  interface StoredBotConfig {
+    enabled: boolean;
+    endpoint: string;
+    apiKey: string;
+    model: string;
+    lastStatus?: 'ok' | 'error' | 'untested';
+    lastError?: string;
+    lastCheckedAt?: number;
+  }
+
   interface ConciergeStore {
     adminPasscodeHash: string | null;
     adminSessionSecret: string | null;
@@ -1112,6 +1122,7 @@ async function startServer() {
     users: Record<string, StoredUserRecord>;
     telegramSubmissions: TelegramSubmissionRecord[];
     companionOverrides: Record<string, CompanionOverrideRecord>;
+    botConfig: StoredBotConfig;
   }
 
   const DATA_DIR = path.resolve(__dirname, 'data');
@@ -1151,11 +1162,26 @@ async function startServer() {
     );
   }
 
+  function defaultBotConfig(): StoredBotConfig {
+    const envUrl = (process.env.AUTO_CHAT_URL || process.env.BOT_ENDPOINT || '').trim();
+    const envKey = (process.env.AUTO_CHAT_KEY || process.env.BOT_API_KEY || '').trim();
+    return {
+      enabled: Boolean(envUrl),
+      endpoint: envUrl,
+      apiKey: envKey,
+      model: '',
+      lastStatus: 'untested',
+    };
+  }
+
   function loadStore(): ConciergeStore {
+    const fallbackBot = defaultBotConfig();
     try {
       if (fs.existsSync(STORE_PATH)) {
         const raw = fs.readFileSync(STORE_PATH, 'utf8');
         const parsed = JSON.parse(raw) as Partial<ConciergeStore>;
+        const rawBot =
+          parsed.botConfig && typeof parsed.botConfig === 'object' ? parsed.botConfig : undefined;
         return {
           adminPasscodeHash:
             typeof parsed.adminPasscodeHash === 'string' ? parsed.adminPasscodeHash : null,
@@ -1171,6 +1197,18 @@ async function startServer() {
             parsed.companionOverrides && typeof parsed.companionOverrides === 'object'
               ? parsed.companionOverrides
               : {},
+          botConfig: rawBot
+            ? {
+                enabled: typeof rawBot.enabled === 'boolean' ? rawBot.enabled : fallbackBot.enabled,
+                endpoint: typeof rawBot.endpoint === 'string' ? rawBot.endpoint : fallbackBot.endpoint,
+                apiKey: typeof rawBot.apiKey === 'string' ? rawBot.apiKey : fallbackBot.apiKey,
+                model: typeof rawBot.model === 'string' ? rawBot.model : '',
+                lastStatus: rawBot.lastStatus ?? 'untested',
+                lastError: typeof rawBot.lastError === 'string' ? rawBot.lastError : undefined,
+                lastCheckedAt:
+                  typeof rawBot.lastCheckedAt === 'number' ? rawBot.lastCheckedAt : undefined,
+              }
+            : fallbackBot,
         };
       }
     } catch {
@@ -1184,6 +1222,7 @@ async function startServer() {
       users: {},
       telegramSubmissions: [],
       companionOverrides: {},
+      botConfig: fallbackBot,
     };
   }
 
@@ -2444,6 +2483,466 @@ async function startServer() {
     });
   });
 
+  // Helper: invoke external auto-chat website (webhook or OpenAI-compatible chat completions)
+  async function callExternalAutoChat(params: {
+    endpoint: string;
+    apiKey?: string;
+    model?: string;
+    profileId: string;
+    profileName: string;
+    message: string;
+    lang: string;
+    history: Array<{ sender: 'user' | 'bot'; text: string }>;
+    city?: string;
+    job?: string;
+  }): Promise<{ ok: boolean; reply?: string; statusCode?: number; error?: string }> {
+    const url = params.endpoint.trim();
+    if (!/^https?:\/\//i.test(url)) {
+      return { ok: false, error: 'External auto-chat URL must start with http:// or https://' };
+    }
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/plain;q=0.9',
+    };
+    if (params.apiKey?.trim()) {
+      const k = params.apiKey.trim();
+      headers.Authorization = k.toLowerCase().startsWith('bearer ') ? k : `Bearer ${k}`;
+      headers['X-API-Key'] = k;
+    }
+
+    const isOpenAiFormat = /\/chat\/completions\/?$/i.test(url) || Boolean(params.model?.trim());
+    const payload = isOpenAiFormat
+      ? {
+          model: params.model?.trim() || 'gpt-4o-mini',
+          messages: [
+            {
+              role: 'system',
+              content: `You are ${params.profileName} (${params.job || 'Lifestyle companion'} in ${params.city || 'the city'}). Reply naturally, warmly, and concisely in ${params.lang === 'zh' ? 'Chinese' : params.lang}.`,
+            },
+            ...params.history.slice(-8).map((h) => ({
+              role: h.sender === 'user' ? 'user' : 'assistant',
+              content: h.text,
+            })),
+            { role: 'user', content: params.message },
+          ],
+          profile_id: params.profileId,
+          name: params.profileName,
+          lang: params.lang,
+        }
+      : {
+          profile_id: params.profileId,
+          name: params.profileName,
+          message: params.message,
+          text: params.message,
+          prompt: params.message,
+          lang: params.lang,
+          city: params.city,
+          job: params.job,
+          history: params.history.slice(-8),
+          ts: Date.now(),
+        };
+
+    try {
+      const upstream = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(9500),
+      });
+      const rawBody = await upstream.text();
+      if (!upstream.ok) {
+        return {
+          ok: false,
+          statusCode: upstream.status,
+          error: `HTTP ${upstream.status}: ${rawBody.slice(0, 160)}`,
+        };
+      }
+
+      let extracted = '';
+      try {
+        const json = JSON.parse(rawBody) as Record<string, unknown>;
+        const nestedData =
+          json.data && typeof json.data === 'object'
+            ? (json.data as Record<string, unknown>)
+            : undefined;
+        const choices = Array.isArray(json.choices)
+          ? (json.choices as Array<{ message?: { content?: string }; text?: string }>)
+          : undefined;
+        const candidate =
+          json.reply ??
+          json.message ??
+          json.content ??
+          json.text ??
+          json.answer ??
+          json.output ??
+          json.response ??
+          nestedData?.reply ??
+          nestedData?.message ??
+          nestedData?.content ??
+          nestedData?.text ??
+          choices?.[0]?.message?.content ??
+          choices?.[0]?.text;
+        if (typeof candidate === 'string') {
+          extracted = candidate.trim();
+        }
+      } catch {
+        const trimmed = rawBody.trim();
+        if (trimmed && !trimmed.startsWith('<!DOCTYPE') && !trimmed.startsWith('<html')) {
+          extracted = trimmed.slice(0, 600);
+        }
+      }
+
+      if (!extracted) {
+        return {
+          ok: false,
+          statusCode: upstream.status,
+          error: 'Endpoint responded 200 OK but returned an empty or HTML payload.',
+        };
+      }
+      return { ok: true, reply: extracted, statusCode: upstream.status };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Network error calling auto-chat website.',
+      };
+    }
+  }
+
+  // Admin: read & update external auto-chat website connection
+  app.get('/api/admin/bot-config', requireAdminAuth, (_req, res) => {
+    const cfg = store.botConfig ?? defaultBotConfig();
+    res.json({
+      enabled: Boolean(cfg.enabled),
+      endpoint: cfg.endpoint || '',
+      hasApiKey: Boolean(cfg.apiKey),
+      apiKeyMask: cfg.apiKey ? `${cfg.apiKey.slice(0, 4)}••••${cfg.apiKey.slice(-4)}` : '',
+      model: cfg.model || '',
+      lastStatus: cfg.lastStatus || 'untested',
+      lastError: cfg.lastError || '',
+      lastCheckedAt: cfg.lastCheckedAt || null,
+    });
+  });
+
+  app.put('/api/admin/bot-config', requireAdminAuth, (req, res) => {
+    const body = (req.body ?? {}) as {
+      enabled?: boolean;
+      endpoint?: string;
+      apiKey?: string;
+      clearApiKey?: boolean;
+      model?: string;
+    };
+    const prev = store.botConfig ?? defaultBotConfig();
+    const nextEndpoint = typeof body.endpoint === 'string' ? body.endpoint.trim().slice(0, 500) : prev.endpoint;
+    const nextEnabled =
+      typeof body.enabled === 'boolean' ? body.enabled : Boolean(nextEndpoint);
+    const nextApiKey = body.clearApiKey
+      ? ''
+      : typeof body.apiKey === 'string' && body.apiKey.trim()
+        ? body.apiKey.trim().slice(0, 300)
+        : prev.apiKey;
+    const nextModel = typeof body.model === 'string' ? body.model.trim().slice(0, 120) : prev.model;
+
+    store.botConfig = {
+      enabled: nextEnabled && Boolean(nextEndpoint),
+      endpoint: nextEndpoint,
+      apiKey: nextApiKey,
+      model: nextModel,
+      lastStatus: nextEndpoint !== prev.endpoint ? 'untested' : prev.lastStatus,
+      lastError: nextEndpoint !== prev.endpoint ? undefined : prev.lastError,
+      lastCheckedAt: prev.lastCheckedAt,
+    };
+    persistStore();
+    res.json({
+      ok: true,
+      enabled: store.botConfig.enabled,
+      endpoint: store.botConfig.endpoint,
+      hasApiKey: Boolean(store.botConfig.apiKey),
+      model: store.botConfig.model,
+      lastStatus: store.botConfig.lastStatus,
+    });
+  });
+
+  app.post('/api/admin/bot-config/test', requireAdminAuth, async (req, res) => {
+    const body = (req.body ?? {}) as {
+      endpoint?: string;
+      apiKey?: string;
+      model?: string;
+      testMessage?: string;
+    };
+    const prev = store.botConfig ?? defaultBotConfig();
+    const endpoint =
+      typeof body.endpoint === 'string' && body.endpoint.trim()
+        ? body.endpoint.trim()
+        : prev.endpoint;
+    const apiKey =
+      typeof body.apiKey === 'string' && body.apiKey.trim() ? body.apiKey.trim() : prev.apiKey;
+    const model =
+      typeof body.model === 'string' ? body.model.trim() : prev.model;
+
+    if (!endpoint) {
+      res.status(400).json({ ok: false, error: 'Please enter an auto-chat website URL first.' });
+      return;
+    }
+
+    const startedAt = Date.now();
+    const result = await callExternalAutoChat({
+      endpoint,
+      apiKey,
+      model,
+      profileId: 'p1',
+      profileName: 'Serena',
+      message: body.testMessage?.trim() || '你好，在忙吗？周末一起喝杯咖啡吗？',
+      lang: 'zh',
+      history: [],
+      city: 'New York, NY',
+      job: 'Luxury Hospitality Consultant',
+    });
+    const latencyMs = Date.now() - startedAt;
+
+    store.botConfig = {
+      ...prev,
+      endpoint,
+      apiKey,
+      model,
+      enabled: true,
+      lastStatus: result.ok ? 'ok' : 'error',
+      lastError: result.error,
+      lastCheckedAt: Date.now(),
+    };
+    persistStore();
+
+    res.json({
+      ok: result.ok,
+      latencyMs,
+      statusCode: result.statusCode,
+      replyPreview: result.reply || '',
+      error: result.error || '',
+    });
+  });
+
+  // Intelligent context-aware companion chat reply:
+  // 1) Optional audio transcription -> 2) Connected external auto-chat website -> 3) Persona-grounded Gemini chat
+  app.post('/api/chat-reply', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      profileId?: string;
+      profileName?: string;
+      profileAge?: number;
+      profileJob?: string;
+      profileCity?: string;
+      profileAbout?: string;
+      profileTags?: string[];
+      message?: string;
+      audioBase64?: string;
+      audioMimeType?: string;
+      lang?: string;
+      replyMode?: 'voice' | 'text';
+      isFinalVoice?: boolean;
+      history?: Array<{ sender?: string; text?: string }>;
+      customEndpoint?: string;
+      customKey?: string;
+    };
+
+    const profileId = cleanStr(body.profileId, 32, 'p1');
+    const profileName = cleanStr(body.profileName, 60, 'Serena');
+    const profileAge = Number.isFinite(Number(body.profileAge)) ? Number(body.profileAge) : 32;
+    const profileJobTitle = cleanStr(body.profileJob, 100, 'Consultant');
+    const profileCity = cleanStr(body.profileCity, 80, 'New York, NY');
+    const profileBio = cleanStr(body.profileAbout, 360);
+    const profileTagList = Array.isArray(body.profileTags)
+      ? body.profileTags.map((t) => cleanStr(t, 40)).filter(Boolean).slice(0, 6)
+      : [];
+    const lang = cleanStr(body.lang, 8, 'zh');
+    const replyMode = body.replyMode === 'voice' ? 'voice' : 'text';
+    const isFinalVoice = Boolean(body.isFinalVoice);
+
+    let userMessage = cleanStr(body.message, 600);
+    let userTranscript = '';
+
+    // 1. If user sent a recorded audio bar, transcribe it first so the reply matches what they spoke
+    if (audioAi && typeof body.audioBase64 === 'string' && body.audioBase64.length > 64) {
+      try {
+        const mimeType = cleanStr(body.audioMimeType, 48, 'audio/webm').split(';')[0] || 'audio/webm';
+        const txInteraction = await audioAi.interactions.create({
+          model: 'gemini-3.5-transcribe',
+          input: [
+            {
+              type: 'audio',
+              data: body.audioBase64,
+              mime_type: mimeType,
+            } as Record<string, unknown>,
+            {
+              type: 'text',
+              text:
+                lang === 'zh'
+                  ? '请准确转录这段语音内容，只输出说话原文，不要加解释。'
+                  : 'Transcribe this audio accurately. Output only the spoken words.',
+            } as Record<string, unknown>,
+          ] as unknown as string,
+          store: false,
+        });
+        const txText = (txInteraction.output_text || '').trim();
+        if (txText) {
+          userTranscript = txText;
+          userMessage = txText;
+        }
+      } catch (txErr) {
+        console.warn('[chat-reply] voice transcription skipped:', txErr);
+      }
+    }
+
+    if (!userMessage) {
+      userMessage =
+        lang === 'zh'
+          ? '嗨，刚才给你发了一段语音，听听在聊什么呀～'
+          : 'Hey, I just sent you a voice note!';
+    }
+
+    const cleanHistory: Array<{ sender: 'user' | 'bot'; text: string }> = Array.isArray(body.history)
+      ? body.history
+          .filter(
+            (h) =>
+              h &&
+              (h.sender === 'user' || h.sender === 'bot') &&
+              typeof h.text === 'string' &&
+              h.text.trim().length > 0
+          )
+          .slice(-10)
+          .map((h) => ({
+            sender: h.sender === 'user' ? 'user' : 'bot',
+            text: cleanStr(h.text, 300),
+          }))
+      : [];
+
+    // 2. Try user's external auto-chat website first (server-configured or client-synced endpoint)
+    const serverBot = store.botConfig;
+    const activeEndpoint =
+      serverBot?.enabled && serverBot.endpoint
+        ? serverBot.endpoint
+        : typeof body.customEndpoint === 'string' && /^https?:\/\//i.test(body.customEndpoint.trim())
+          ? body.customEndpoint.trim()
+          : '';
+    const activeKey =
+      serverBot?.enabled && serverBot.endpoint
+        ? serverBot.apiKey
+        : typeof body.customKey === 'string'
+          ? body.customKey.trim()
+          : '';
+
+    if (activeEndpoint) {
+      const ext = await callExternalAutoChat({
+        endpoint: activeEndpoint,
+        apiKey: activeKey,
+        model: serverBot?.model,
+        profileId,
+        profileName,
+        message: userMessage,
+        lang,
+        history: cleanHistory,
+        city: profileCity,
+        job: profileJobTitle,
+      });
+
+      if (ext.ok && ext.reply) {
+        if (serverBot && serverBot.endpoint === activeEndpoint) {
+          serverBot.lastStatus = 'ok';
+          serverBot.lastError = undefined;
+          serverBot.lastCheckedAt = Date.now();
+          persistStore();
+        }
+        res.json({
+          reply: ext.reply,
+          source: 'external_bot',
+          userTranscript,
+        });
+        return;
+      }
+
+      if (serverBot && serverBot.endpoint === activeEndpoint) {
+        serverBot.lastStatus = 'error';
+        serverBot.lastError = ext.error;
+        serverBot.lastCheckedAt = Date.now();
+        persistStore();
+      }
+      console.warn('[chat-reply] external auto-chat website fallback:', ext.error);
+    }
+
+    // 3. Built-in Persona-Grounded AI Chat (ensures direct, coherent, warm replies — never off-topic)
+    if (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY' && Date.now() >= aiBackoffUntil) {
+      try {
+        const ai = getAiClient();
+        const langLabel =
+          lang === 'zh'
+            ? 'Simplified Chinese (简体中文)'
+            : lang === 'ko'
+              ? 'Korean'
+              : lang === 'ja'
+                ? 'Japanese'
+                : lang === 'fr'
+                  ? 'French'
+                  : 'English';
+        const historyTranscript = cleanHistory
+          .map((h) => `${h.sender === 'user' ? 'User' : profileName}: ${h.text}`)
+          .join('\n');
+
+        const voiceInstruction =
+          replyMode === 'voice'
+            ? `This reply will be spoken aloud as a casual voice bar. Keep it 1-2 short natural sentences (around 22-48 Chinese characters or 18-35 words), calm, smiling, unhurried, with natural conversational warmth and light punctuation pauses (e.g. "哈哈", "……", commas).${
+                isFinalVoice
+                  ? ' At the very end, naturally mention that you will be in a quieter spot shortly and suggest continuing by text chat afterwards.'
+                  : ''
+              }`
+            : 'Keep it concise, natural, 1-2 sentences like a real relaxed WeChat/WhatsApp reply from an educated warm friend.';
+
+        const systemInstruction = [
+          `You are ${profileName}, age ${profileAge}, a warm, cultured, relaxed ${profileJobTitle} living in ${profileCity}.`,
+          profileTagList.length ? `Interests: ${profileTagList.join(', ')}.` : '',
+          profileBio ? `About you: ${profileBio}` : '',
+          `Always reply in ${langLabel}.`,
+          'Directly answer and engage with what the user JUST asked or said — never change the subject randomly and never sound robotic or formal.',
+          voiceInstruction,
+          'Do not mention being an AI or assistant. Output ONLY your reply text.',
+        ]
+          .filter(Boolean)
+          .join(' ');
+
+        const promptInput = historyTranscript
+          ? `Recent conversation:\n${historyTranscript}\n\nUser's latest message: ${userMessage}\n\nReply naturally as ${profileName}:`
+          : `User's message: ${userMessage}\n\nReply naturally as ${profileName}:`;
+
+        const interaction = await ai.interactions.create({
+          model: 'gemini-helium',
+          input: promptInput,
+          system_instruction: systemInstruction,
+          generation_config: { thinking_level: 'low' },
+          store: false,
+        });
+
+        const text = (interaction.output_text || '').trim().replace(/^["“]|["”]$/g, '');
+        if (text) {
+          res.json({
+            reply: text,
+            source: 'gemini_chat',
+            userTranscript,
+          });
+          return;
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('429') || msg.toLowerCase().includes('quota')) {
+          aiBackoffUntil = Date.now() + 60_000;
+        }
+        console.warn('[chat-reply] Gemini chat fallback triggered:', msg);
+      }
+    }
+
+    res.json({
+      reply: '',
+      source: 'local_fallback',
+      userTranscript,
+    });
+  });
+
   // Expressive conversational companion voice synthesis (warm, unhurried, paused, smiling & light laughter)
   app.post('/api/companion-tts', async (req, res) => {
     const body = (req.body ?? {}) as {
@@ -2455,10 +2954,6 @@ async function startServer() {
     const rawText = typeof body.text === 'string' ? body.text.trim().slice(0, 320) : '';
     const lang = typeof body.lang === 'string' ? body.lang : 'zh';
     const profileId = typeof body.profileId === 'string' ? body.profileId : 'default';
-    const speakerName =
-      typeof body.profileName === 'string' && body.profileName.trim()
-        ? body.profileName.trim().replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, '').slice(0, 24) || 'Companion'
-        : 'Companion';
 
     if (!rawText) {
       res.status(400).json({ error: 'Text is required for TTS.' });
@@ -2494,11 +2989,10 @@ async function startServer() {
         input: [
           {
             type: 'text',
-            text: `${speakerName}: ${expressiveScript}`,
+            text: expressiveScript,
             annotations: [
               {
                 type: 'speech_metadata',
-                speaker: speakerName,
                 style: styleDirective,
               } as Record<string, unknown>,
             ],
@@ -2506,14 +3000,12 @@ async function startServer() {
         ] as unknown as string,
         response_format: { type: 'audio' } as unknown as Record<string, unknown>,
         generation_config: {
-          speech_config: {
-            speakers: [
-              {
-                speaker: speakerName,
-                voice,
-              },
-            ],
-          },
+          speech_config: [
+            {
+              language: locale,
+              voice,
+            },
+          ],
         } as Record<string, unknown>,
         store: false,
       });
