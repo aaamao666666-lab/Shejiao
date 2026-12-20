@@ -216,26 +216,41 @@ const OSM_HEADERS = {
   Accept: 'application/json',
 };
 
+function isRealEnvValue(val: string | undefined): val is string {
+  if (!val) return false;
+  const trimmed = val.trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+  return (
+    lower !== 'none' &&
+    lower !== 'null' &&
+    lower !== 'empty' &&
+    lower !== 'skip' &&
+    lower !== 'na' &&
+    lower !== 'n/a' &&
+    trimmed !== 'MY_GEMINI_API_KEY'
+  );
+}
+
 function getAiClient() {
   const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+  if (!isRealEnvValue(apiKey)) {
     throw new Error('GEMINI_API_KEY is not configured on the server.');
   }
   return new GoogleGenAI({
-    apiKey,
+    apiKey: apiKey.trim(),
     httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
   });
 }
 
 // Dedicated module-scope audioAi client on v1beta for Gemini 3.8 TTS models
-const audioAi =
-  process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
-    ? new GoogleGenAI({
-        apiKey: process.env.GEMINI_API_KEY,
-        apiVersion: 'v1beta',
-        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-      })
-    : null;
+const audioAi = isRealEnvValue(process.env.GEMINI_API_KEY)
+  ? new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY.trim(),
+      apiVersion: 'v1beta',
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    })
+  : null;
 
 const ttsAudioCache = new Map<string, { audioBase64: string; mimeType: string; durationSec: number }>();
 
@@ -1187,12 +1202,14 @@ async function startServer() {
   }
 
   function defaultBotConfig(): StoredBotConfig {
-    const envUrl = (process.env.AUTO_CHAT_URL || process.env.BOT_ENDPOINT || '').trim();
-    const envKey = (process.env.AUTO_CHAT_KEY || process.env.BOT_API_KEY || '').trim();
+    const rawUrl = (process.env.AUTO_CHAT_URL || process.env.BOT_ENDPOINT || '').trim();
+    const rawKey = (process.env.AUTO_CHAT_KEY || process.env.BOT_API_KEY || '').trim();
+    const validUrl = isRealEnvValue(rawUrl) && /^https?:\/\//i.test(rawUrl) ? rawUrl : '';
+    const validKey = isRealEnvValue(rawKey) ? rawKey : '';
     return {
-      enabled: Boolean(envUrl),
-      endpoint: envUrl,
-      apiKey: envKey,
+      enabled: Boolean(validUrl),
+      endpoint: validUrl,
+      apiKey: validKey,
       model: '',
       lastStatus: 'untested',
     };
@@ -3034,7 +3051,7 @@ async function startServer() {
     }
 
     // 3. Built-in Persona-Grounded AI Chat (ensures direct, coherent, warm replies — never off-topic)
-    if (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY' && Date.now() >= aiBackoffUntil) {
+    if (isRealEnvValue(process.env.GEMINI_API_KEY) && Date.now() >= aiBackoffUntil) {
       try {
         const ai = getAiClient();
         const langLabel =

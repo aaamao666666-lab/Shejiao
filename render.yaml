@@ -16,8 +16,8 @@ services:
       - key: GEMINI_API_KEY
         sync: false
       - key: ADMIN_PASSCODE
-        sync: false
+        value: ""
       - key: AUTO_CHAT_URL
-        sync: false
+        value: ""
       - key: AUTO_CHAT_KEY
-        sync: false
+        value: ""
