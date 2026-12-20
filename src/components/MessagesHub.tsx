@@ -1,6 +1,6 @@
 import { ArrowRight, Bookmark, CalendarCheck, Lock, MessageSquare } from 'lucide-react';
-import { translate, type Lang } from '../data/i18n';
-import { PROFILES, profileJob, type CompanionProfile } from '../data/profiles';
+import { translate, type Lang } from '../catalog/i18n';
+import { PROFILES, profileJob, type CompanionProfile } from '../catalog/profiles';
 import type { AppPage, ChatThread, SavedOrder } from '../types';
 import { EditorialPortrait } from './EditorialPortrait';
 import { getWabotChatAttrs, useCompanionOverrides } from '../lib/companionOverrides';

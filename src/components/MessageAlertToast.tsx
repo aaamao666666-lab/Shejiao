@@ -1,6 +1,6 @@
 import { Film, Heart, MessageCircle, Mic, Sparkles, X } from 'lucide-react';
-import { pickLang, translate, type Lang } from '../data/i18n';
-import type { CompanionProfile } from '../data/profiles';
+import { pickLang, translate, type Lang } from '../catalog/i18n';
+import type { CompanionProfile } from '../catalog/profiles';
 import { EditorialPortrait } from './EditorialPortrait';
 
 export type NotificationKind = 'message' | 'like' | 'ktv' | 'cinema' | 'match';

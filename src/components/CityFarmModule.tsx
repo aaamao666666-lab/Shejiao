@@ -15,8 +15,8 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { pickLang, type Lang } from '../data/i18n';
-import { PROFILES, type CompanionProfile } from '../data/profiles';
+import { pickLang, type Lang } from '../catalog/i18n';
+import { PROFILES, type CompanionProfile } from '../catalog/profiles';
 import { getWabotChatAttrs } from '../lib/companionOverrides';
 import type { HolographicWeatherState, WeatherCondition } from '../lib/weatherSystem';
 import { EditorialPortrait } from './EditorialPortrait';

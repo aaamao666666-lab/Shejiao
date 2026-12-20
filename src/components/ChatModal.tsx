@@ -31,13 +31,13 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { pickLang, translate, type Lang } from '../data/i18n';
+import { pickLang, translate, type Lang } from '../catalog/i18n';
 import {
   profileAbout,
   profileJob,
   profileTags,
   type CompanionProfile,
-} from '../data/profiles';
+} from '../catalog/profiles';
 import type {
   ActivityInviteData,
   ChatMessage,

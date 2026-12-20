@@ -7,14 +7,14 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
-import { translate, type Lang } from '../data/i18n';
+import { translate, type Lang } from '../catalog/i18n';
 import {
   PROFILES,
   profileJob,
   profileTags,
   scoreProfiles,
   type CompanionProfile,
-} from '../data/profiles';
+} from '../catalog/profiles';
 import { EditorialPortrait } from './EditorialPortrait';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';
 import { getWabotChatAttrs, useCompanionOverrides } from '../lib/companionOverrides';

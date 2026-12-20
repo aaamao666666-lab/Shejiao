@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Bookmark, Lock, MessageSquare, SlidersHorizontal, X } from 'lucide-react';
-import { translate, type Lang } from '../data/i18n';
+import { translate, type Lang } from '../catalog/i18n';
 import {
   FILTER_INTERESTS,
   PROFILES,
@@ -8,7 +8,7 @@ import {
   profileJob,
   profileTags,
   type CompanionProfile,
-} from '../data/profiles';
+} from '../catalog/profiles';
 import { EditorialPortrait } from './EditorialPortrait';
 import { getWabotChatAttrs, useCompanionOverrides } from '../lib/companionOverrides';
 

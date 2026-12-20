@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { CompanionProfile } from '../data/profiles';
+import type { CompanionProfile } from '../catalog/profiles';
 import type { CompanionOverridesMap } from '../types';
 
 let cachedOverrides: CompanionOverridesMap = {};

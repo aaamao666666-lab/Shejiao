@@ -14,8 +14,8 @@ import {
   Trophy,
   X,
 } from 'lucide-react';
-import { pickLang, translate, type Lang } from '../data/i18n';
-import { PROFILES, type CompanionProfile } from '../data/profiles';
+import { pickLang, translate, type Lang } from '../catalog/i18n';
+import { PROFILES, type CompanionProfile } from '../catalog/profiles';
 import { EditorialPortrait } from './EditorialPortrait';
 import { YouTubeLogo } from './BrandLogos';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';

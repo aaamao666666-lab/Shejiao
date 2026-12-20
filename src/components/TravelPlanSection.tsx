@@ -24,7 +24,7 @@ import {
   Utensils,
   X,
 } from 'lucide-react';
-import { translate, type Lang } from '../data/i18n';
+import { translate, type Lang } from '../catalog/i18n';
 import {
   CITY_OFFICIAL_HOTELS,
   CITY_OFFICIAL_RESTAURANTS,
@@ -39,7 +39,7 @@ import {
   getHotelsForCity,
   getRestaurantsForCity,
   type TravelCatalogItem,
-} from '../data/profiles';
+} from '../catalog/profiles';
 import type { CartOrderItem, SavedOrder } from '../types';
 import { EditorialPortrait } from './EditorialPortrait';
 import { PARTNER_BRAND_NAMES, TravelPartnerLogo } from './BrandLogos';

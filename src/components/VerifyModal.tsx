@@ -10,7 +10,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
-import { translate, type Lang } from '../data/i18n';
+import { translate, type Lang } from '../catalog/i18n';
 import type { VerificationStatus } from '../types';
 import { UrbanCompanionLogo } from './BrandLogos';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';

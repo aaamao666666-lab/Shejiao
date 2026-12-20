@@ -12,8 +12,8 @@ import {
   Tv,
   Users,
 } from 'lucide-react';
-import { translate, type Lang } from '../data/i18n';
-import { PROFILES, profileJob, type CompanionProfile } from '../data/profiles';
+import { translate, type Lang } from '../catalog/i18n';
+import { PROFILES, profileJob, type CompanionProfile } from '../catalog/profiles';
 import type { AppPage, EntertainmentTab } from '../types';
 import { EditorialPortrait } from './EditorialPortrait';
 import { YouTubeLogo } from './BrandLogos';

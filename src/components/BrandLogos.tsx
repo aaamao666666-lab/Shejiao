@@ -121,7 +121,7 @@ interface TravelPartnerLogoProps {
   className?: string;
 }
 
-import type { Lang } from '../data/i18n';
+import type { Lang } from '../catalog/i18n';
 
 export const PARTNER_BRAND_NAMES: Record<PartnerLogoKind, Record<Lang, string>> = {
   flight: {

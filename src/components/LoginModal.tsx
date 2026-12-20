@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, ExternalLink, Loader2, Mail, X } from 'lucide-react';
-import { pickLang, translate, type Lang } from '../data/i18n';
+import { pickLang, translate, type Lang } from '../catalog/i18n';
 import { TelegramLogo, UrbanCompanionLogo } from './BrandLogos';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';
 import { getOrCreateClientId } from '../lib/clientTelemetry';

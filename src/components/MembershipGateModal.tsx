@@ -16,8 +16,8 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { pickLang, type Lang } from '../data/i18n';
-import type { CompanionProfile } from '../data/profiles';
+import { pickLang, type Lang } from '../catalog/i18n';
+import type { CompanionProfile } from '../catalog/profiles';
 import { EditorialPortrait } from './EditorialPortrait';
 import { TelegramLogo, UrbanCompanionLogo } from './BrandLogos';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';

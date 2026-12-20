@@ -1,5 +1,5 @@
 import { ChevronDown } from 'lucide-react';
-import { translate, type Lang } from '../data/i18n';
+import { translate, type Lang } from '../catalog/i18n';
 
 interface GuaranteeSectionProps {
   lang: Lang;

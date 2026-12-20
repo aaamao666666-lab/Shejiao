@@ -16,8 +16,8 @@ import {
   Trash2,
   Volume2,
 } from 'lucide-react';
-import type { Lang } from '../data/i18n';
-import { PROFILES, type CompanionProfile } from '../data/profiles';
+import type { Lang } from '../catalog/i18n';
+import { PROFILES, type CompanionProfile } from '../catalog/profiles';
 import { EditorialPortrait } from './EditorialPortrait';
 import { YouTubeLogo } from './BrandLogos';
 

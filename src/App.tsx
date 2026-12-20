@@ -4,8 +4,8 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { isValidLang, pickLang, translate, type Lang } from './data/i18n';
-import { PROFILES, type CompanionProfile, type ProfileComment } from './data/profiles';
+import { isValidLang, pickLang, translate, type Lang } from './catalog/i18n';
+import { PROFILES, type CompanionProfile, type ProfileComment } from './catalog/profiles';
 import type { AppPage, ChatThread, EntertainmentTab, SavedOrder, VerificationStatus } from './types';
 import { refreshCompanionOverrides } from './lib/companionOverrides';
 import {

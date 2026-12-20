@@ -12,7 +12,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
-import { pickLang, translate, type Lang } from '../data/i18n';
+import { pickLang, translate, type Lang } from '../catalog/i18n';
 import {
   formatHourFloat,
   type HolographicWeatherState,

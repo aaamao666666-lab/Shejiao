@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Bookmark, Heart, MapPin, MessageSquare, X } from 'lucide-react';
-import { translate, type Lang } from '../data/i18n';
+import { translate, type Lang } from '../catalog/i18n';
 import {
   containsInappropriateLanguage,
   profileAbout,
@@ -8,7 +8,7 @@ import {
   profileTags,
   type CompanionProfile,
   type ProfileComment,
-} from '../data/profiles';
+} from '../catalog/profiles';
 import { EditorialPortrait } from './EditorialPortrait';
 import { InterestsDrawer } from './InterestsDrawer';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';

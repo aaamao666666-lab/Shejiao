@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Check, Copy, Lock, Send, ShieldCheck, Users } from 'lucide-react';
-import { translate, type Lang } from '../data/i18n';
-import { PROFILES, profileJob } from '../data/profiles';
+import { translate, type Lang } from '../catalog/i18n';
+import { PROFILES, profileJob } from '../catalog/profiles';
 import type { SavedOrder } from '../types';
 import { EditorialPortrait } from './EditorialPortrait';
 import { TelegramLogo } from './BrandLogos';

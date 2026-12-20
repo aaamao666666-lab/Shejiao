@@ -12,8 +12,8 @@ import {
   Wine,
   X,
 } from 'lucide-react';
-import { translate, type Lang } from '../data/i18n';
-import { profileJob, profileTags, type CompanionProfile } from '../data/profiles';
+import { translate, type Lang } from '../catalog/i18n';
+import { profileJob, profileTags, type CompanionProfile } from '../catalog/profiles';
 import { EditorialPortrait } from './EditorialPortrait';
 import { getWabotChatAttrs, useCompanionOverrides } from '../lib/companionOverrides';
 

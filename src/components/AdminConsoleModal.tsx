@@ -37,7 +37,7 @@ import {
   Webhook,
   X,
 } from 'lucide-react';
-import { SUPPORTED_LANGUAGES, pickLang, type Lang } from '../data/i18n';
+import { SUPPORTED_LANGUAGES, pickLang, type Lang } from '../catalog/i18n';
 import {
   PROFILES,
   TRAVEL_FLIGHTS,
@@ -47,7 +47,7 @@ import {
   getRestaurantsForCity,
   profileJob,
   type CompanionProfile,
-} from '../data/profiles';
+} from '../catalog/profiles';
 import type {
   AdminAnalyticsSummary,
   AdminUserRecord,

@@ -1,6 +1,6 @@
 import { Mic, Sprout } from 'lucide-react';
-import { pickLang, type Lang } from '../data/i18n';
-import type { CompanionProfile } from '../data/profiles';
+import { pickLang, type Lang } from '../catalog/i18n';
+import type { CompanionProfile } from '../catalog/profiles';
 import type { EntertainmentTab } from '../types';
 import type { HolographicWeatherState, WeatherCondition } from '../lib/weatherSystem';
 import { KtvLoungeModule } from './KtvLoungeModule';

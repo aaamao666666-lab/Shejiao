@@ -16,7 +16,7 @@ import {
   Utensils,
   X,
 } from 'lucide-react';
-import { translate, type Lang } from '../data/i18n';
+import { translate, type Lang } from '../catalog/i18n';
 import {
   TRAVEL_FLIGHTS,
   TRAVEL_FLOWERS,
@@ -26,7 +26,7 @@ import {
   getHotelsForCity,
   getRestaurantsForCity,
   type CompanionProfile,
-} from '../data/profiles';
+} from '../catalog/profiles';
 import type {
   SavedOrder,
   ShareOrderCategory,

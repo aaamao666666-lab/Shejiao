@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { CompanionProfile } from '../data/profiles';
+import type { CompanionProfile } from '../catalog/profiles';
 import { useCompanionOverrides } from '../lib/companionOverrides';
 
 interface EditorialPortraitProps {

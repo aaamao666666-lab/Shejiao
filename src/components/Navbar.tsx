@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Globe } from 'lucide-react';
-import { SUPPORTED_LANGUAGES, translate, type Lang } from '../data/i18n';
+import { SUPPORTED_LANGUAGES, translate, type Lang } from '../catalog/i18n';
 import type { AppPage, VerificationStatus } from '../types';
 import { TelegramLogo, UrbanCompanionLogo } from './BrandLogos';
 import { LuxuryChristmasTreeSvg } from './ChristmasOrnaments';
