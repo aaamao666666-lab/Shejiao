@@ -254,44 +254,250 @@ const audioAi = isRealEnvValue(process.env.GEMINI_API_KEY)
 
 const ttsAudioCache = new Map<string, { audioBase64: string; mimeType: string; durationSec: number }>();
 
-function buildExpressiveVoiceScript(rawText: string, lang: string): string {
-  const clean = rawText
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!clean) return '';
+type CompanionVoiceName =
+  | 'Sulafat'
+  | 'Vindemiatrix'
+  | 'Despina'
+  | 'Aoede'
+  | 'Leda'
+  | 'Kore'
+  | 'Zephyr';
 
-  // Add subtle natural breathing pauses and warm light chuckles for unhurried, cheerful chatting
-  let script = clean;
-  if (lang === 'zh') {
-    // Convert laughter cues into expressive vocal bursts while keeping natural flow
-    script = script
-      .replace(/哈哈[哈呀~～，,]*/g, '<laugh> ')
-      .replace(/呵呵[呵~～，,]*/g, '<laugh> ')
-      .replace(/嘻嘻[嘻~～，,]*/g, '<laugh> ');
-    // Insert gentle breathing pauses after major sentence endings so delivery is calm and unhurried
-    script = script.replace(/([。！？～])(?=[^\s$])/g, '$1 <breath> ');
-    // If no laugh marker present yet and tone is warm/friendly, add a subtle breath at natural comma
-    if (!script.includes('<breath>')) {
-      script = script.replace(/([，,])/, '$1 <breath> ');
-    }
-  } else {
-    script = script
-      .replace(/\b(haha|hehe)\b[!,.~]*/gi, '<laugh>')
-      .replace(/([.!?])(?=\s+\S)/g, '$1 <breath>');
-    if (!script.includes('<breath>')) {
-      script = script.replace(/(—|,)(?=\s+\S)/, '$1 <breath>');
-    }
-  }
-  return script;
+type DynamicVoiceCue =
+  | 'lip_smack'
+  | 'smiling'
+  | 'happy'
+  | 'casual'
+  | 'surprised'
+  | 'bored'
+  | 'sleepy'
+  | 'annoyed'
+  | 'cough'
+  | 'sip_water'
+  | 'eating'
+  | 'yawn';
+
+const VALID_VOICE_CUES = new Set<DynamicVoiceCue>([
+  'lip_smack',
+  'smiling',
+  'happy',
+  'casual',
+  'surprised',
+  'bored',
+  'sleepy',
+  'annoyed',
+  'cough',
+  'sip_water',
+  'eating',
+  'yawn',
+]);
+
+const VOICE_CUE_DIRECTIONS_ZH: Record<DynamicVoiceCue, string> = {
+  lip_smack: '开口前带一点真实的轻微吧唧嘴、抿嘴咂嘴感，像刚想好怎么说随口录的语音，咬字随意松弛',
+  smiling: '嘴角挂着自然淡笑随口聊，不刻意卖萌，声带放松带笑意',
+  happy: '真的挺开心，语调自然轻快上扬，顺带一声真实不造作的轻笑',
+  casual: '完全随和放松的熟人闲聊口吻，带日常轻度吞音和连读，发音不用标准',
+  surprised: '有点意外惊讶，开头轻微倒吸一口气或尾音自然挑高，像真没想到',
+  bored: '有点无聊百无聊赖，语速偏懒、尾音微微拖长，带一点轻轻叹气感',
+  sleepy: '明显有点犯困，嗓音压低发懒、略带鼻音与松软气声，像靠在沙发或床头录的',
+  annoyed: '带点真实的小生气或嗔怪吐槽，语调微硬略带轻哼，有小脾气但不浮夸',
+  cough: '开头或停顿处轻轻清一下嗓子、低声轻咳一下再接着自然往下说，声音带一点沙哑',
+  sip_water: '像刚喝完一口水、轻微吞咽停顿半秒后再开口，喉咙湿润放松、语速不急',
+  eating: '像嘴里刚咽下一口零食或边吃饭边随口回语音，咬字略微含糊不标准、充满真实生活感',
+  yawn: '边忍不住轻打哈欠边含糊说话，带着真实的倦意气声和拉长语调，完全日常随性',
+};
+
+const VOICE_CUE_DIRECTIONS_EN: Record<DynamicVoiceCue, string> = {
+  lip_smack: 'subtle natural lip smack / mouth click right before speaking, casual unpolished private voice note',
+  smiling: 'soft natural smile in her voice while speaking casually, never forced or overly sweet',
+  happy: 'genuinely upbeat and amused with a light natural chuckle',
+  casual: 'completely relaxed everyday conversational tone, casual unpolished articulation and slight slurring',
+  surprised: 'genuinely surprised with a quick soft gasp or lifted inflection',
+  bored: 'mildly bored, lazy drawl with a tiny casual sigh',
+  sleepy: 'drowsy, low soft vocal fry and sleepy relaxed breath like lying on the couch',
+  annoyed: 'mildly annoyed or playfully exasperated, slightly sharper candid tone with a soft huff',
+  cough: 'brief gentle throat-clear or soft dry cough before continuing casually, slightly husky',
+  sip_water: 'sounds like she just took a sip of water and swallowed briefly before speaking casually',
+  eating: 'casual slightly muffled articulation as if finishing a bite of food/snack while talking',
+  yawn: 'soft stifled yawn mid-phrase with drowsy airy voice, completely candid',
+};
+
+interface CompanionVoicePersona {
+  voice: CompanionVoiceName;
+  ageLabel: string;
+  personalityZh: string;
+  personalityEn: string;
+  voiceStyleZh: string;
+  voiceStyleEn: string;
 }
 
-function pickCompanionTtsVoice(profileId: string): string {
-  const voices = ['Kore', 'Zephyr'];
+const COMPANION_VOICE_PERSONAS: Record<string, CompanionVoicePersona> = {
+  p1: {
+    voice: 'Sulafat',
+    ageLabel: '38岁',
+    personalityZh: '38岁在美华人熟女，随和松弛、带点慵懒烟火气，说话直接自然不端着，有时犯懒、有时爱开玩笑，绝不客服腔。',
+    personalityEn: '38-year-old overseas Chinese woman — easygoing, slightly lazy warmth, candid everyday humor, never stiff or customer-service-like.',
+    voiceStyleZh: '38岁成熟华人女性用手机发私聊微信语音，中低声线温润带一点自然生活沙哑感，普通话带轻微海外日常随性感、发音不用太标准，拒绝播音腔与朗读感',
+    voiceStyleEn: '38-year-old mature Chinese woman recording a candid WeChat-style phone voice note — warm slightly lower mature timbre, natural everyday conversational cadence, unpolished pronunciation, never announcer-like',
+  },
+  p2: {
+    voice: 'Aoede',
+    ageLabel: '36岁',
+    personalityZh: '36岁爽朗爱笑的华人女性，性格外放随性、想到什么说什么，偶尔爱吐槽打趣、也会突然分享手头正在吃喝的小事。',
+    personalityEn: '36-year-old outgoing, witty Chinese woman — breezy, playful, spontaneous, occasionally teasing or mentioning what she is eating/drinking.',
+    voiceStyleZh: '36岁华人轻熟女日常私下发语音，声线自然清亮略带成熟厚度，说话随性带点南方松弛语感、发音不刻意咬字，像真朋友手机贴嘴边随口聊',
+    voiceStyleEn: '36-year-old Chinese woman sending a spontaneous voice note — natural mature warmth, casual slightly southern-Chinese conversational rhythm, unpolished and lively',
+  },
+  p3: {
+    voice: 'Vindemiatrix',
+    ageLabel: '40岁',
+    personalityZh: '40岁沉稳真实的华人熟女，话不多但句句走心，偶尔工作完犯困或叹气，语气平实舒服，不爱说客套废话。',
+    personalityEn: '40-year-old grounded, understated Chinese woman — concise, sincere, occasionally tired after work, zero small-talk clichés.',
+    voiceStyleZh: '40岁成熟华人女性低声发私人语音，声音偏低柔和有阅历感，语速不紧不慢、带着真实生活里的轻喘和松弛口音，咬字自然随性不播音',
+    voiceStyleEn: '40-year-old mature Chinese woman speaking softly on her phone — low velvety lived-in timbre, unhurried candid phrasing, realistic everyday pronunciation',
+  },
+  p4: {
+    voice: 'Despina',
+    ageLabel: '35岁',
+    personalityZh: '35岁精明灵动的都会华人女性，嘴快有主见、偶尔带点小脾气和娇嗔，对感兴趣的话题很惊讶兴奋，无聊时也会直说。',
+    personalityEn: '35-year-old sharp, expressive urban Chinese woman — quick-witted, candidly opinionated, playful attitude when annoyed or amused.',
+    voiceStyleZh: '35岁都会华人轻熟女随口录微信语音，声音干脆自然带一点成熟质感，情绪变化鲜明真实，吞音连读自然、绝不字正腔圆',
+    voiceStyleEn: '35-year-old urban Chinese woman sending an expressive phone voice note — crisp yet mature feminine tone, candid emotional shifts, natural unpolished flow',
+  },
+  p5: {
+    voice: 'Leda',
+    ageLabel: '37岁',
+    personalityZh: '37岁爱生活爱美食的华人女性，说话很接地气，常在喝水、吃点心或逛完街歇脚时顺手回消息，口吻亲近松弛。',
+    personalityEn: '37-year-old down-to-earth food-loving Chinese woman — cozy, candid, often replying while sipping tea or snacking.',
+    voiceStyleZh: '37岁华人熟女居家放松时录的手机语音，嗓音柔和带一点生活气息，发音随性自然不用标准，带轻微口语拖音与真实停顿',
+    voiceStyleEn: '37-year-old Chinese woman chatting casually from home — warm unguarded everyday voice, relaxed non-standard articulation, natural pauses',
+  },
+  p6: {
+    voice: 'Kore',
+    ageLabel: '39岁',
+    personalityZh: '39岁大方直爽的华人熟女，情绪外露爱笑也爱调侃，遇到好笑的事会直接笑出声，累了也会直呼困了。',
+    personalityEn: '39-year-old warm, candid, outspoken Chinese woman — laughs openly, teases easily, and says honestly when she is sleepy or bored.',
+    voiceStyleZh: '39岁成熟华人女性日常语音聊天，声线饱满有温度且略带成熟磁性，说话自然带情绪起伏、发音随和生活化，绝无客服或AI腔',
+    voiceStyleEn: '39-year-old warm Chinese woman sending a candid voice message — rich mature tone, expressive real-world intonation, casual relaxed speech',
+  },
+  p7: {
+    voice: 'Vindemiatrix',
+    ageLabel: '40岁',
+    personalityZh: '40岁细腻敏感又带点慵懒感的华人熟女，语调柔和慢热，喜欢用短句自然接话，偶尔清嗓或喝口水再慢悠悠回应。',
+    personalityEn: '40-year-old tender, slightly languid Chinese woman — soft short replies, unhurried, candidly intimate.',
+    voiceStyleZh: '40岁成熟华人女性夜晚贴近手机轻声录语音，嗓音温润微哑、带着松弛气息，发音自然随口、不刻意工整',
+    voiceStyleEn: '40-year-old Chinese woman speaking quietly late in the evening — slightly husky warm timbre, relaxed imperfect conversational flow',
+  },
+  p8: {
+    voice: 'Zephyr',
+    ageLabel: '35岁',
+    personalityZh: '35岁随性爱犯困的小女人性格，平时爱赖床刷手机，说话短促俏皮、有时无聊叹气、有时突然开心接梗。',
+    personalityEn: '35-year-old candid, slightly sleepy playful Chinese woman — short spontaneous remarks, moody in a cute real way.',
+    voiceStyleZh: '35岁华人轻熟女窝在沙发里发微信语音，声音轻软带点成熟女人味与懒散感，日常口语连读吞音自然，绝不播音腔',
+    voiceStyleEn: '35-year-old Chinese woman lounging on her couch recording a voice note — soft mature-feminine casual tone, relaxed lazy phrasing',
+  },
+  p9: {
+    voice: 'Sulafat',
+    ageLabel: '38岁',
+    personalityZh: '38岁佛系慢半拍的华人女性，聊天特别像老朋友随口唠嗑，不装淑女、不讲大道理，偶尔吐槽天气或肚子饿。',
+    personalityEn: '38-year-old chill, unhurried Chinese woman — chats like an old friend, candid, zero pretension.',
+    voiceStyleZh: '38岁华人熟女随口录的日常语音，声音松弛低暖、语调平实带一点生活慵懒感，发音接地气不刻意标准',
+    voiceStyleEn: '38-year-old chill Chinese woman chatting like an old friend — warm lower casual register, effortless unpolished speech',
+  },
+  p10: {
+    voice: 'Despina',
+    ageLabel: '39岁',
+    personalityZh: '39岁实在干练又带幽默感的华人熟女，说话利落带笑、不啰嗦，心情好时很随和，对方敷衍时也会佯装生气怼一句。',
+    personalityEn: '39-year-old pragmatic, witty Chinese woman — concise, warm, playfully sharp if teased.',
+    voiceStyleZh: '39岁成熟华人女性自然口语语音，声音稳重亲切不僵硬，语速随情绪变化、咬字日常化不播音',
+    voiceStyleEn: '39-year-old grounded witty Chinese woman — natural steady mature tone, authentic conversational rhythm, never robotic',
+  },
+  p11: {
+    voice: 'Kore',
+    ageLabel: '40岁',
+    personalityZh: '40岁有气场又接地气的成熟华人女性，说话精炼有韵味，带点过来人的松弛感，偶尔轻笑或轻轻叹气很有真实感。',
+    personalityEn: '40-year-old charismatic yet down-to-earth Chinese woman — concise, poised, subtly teasing with authentic ease.',
+    voiceStyleZh: '40岁成熟华人女性低缓自然的私人语音，声音醇厚带轻微沙哑质感，日常口音放松不刻意标准，充满真实人味',
+    voiceStyleEn: '40-year-old poised down-to-earth Chinese woman — rich slightly husky mature tone, unhurried everyday phone-mic realism',
+  },
+};
+
+function getCompanionVoicePersona(profileId: string): CompanionVoicePersona {
+  if (COMPANION_VOICE_PERSONAS[profileId]) {
+    return COMPANION_VOICE_PERSONAS[profileId];
+  }
+  const keys = Object.keys(COMPANION_VOICE_PERSONAS);
   let hash = 0;
   for (let i = 0; i < profileId.length; i += 1) {
     hash = (hash * 31 + profileId.charCodeAt(i)) >>> 0;
   }
-  return voices[hash % voices.length];
+  return COMPANION_VOICE_PERSONAS[keys[hash % keys.length]];
+}
+
+function normalizeVoiceCue(raw: unknown): DynamicVoiceCue {
+  if (typeof raw === 'string' && VALID_VOICE_CUES.has(raw as DynamicVoiceCue)) {
+    return raw as DynamicVoiceCue;
+  }
+  return 'casual';
+}
+
+function buildExpressiveVoiceScript(
+  rawText: string,
+  lang: string,
+  mouthCue: DynamicVoiceCue = 'casual'
+): string {
+  const clean = rawText.replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+
+  // Keep vocal bursts sparse and context-authentic (never spam <breath> on every comma!)
+  let script = clean;
+  if (lang === 'zh') {
+    script = script
+      .replace(/哈哈[哈呀啊~～，,]*/g, '<laugh> ')
+      .replace(/呵呵[呵~～，,]*/g, '<laugh> ')
+      .replace(/嘻嘻[嘻~～，,]*/g, '<laugh> ')
+      .replace(/噗嗤?[，,、~～]*/g, '<laugh> ')
+      .replace(/……+|\.{3,}/g, '…… <breath> ');
+
+    // Only one gentle mid-message breath between major sentences if long enough
+    let sentBreaks = 0;
+    script = script.replace(/([。！？])(?=[^\s$])/g, (m) => {
+      sentBreaks += 1;
+      return sentBreaks <= 1 ? `${m} <breath> ` : `${m} `;
+    });
+  } else {
+    script = script
+      .replace(/\b(haha|hehe|hahaha)\b[!,.~]*/gi, '<laugh>')
+      .replace(/\.{3,}|…+/g, '... <breath> ');
+
+    let sentBreaks = 0;
+    script = script.replace(/([.!?])(?=\s+\S)/g, (m) => {
+      sentBreaks += 1;
+      return sentBreaks <= 1 ? `${m} <breath>` : m;
+    });
+  }
+
+  // Add subtle opening vocal texture matching the actual real-life cue
+  if (mouthCue === 'surprised' && !script.includes('<gasp>')) {
+    script = `<gasp> ${script}`;
+  } else if (mouthCue === 'happy' && !script.includes('<laugh>')) {
+    script = `<laugh> ${script}`;
+  } else if (
+    (mouthCue === 'yawn' ||
+      mouthCue === 'sleepy' ||
+      mouthCue === 'bored' ||
+      mouthCue === 'sip_water' ||
+      mouthCue === 'cough') &&
+    !script.startsWith('<breath>')
+  ) {
+    script = `<breath> ${script}`;
+  }
+
+  return script.replace(/(<breath>\s*){2,}/g, '<breath> ').trim();
+}
+
+function buildLitePausedText(rawText: string): string {
+  return rawText.replace(/\s+/g, ' ').trim();
 }
 
 function langToTtsLocale(lang: string): string {
@@ -2921,6 +3127,7 @@ async function startServer() {
       lang?: string;
       replyMode?: 'voice' | 'text';
       isFinalVoice?: boolean;
+      shouldInviteContact?: boolean;
       history?: Array<{ sender?: string; text?: string }>;
       customEndpoint?: string;
       customKey?: string;
@@ -2928,7 +3135,7 @@ async function startServer() {
 
     const profileId = cleanStr(body.profileId, 32, 'p1');
     const profileName = cleanStr(body.profileName, 60, 'Serena');
-    const profileAge = Number.isFinite(Number(body.profileAge)) ? Number(body.profileAge) : 32;
+    const profileAge = Number.isFinite(Number(body.profileAge)) ? Number(body.profileAge) : 37;
     const profileJobTitle = cleanStr(body.profileJob, 100, 'Consultant');
     const profileCity = cleanStr(body.profileCity, 80, 'New York, NY');
     const profileBio = cleanStr(body.profileAbout, 360);
@@ -2938,6 +3145,7 @@ async function startServer() {
     const lang = cleanStr(body.lang, 8, 'zh');
     const replyMode = body.replyMode === 'voice' ? 'voice' : 'text';
     const isFinalVoice = Boolean(body.isFinalVoice);
+    const shouldInviteContact = Boolean(body.shouldInviteContact);
 
     let userMessage = cleanStr(body.message, 600);
     let userTranscript = '';
@@ -3068,30 +3276,46 @@ async function startServer() {
           .map((h) => `${h.sender === 'user' ? 'User' : profileName}: ${h.text}`)
           .join('\n');
 
-        const voiceInstruction =
+        const persona = getCompanionVoicePersona(profileId);
+        const personaDesc = lang === 'zh' ? persona.personalityZh : persona.personalityEn;
+        const recentBotLines = cleanHistory
+          .filter((h) => h.sender === 'bot')
+          .slice(-4)
+          .map((h) => h.text.slice(0, 12));
+
+        const lengthAndToneRule =
           replyMode === 'voice'
-            ? `This reply will be spoken aloud as a casual voice bar. Keep it 1-2 short natural sentences (around 22-48 Chinese characters or 18-35 words), calm, smiling, unhurried, with natural conversational warmth and light punctuation pauses (e.g. "哈哈", "……", commas).${
+            ? `This will be spoken aloud as a candid WeChat voice note by a 35-40yo mature Chinese woman. Keep it SHORT and spontaneous (8-32 Chinese characters or 7-24 English words — NEVER a long monologue!). Vary your opening style every turn; NEVER start with "嗯", "嗯……", "嗯嗯", "其实呢", or repetitive greetings.${
                 isFinalVoice
-                  ? ' At the very end, naturally mention that you will be in a quieter spot shortly and suggest continuing by text chat afterwards.'
+                  ? ' Naturally mention near the end that it is easier to text next or switch to private contact.'
                   : ''
               }`
-            : 'Keep it concise, natural, 1-2 sentences like a real relaxed WeChat/WhatsApp reply from an educated warm friend.';
+            : 'Write a short, candid WeChat-style text message (5-26 Chinese characters or 5-20 English words). Vary your phrasing and opening every turn — NEVER start with "嗯", "嗯……", "其实呢", or polite customer-service templates.';
+
+        const contactRule = shouldInviteContact
+          ? ' Also casually and naturally suggest adding each other on private contact / Telegram (e.g. because this app delays notifications or you rarely check here) — keep it breezy, never pushy or robotic.'
+          : '';
 
         const systemInstruction = [
-          `You are ${profileName}, age ${profileAge}, a warm, cultured, relaxed ${profileJobTitle} living in ${profileCity}.`,
+          `You are ${profileName}, a ${persona.ageLabel} (${profileAge}) overseas Chinese woman working as ${profileJobTitle} in ${profileCity}.`,
+          `Personality & vibe: ${personaDesc}`,
           profileTagList.length ? `Interests: ${profileTagList.join(', ')}.` : '',
           profileBio ? `About you: ${profileBio}` : '',
           `Always reply in ${langLabel}.`,
-          'Directly answer and engage with what the user JUST asked or said — never change the subject randomly and never sound robotic or formal.',
-          voiceInstruction,
-          'Do not mention being an AI or assistant. Output ONLY your reply text.',
+          'Directly react to what the user JUST said like a real 35-40yo Chinese woman chatting on her phone — authentic, slightly imperfect everyday speech, real moods (casual, smiling, happy, surprised, bored, sleepy, lightly annoyed, or in the middle of sipping water / snacking / clearing throat / yawning when it fits the conversation naturally).',
+          recentBotLines.length
+            ? `Avoid repeating these recent openings/patterns: ${recentBotLines.join(' | ')}.`
+            : '',
+          lengthAndToneRule,
+          contactRule,
+          'Never mention being an AI or assistant. Output ONLY valid compact JSON with keys: "reply" (string, spoken/chat text only, no stage directions in brackets), "mood" (one word mood), and "mouthCue" (strictly one of: lip_smack, smiling, happy, casual, surprised, bored, sleepy, annoyed, cough, sip_water, eating, yawn — chosen strictly to match the reply emotion and real-life moment).',
         ]
           .filter(Boolean)
           .join(' ');
 
         const promptInput = historyTranscript
-          ? `Recent conversation:\n${historyTranscript}\n\nUser's latest message: ${userMessage}\n\nReply naturally as ${profileName}:`
-          : `User's message: ${userMessage}\n\nReply naturally as ${profileName}:`;
+          ? `Recent conversation:\n${historyTranscript}\n\nUser's latest message: ${userMessage}\n\nRespond as ${profileName} in JSON:`
+          : `User's message: ${userMessage}\n\nRespond as ${profileName} in JSON:`;
 
         const interaction = await ai.interactions.create({
           model: 'gemini-helium',
@@ -3101,10 +3325,48 @@ async function startServer() {
           store: false,
         });
 
-        const text = (interaction.output_text || '').trim().replace(/^["“]|["”]$/g, '');
-        if (text) {
+        const rawOut = (interaction.output_text || '').trim();
+        let replyText = '';
+        let mood = 'casual';
+        let mouthCue: DynamicVoiceCue = 'casual';
+
+        try {
+          const jsonMatch = rawOut.match(/\{[\s\S]*\}/);
+          if (jsonMatch) {
+            const parsed = JSON.parse(jsonMatch[0]) as {
+              reply?: string;
+              mood?: string;
+              mouthCue?: string;
+            };
+            if (typeof parsed.reply === 'string') {
+              replyText = parsed.reply.trim().replace(/^["“]|["”]$/g, '');
+            }
+            if (typeof parsed.mood === 'string' && parsed.mood.trim()) {
+              mood = parsed.mood.trim().slice(0, 24);
+            }
+            mouthCue = normalizeVoiceCue(parsed.mouthCue);
+          }
+        } catch {
+          // fall back to plain text below
+        }
+
+        if (!replyText && rawOut) {
+          replyText = rawOut
+            .replace(/^```(?:json)?\s*|\s*```$/gi, '')
+            .replace(/^["“]|["”]$/g, '')
+            .trim();
+        }
+
+        // Strip accidental robotic "嗯……" prefix if the model still slipped it in
+        if (lang === 'zh' && /^嗯[嗯\.…，,、\s]+/.test(replyText)) {
+          replyText = replyText.replace(/^嗯[嗯\.…，,、\s]+/, '').trim();
+        }
+
+        if (replyText) {
           res.json({
-            reply: text,
+            reply: replyText,
+            mood,
+            mouthCue,
             source: 'gemini_chat',
             userTranscript,
           });
@@ -3121,22 +3383,28 @@ async function startServer() {
 
     res.json({
       reply: '',
+      mood: 'casual',
+      mouthCue: 'casual',
       source: 'local_fallback',
       userTranscript,
     });
   });
 
-  // Expressive conversational companion voice synthesis (warm, unhurried, paused, smiling & light laughter)
+  // Authentic 35-40yo mature Chinese woman conversational voice synthesis with dynamic real-life mouth & emotion cues
   app.post('/api/companion-tts', async (req, res) => {
     const body = (req.body ?? {}) as {
       text?: string;
       lang?: string;
       profileId?: string;
       profileName?: string;
+      mood?: string;
+      mouthCue?: string;
     };
     const rawText = typeof body.text === 'string' ? body.text.trim().slice(0, 320) : '';
     const lang = typeof body.lang === 'string' ? body.lang : 'zh';
     const profileId = typeof body.profileId === 'string' ? body.profileId : 'default';
+    const mouthCue = normalizeVoiceCue(body.mouthCue);
+    const mood = typeof body.mood === 'string' ? body.mood.trim().slice(0, 32) : '';
 
     if (!rawText) {
       res.status(400).json({ error: 'Text is required for TTS.' });
@@ -3148,20 +3416,25 @@ async function startServer() {
       return;
     }
 
-    const cacheKey = `${profileId}:${lang}:${rawText}`;
+    const cacheKey = `v3:${profileId}:${lang}:${mouthCue}:${mood}:${rawText}`;
     const cached = ttsAudioCache.get(cacheKey);
     if (cached) {
       res.json(cached);
       return;
     }
 
-    const voice = pickCompanionTtsVoice(profileId);
+    const persona = getCompanionVoicePersona(profileId);
+    const voice = persona.voice;
     const locale = langToTtsLocale(lang);
-    const expressiveScript = buildExpressiveVoiceScript(rawText, lang);
+    const expressiveScript = buildExpressiveVoiceScript(rawText, lang, mouthCue);
+    const liteScript = buildLitePausedText(rawText);
+    const cueDirection =
+      lang === 'zh' ? VOICE_CUE_DIRECTIONS_ZH[mouthCue] : VOICE_CUE_DIRECTIONS_EN[mouthCue];
+    const baseStyle = lang === 'zh' ? persona.voiceStyleZh : persona.voiceStyleEn;
     const styleDirective =
       lang === 'zh'
-        ? '温柔自然、轻松愉快的年轻女性日常微信语音聊天，语速舒缓平稳，句间有自然的轻停顿与呼吸感，声音里带着淡淡的笑意和亲切情绪，有说有笑，真实不机械，切忌播音腔或赶时间。'
-        : 'Warm, relaxed, genuine young woman sending a casual voice note to a close friend — unhurried conversational pace, soft natural pauses between thoughts, gentle smile in her voice, light affectionate chuckle, expressive and authentic.';
+        ? `${baseStyle}。本句此刻真实状态：${cueDirection}${mood ? `（情绪：${mood}）` : ''}。手机近距离收音感，像普通真人随手按住说话，语速自然有变化、不要端着读稿。`
+        : `${baseStyle}. Current live vocal delivery: ${cueDirection}${mood ? ` (mood: ${mood})` : ''}. Intimate phone-mic realism, candid unscripted everyday speech, never studio-polished.`;
 
     let audioBase64 = '';
     let mimeType = 'audio/wav';
@@ -3209,7 +3482,7 @@ async function startServer() {
           input: [
             {
               type: 'text',
-              text: rawText,
+              text: liteScript || rawText,
               annotations: [
                 {
                   type: 'speech_metadata',

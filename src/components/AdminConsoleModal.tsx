@@ -2621,6 +2621,8 @@ export function AdminConsoleModal({
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                       <input
                         type="url"
+                        autoComplete="off"
+                        name="external_chat_endpoint_url"
                         value={botEndpoint}
                         onChange={(e) => setBotEndpoint(e.target.value)}
                         placeholder={
@@ -2632,6 +2634,8 @@ export function AdminConsoleModal({
                       />
                       <input
                         type="password"
+                        autoComplete="new-password"
+                        name="external_chat_api_token"
                         value={botApiKey}
                         onChange={(e) => setBotApiKey(e.target.value)}
                         placeholder={
@@ -2645,6 +2649,8 @@ export function AdminConsoleModal({
                       />
                       <input
                         type="text"
+                        autoComplete="off"
+                        name="external_chat_model"
                         value={botModel}
                         onChange={(e) => setBotModel(e.target.value)}
                         placeholder={isZh ? '模型名（选填）' : 'Model (optional)'}
@@ -2668,10 +2674,10 @@ export function AdminConsoleModal({
                             {isZh ? `上次连接异常：${botLastError}` : `Last error: ${botLastError}`}
                           </span>
                         ) : (
-                          <span className="text-[#6B655D]">
+                          <span className="text-[#047857] font-medium">
                             {isZh
-                              ? '当前状态：若暂未填入您的网站地址，系统将自动使用上下文精准回复（不会牛头不对马嘴）。'
-                              : 'If empty, built-in context-aware AI replies are active.'}
+                              ? '当前已自动启用：本站内置人物性格 + 慢速真人情绪语音引擎（无需填写外站即可直接对话）。'
+                              : 'Active: Built-in persona chat & natural emotional voice engine (no external site needed).'}
                           </span>
                         )}
                       </div>

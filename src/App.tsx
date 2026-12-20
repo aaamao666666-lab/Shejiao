@@ -706,15 +706,27 @@ export default function App() {
     [verifiedAt]
   );
 
+  const isAdminApproved = isCertifiedMember || verificationStatus === 'approved';
+
   const openChatForProfile = (profile: CompanionProfile) => {
-    setExclusiveCompanionId(profile.id);
+    if (!isAdminApproved && exclusiveCompanionId && exclusiveCompanionId !== profile.id) {
+      setExclusiveConflictProfile(profile);
+      return;
+    }
+    if (!exclusiveCompanionId || isAdminApproved) {
+      setExclusiveCompanionId(profile.id);
+    }
     setFloatingAlert(null);
     setUnreadCount(0);
     setChatProfile(profile);
   };
 
   const handleRequestChat = (profile: CompanionProfile) => {
-    if (exclusiveCompanionId && exclusiveCompanionId !== profile.id) {
+    if (!isAdminApproved && exclusiveCompanionId && exclusiveCompanionId !== profile.id) {
+      setExclusiveConflictProfile(profile);
+      return;
+    }
+    if (exclusiveHardLocked && exclusiveCompanionId && exclusiveCompanionId !== profile.id) {
       setExclusiveConflictProfile(profile);
       return;
     }
@@ -722,7 +734,7 @@ export default function App() {
   };
 
   const handleSwitchExclusive = (nextProfile: CompanionProfile) => {
-    if (exclusiveHardLocked) return;
+    if (exclusiveHardLocked || !isAdminApproved) return;
     setChatThreads({});
     setExclusiveCompanionId(nextProfile.id);
     setExclusiveConflictProfile(null);
@@ -1440,7 +1452,8 @@ export default function App() {
         lang={lang}
         lockedProfile={lockedProfile}
         attemptedProfile={exclusiveConflictProfile}
-        hardLocked={exclusiveHardLocked}
+        hardLocked={exclusiveHardLocked || !isAdminApproved}
+        pendingAdminApproval={!isAdminApproved}
         onClose={() => setExclusiveConflictProfile(null)}
         onContinueLocked={(profile) => {
           setExclusiveConflictProfile(null);

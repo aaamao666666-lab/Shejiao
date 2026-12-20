@@ -1,5 +1,5 @@
 import { Lock, MessageSquare, ShieldAlert, X } from 'lucide-react';
-import { translate, type Lang } from '../data/i18n';
+import { pickLang, translate, type Lang } from '../data/i18n';
 import { profileJob, type CompanionProfile } from '../data/profiles';
 import { EditorialPortrait } from './EditorialPortrait';
 import { TelegramLogo } from './BrandLogos';
@@ -10,6 +10,7 @@ interface ExclusiveLockModalProps {
   lockedProfile: CompanionProfile | null;
   attemptedProfile: CompanionProfile | null;
   hardLocked: boolean;
+  pendingAdminApproval?: boolean;
   onClose: () => void;
   onContinueLocked: (profile: CompanionProfile) => void;
   onSwitchExclusive: (nextProfile: CompanionProfile) => void;
@@ -22,6 +23,7 @@ export function ExclusiveLockModal({
   lockedProfile,
   attemptedProfile,
   hardLocked,
+  pendingAdminApproval = false,
   onClose,
   onContinueLocked,
   onSwitchExclusive,
@@ -115,11 +117,21 @@ export function ExclusiveLockModal({
           </a>
         </div>
 
-        {/* Either Hard-Locked Notice (after booking/Telegram unlock) or Explicit Clear-and-Switch */}
-        {hardLocked ? (
+        {/* Either Hard-Locked Notice (pending admin approval or post-booking) or Explicit Clear-and-Switch */}
+        {hardLocked || pendingAdminApproval ? (
           <div className="p-3.5 rounded-xl bg-[#F8F7F4] border border-[#E6E1D8] flex items-start gap-2 text-[12px] leading-relaxed text-[#4D4943]">
             <ShieldAlert className="w-4 h-4 text-[#8A7452] shrink-0 mt-0.5" />
-            <span>{t('excl.lockedHardNote', { name: lockedProfile.firstName })}</span>
+            <span>
+              {pendingAdminApproval
+                ? pickLang(lang, {
+                    zh: `您的首次认证尚未通过后台审核，后台同意前仅限与当前 1 位对象（${lockedProfile.firstName}）聊天，无法切换其他对象。`,
+                    en: `Your first-time verification has not been approved by admin yet. Until approved, you can only chat with 1 companion (${lockedProfile.firstName}).`,
+                    ko: `최초 인증이 아직 관리자 승인을 받지 않았습니다. 승인 전까지는 현재 1명(${lockedProfile.firstName})과만 대화할 수 있습니다.`,
+                    ja: `初回認証がまだ管理者により承認されていません。承認されるまでは現在の1名（${lockedProfile.firstName}）とのみチャット可能です。`,
+                    fr: `Votre première vérification n’a pas encore été approuvée par l’administrateur. Avant approbation, vous ne pouvez discuter qu’avec 1 seule personne (${lockedProfile.firstName}).`,
+                  })
+                : t('excl.lockedHardNote', { name: lockedProfile.firstName })}
+            </span>
           </div>
         ) : (
           <div className="pt-2 border-t border-[#EFECE6] space-y-1.5 text-center">

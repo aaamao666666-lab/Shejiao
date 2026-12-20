@@ -121,6 +121,8 @@ export interface VoiceMessageData {
   audioUrl?: string;
   waveform: number[];
   transcript?: string;
+  mood?: string;
+  mouthCue?: string;
 }
 
 export interface ActivityInviteData {
