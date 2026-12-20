@@ -713,7 +713,12 @@ function parseModelJson(raw: string): {
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '10mb' }));
+
+  app.get('/api/health', (_req, res) => {
+    res.status(200).json({ ok: true, uptime: Math.round(process.uptime()) });
+  });
 
   app.post('/api/travel-search', async (req, res) => {
     const body = (req.body ?? {}) as SearchRequestBody;
@@ -1143,7 +1148,8 @@ async function startServer() {
     botConfig: StoredBotConfig;
   }
 
-  const DATA_DIR = path.resolve(__dirname, 'data');
+  const customDataDir = (process.env.DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || '').trim();
+  const DATA_DIR = customDataDir ? path.resolve(customDataDir) : path.resolve(__dirname, 'data');
   const UPLOADS_DIR = path.resolve(DATA_DIR, 'uploads');
   const STORE_PATH = path.resolve(DATA_DIR, 'concierge-store.json');
 
