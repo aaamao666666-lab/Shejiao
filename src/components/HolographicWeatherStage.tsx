@@ -399,9 +399,6 @@ export function HolographicWeatherStage({
   onOpenAdvisor,
 }: HolographicWeatherStageProps) {
   const [panelOpen, setPanelOpen] = useState(false);
-  const [isScrolling, setIsScrolling] = useState(false);
-  const [isHovered, setIsHovered] = useState(false);
-  const [isDraggingDock, setIsDraggingDock] = useState(false);
   const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
   const [viewportH, setViewportH] = useState<number>(() =>
     typeof window !== 'undefined' ? window.innerHeight : 800
@@ -430,7 +427,6 @@ export function HolographicWeatherStage({
 
   const panelRef = useRef<HTMLDivElement | null>(null);
   const dockRef = useRef<HTMLDivElement | null>(null);
-  const scrollIdleTimerRef = useRef<number | null>(null);
   const dragPosRef = useRef<{ x: number; y: number } | null>(null);
   const dragStateRef = useRef<{
     active: boolean;
@@ -443,32 +439,6 @@ export function HolographicWeatherStage({
 
   const isZh = lang === 'zh';
   const t = (k: string) => translate(lang, k);
-  const isDockExpanded = isScrolling || isHovered || isDraggingDock || panelOpen;
-
-  // Slide out smoothly while scrolling; retract flush against screen edge when stopped
-  useEffect(() => {
-    const handleScrollActivity = () => {
-      setIsScrolling(true);
-      if (scrollIdleTimerRef.current) {
-        window.clearTimeout(scrollIdleTimerRef.current);
-      }
-      scrollIdleTimerRef.current = window.setTimeout(() => {
-        setIsScrolling(false);
-      }, 1050);
-    };
-
-    window.addEventListener('scroll', handleScrollActivity, { passive: true });
-    window.addEventListener('wheel', handleScrollActivity, { passive: true });
-    window.addEventListener('touchmove', handleScrollActivity, { passive: true });
-    return () => {
-      window.removeEventListener('scroll', handleScrollActivity);
-      window.removeEventListener('wheel', handleScrollActivity);
-      window.removeEventListener('touchmove', handleScrollActivity);
-      if (scrollIdleTimerRef.current) {
-        window.clearTimeout(scrollIdleTimerRef.current);
-      }
-    };
-  }, []);
 
   useEffect(() => {
     const onResize = () => {
@@ -504,7 +474,6 @@ export function HolographicWeatherStage({
 
   const handleDockPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    setIsDraggingDock(true);
     dragStateRef.current = {
       active: true,
       moved: false,
@@ -513,7 +482,6 @@ export function HolographicWeatherStage({
       origLeft: rect.left,
       origTop: rect.top,
     };
-    e.currentTarget.setPointerCapture(e.pointerId);
   };
 
   const handleDockPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -521,11 +489,16 @@ export function HolographicWeatherStage({
     if (!st.active) return;
     const dx = e.clientX - st.startX;
     const dy = e.clientY - st.startY;
-    if (!st.moved && Math.hypot(dx, dy) > 6) {
+    if (!st.moved && Math.hypot(dx, dy) > 8) {
       st.moved = true;
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
     }
     if (!st.moved) return;
-    const w = e.currentTarget.offsetWidth || 44;
+    const w = e.currentTarget.offsetWidth || 40;
     const h = e.currentTarget.offsetHeight || 64;
     const maxX = Math.max(0, window.innerWidth - w);
     const minY = 82;
@@ -542,7 +515,6 @@ export function HolographicWeatherStage({
     const st = dragStateRef.current;
     if (!st.active) return;
     st.active = false;
-    setIsDraggingDock(false);
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
@@ -1120,105 +1092,62 @@ export function HolographicWeatherStage({
         </div>
       )}
 
-      {/* 4. UNIFIED iPhone-Style Magnetic Edge Dock (Weather + Private Advisor Combined) */}
+      {/* 4. Compact Flush Edge Dock (Always stays small; only opens Weather / Advisor on click) */}
       <div
         ref={dockRef}
-        onMouseEnter={() => setIsHovered(true)}
-        onMouseLeave={() => setIsHovered(false)}
         onPointerDown={handleDockPointerDown}
         onPointerMove={handleDockPointerMove}
         onPointerUp={handleDockPointerEnd}
         onPointerCancel={handleDockPointerEnd}
         style={dockStyle}
-        className={`fixed z-40 ${dockBgClass} backdrop-blur-2xl text-white touch-none select-none cursor-grab active:cursor-grabbing overflow-hidden shadow-[0_10px_30px_rgba(6,15,26,0.28)] ${
+        className={`fixed z-40 ${dockBgClass} backdrop-blur-2xl text-white touch-none select-none cursor-grab active:cursor-grabbing overflow-hidden shadow-[0_10px_28px_rgba(6,15,26,0.28)] ${
           dragPos ? '' : 'transition-all duration-300 ease-out'
         } ${dockCornerClass} ${
-          isDockExpanded ? 'opacity-100' : 'opacity-78 hover:opacity-100'
+          panelOpen ? 'opacity-100' : 'opacity-82 hover:opacity-100'
         }`}
       >
-        {isDockExpanded ? (
-          /* Expanded Horizontal Dual-Action Apple Glass Capsule */
-          <div className="h-10.5 px-2.5 flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                if (dragStateRef.current.moved) {
-                  dragStateRef.current.moved = false;
-                  return;
-                }
-                setPanelOpen((v) => !v);
-              }}
-              aria-expanded={panelOpen}
-              title={isZh ? '切换天气特效与圣诞氛围' : 'Weather & Atmosphere'}
-              className="h-8 px-2 rounded-xl hover:bg-white/12 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <WeatherGlyph className={`w-3.5 h-3.5 shrink-0 ${glyphAccentClass}`} />
-              <span className="font-mono-tabular text-[11.5px] font-semibold text-white">
-                {weather.tempC}°
-              </span>
-              <span className="text-[11.5px] text-white/82 font-medium">{phaseLabel}</span>
-            </button>
+        <div className="w-9.5 py-1.5 flex flex-col items-center justify-center gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              if (dragStateRef.current.moved) {
+                dragStateRef.current.moved = false;
+                return;
+              }
+              setPanelOpen((v) => !v);
+            }}
+            aria-expanded={panelOpen}
+            aria-label={isZh ? '天气与主题' : 'Weather & Theme'}
+            title={`${phaseLabel} ${weather.tempC}°C`}
+            className={`w-7.5 h-8 rounded-lg flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+              panelOpen ? 'bg-white/18' : 'hover:bg-white/14'
+            }`}
+          >
+            <WeatherGlyph className={`w-3.5 h-3.5 ${glyphAccentClass}`} />
+            <span className="font-mono-tabular text-[9px] leading-none text-white/90">
+              {weather.tempC}°
+            </span>
+          </button>
 
-            <span aria-hidden="true" className="w-px h-4.5 bg-white/18 shrink-0" />
+          <span aria-hidden="true" className="w-4 h-px bg-white/18" />
 
-            <button
-              type="button"
-              onClick={() => {
-                if (dragStateRef.current.moved) {
-                  dragStateRef.current.moved = false;
-                  return;
-                }
-                setPanelOpen(false);
-                onOpenAdvisor();
-              }}
-              title={t('fab.tip')}
-              className="h-8 px-2 rounded-xl hover:bg-white/12 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <UserCheck className="w-3.5 h-3.5 text-[#E5C98E] shrink-0" />
-              <span className="text-[11.5px] font-semibold text-[#FBF3E0]">{t('fab.tip')}</span>
-            </button>
-          </div>
-        ) : (
-          /* Collapsed Slim Flush Edge Tab: never blocks page content */
-          <div className="w-9 py-2 flex flex-col items-center justify-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                if (dragStateRef.current.moved) {
-                  dragStateRef.current.moved = false;
-                  return;
-                }
-                setPanelOpen(true);
-              }}
-              aria-label={isZh ? '天气与主题' : 'Weather & Theme'}
-              title={`${phaseLabel} ${weather.tempC}°C`}
-              className="w-7 h-7 rounded-lg hover:bg-white/15 flex flex-col items-center justify-center gap-0.5 cursor-pointer"
-            >
-              <WeatherGlyph className={`w-3.5 h-3.5 ${glyphAccentClass}`} />
-              <span className="font-mono-tabular text-[9px] leading-none text-white/85">
-                {weather.tempC}°
-              </span>
-            </button>
-
-            <span aria-hidden="true" className="w-4 h-px bg-white/20" />
-
-            <button
-              type="button"
-              onClick={() => {
-                if (dragStateRef.current.moved) {
-                  dragStateRef.current.moved = false;
-                  return;
-                }
-                onOpenAdvisor();
-              }}
-              aria-label={t('fab.tip')}
-              title={t('fab.tip')}
-              className="w-7 h-6 rounded-lg hover:bg-white/15 flex items-center justify-center cursor-pointer"
-            >
-              <UserCheck className="w-3.5 h-3.5 text-[#E5C98E]" />
-            </button>
-          </div>
-        )}
+          <button
+            type="button"
+            onClick={() => {
+              if (dragStateRef.current.moved) {
+                dragStateRef.current.moved = false;
+                return;
+              }
+              setPanelOpen(false);
+              onOpenAdvisor();
+            }}
+            aria-label={t('fab.tip')}
+            title={t('fab.tip')}
+            className="w-7.5 h-7 rounded-lg hover:bg-white/14 flex items-center justify-center transition-colors cursor-pointer"
+          >
+            <UserCheck className="w-3.5 h-3.5 text-[#E5C98E]" />
+          </button>
+        </div>
       </div>
     </>
   );

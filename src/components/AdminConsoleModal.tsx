@@ -9,6 +9,7 @@ import {
   ChevronDown,
   Copy,
   ExternalLink,
+  Eye,
   Flower2,
   Gift,
   Globe,
@@ -17,6 +18,7 @@ import {
   Loader2,
   LogOut,
   MessageSquare,
+  Mic,
   Pencil,
   Plane,
   ReceiptText,
@@ -82,7 +84,7 @@ interface AdminConsoleModalProps {
   ) => void;
 }
 
-type AdminTab = 'analytics' | 'telegrams' | 'orders' | 'chat' | 'companions';
+type AdminTab = 'analytics' | 'verifications' | 'telegrams' | 'orders' | 'chat' | 'companions';
 
 interface OrderPresetItem {
   id: string;
@@ -212,9 +214,12 @@ export function AdminConsoleModal({
   const [overrides, setOverrides] = useState<CompanionOverridesMap>({});
   const [loadingData, setLoadingData] = useState(false);
 
-  // Users filter & profile editor
+  // Users filter, identity verification review & profile editor
   const [userSearch, setUserSearch] = useState('');
   const [userFilter, setUserFilter] = useState<'all' | 'valid' | 'certified'>('all');
+  const [verifyFilter, setVerifyFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
+  const [verifyNoteDrafts, setVerifyNoteDrafts] = useState<Record<string, string>>({});
+  const [previewVerifyPhoto, setPreviewVerifyPhoto] = useState<{ url: string; name: string } | null>(null);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState('');
   const [cityDraft, setCityDraft] = useState('');
@@ -699,6 +704,42 @@ export function AdminConsoleModal({
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ isPhotoVerified: !u.isPhotoVerified }),
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { user: AdminUserRecord };
+      setUsers((prev) => prev.map((x) => (x.userId === u.userId ? data.user : x)));
+      void fetchOverview(token, true);
+    } finally {
+      setSavingUserId(null);
+    }
+  };
+
+  const handleReviewUserIdentity = async (
+    u: AdminUserRecord,
+    nextStatus: 'approved' | 'rejected'
+  ) => {
+    if (!token) return;
+    setSavingUserId(u.userId);
+    try {
+      const noteText = (verifyNoteDrafts[u.userId] ?? '').trim();
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(u.userId)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          verificationStatus: nextStatus,
+          verificationNote:
+            noteText ||
+            (nextStatus === 'rejected'
+              ? isZh
+                ? '照片不够清晰，请重新拍摄正面清晰自拍照。'
+                : 'Please retake a clearer selfie for verification.'
+              : isZh
+                ? '个人资料与实拍认证已通过，已自动开通认证会员。'
+                : 'Identity approved & VIP membership activated.'),
+        }),
       });
       if (!res.ok) return;
       const data = (await res.json()) as { user: AdminUserRecord };
@@ -1296,6 +1337,29 @@ export function AdminConsoleModal({
 
             <button
               type="button"
+              onClick={() => setActiveTab('verifications')}
+              className={`h-9 px-3.5 rounded-xl text-[13px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                activeTab === 'verifications'
+                  ? 'bg-[#171614] text-white'
+                  : 'bg-[#F4EFE6] text-[#4D4943] hover:text-[#171614]'
+              }`}
+            >
+              <UserCheck className="w-4 h-4 text-[#059669]" />
+              <span>{isZh ? '个人信息认证' : 'Identity Review'}</span>
+              <span className="px-1.5 py-0.5 rounded-md bg-[#8A7452] text-white font-mono-tabular text-[11px]">
+                {analytics.pendingIdentityReviews ??
+                  users.filter(
+                    (u) =>
+                      u.verificationStatus === 'pending_review' ||
+                      (u.isPhotoVerified &&
+                        u.verificationStatus !== 'approved' &&
+                        u.verificationStatus !== 'rejected')
+                  ).length}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setActiveTab('telegrams')}
               className={`h-9 px-3.5 rounded-xl text-[13px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 activeTab === 'telegrams'
@@ -1721,6 +1785,262 @@ export function AdminConsoleModal({
             </div>
           )}
 
+          {/* TAB 1B: PERSONAL IDENTITY VERIFICATION REVIEW QUEUE */}
+          {activeTab === 'verifications' && (
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="p-4 rounded-2xl bg-white border border-[#F59E0B]/40">
+                  <p className="text-[11.5px] font-medium text-[#92400E]">
+                    {isZh ? '待审核认证申请' : 'Pending Review'}
+                  </p>
+                  <p className="mt-1 font-mono-tabular text-[26px] font-bold text-[#B45309]">
+                    {
+                      users.filter(
+                        (u) =>
+                          u.verificationStatus === 'pending_review' ||
+                          (u.isPhotoVerified &&
+                            u.verificationStatus !== 'approved' &&
+                            u.verificationStatus !== 'rejected')
+                      ).length
+                    }
+                  </p>
+                </div>
+                <div className="p-4 rounded-2xl bg-white border border-[#059669]/35">
+                  <p className="text-[11.5px] font-medium text-[#065F46]">
+                    {isZh ? '已认证通过 (VIP)' : 'Approved & VIP'}
+                  </p>
+                  <p className="mt-1 font-mono-tabular text-[26px] font-bold text-[#059669]">
+                    {users.filter((u) => u.verificationStatus === 'approved' || u.isCertifiedMember).length}
+                  </p>
+                </div>
+                <div className="p-4 rounded-2xl bg-white border border-[#E6E1D8]">
+                  <p className="text-[11.5px] font-medium text-[#7C766D]">
+                    {isZh ? '已采集实拍认证照' : 'Selfie Photos Captured'}
+                  </p>
+                  <p className="mt-1 font-mono-tabular text-[26px] font-bold text-[#171614]">
+                    {users.filter((u) => Boolean(u.verificationPhotoUrl)).length}
+                  </p>
+                </div>
+                <div className="p-4 rounded-2xl bg-white border border-[#E6E1D8]">
+                  <p className="text-[11.5px] font-medium text-[#7C766D]">
+                    {isZh ? '已驳回需重拍' : 'Rejected / Retry'}
+                  </p>
+                  <p className="mt-1 font-mono-tabular text-[26px] font-bold text-[#B3402F]">
+                    {users.filter((u) => u.verificationStatus === 'rejected').length}
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-white border border-[#E6E1D8] flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: 'all', label: isZh ? '全部用户' : 'All' },
+                      { id: 'pending', label: isZh ? '待审核' : 'Pending' },
+                      { id: 'approved', label: isZh ? '已通过' : 'Approved' },
+                      { id: 'rejected', label: isZh ? '已驳回' : 'Rejected' },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setVerifyFilter(f.id)}
+                      className={`h-8 px-3 rounded-lg text-[12px] font-semibold cursor-pointer ${
+                        verifyFilter === f.id
+                          ? 'bg-[#171614] text-white'
+                          : 'bg-[#F4EFE6] text-[#4D4943] hover:text-[#171614]'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[12px] text-[#5C564E]">
+                  {isZh
+                    ? '通过审核后自动激活前台认证会员权限，用户端几秒内自动同步解锁。'
+                    : 'Approving immediately grants VIP member status and syncs live to user frontend.'}
+                </p>
+              </div>
+
+              {(() => {
+                const verifyList = users.filter((u) => {
+                  const status =
+                    u.verificationStatus ||
+                    (u.isCertifiedMember ? 'approved' : u.isPhotoVerified ? 'pending_review' : 'unverified');
+                  if (verifyFilter === 'pending') return status === 'pending_review';
+                  if (verifyFilter === 'approved') return status === 'approved' || u.isCertifiedMember;
+                  if (verifyFilter === 'rejected') return status === 'rejected';
+                  return true;
+                });
+
+                if (verifyList.length === 0) {
+                  return (
+                    <div className="p-10 rounded-2xl bg-white border border-dashed border-[#D7D1C6] text-center space-y-2">
+                      <ShieldCheck className="w-8 h-8 text-[#8A7452] mx-auto" />
+                      <p className="text-[14px] text-[#5C564E]">
+                        {isZh
+                          ? '当前筛选下暂无个人信息认证记录。用户点击右上角「身份认证」或加好友飞机认证提交后会实时出现在这里。'
+                          : 'No identity verification records match this filter yet.'}
+                      </p>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    {verifyList.map((u) => {
+                      const status =
+                        u.verificationStatus ||
+                        (u.isCertifiedMember
+                          ? 'approved'
+                          : u.isPhotoVerified
+                            ? 'pending_review'
+                            : 'unverified');
+                      const displayPhoto = u.verificationPhotoUrl || u.avatarUrl;
+
+                      return (
+                        <div
+                          key={u.userId}
+                          className="p-4 rounded-2xl bg-white border border-[#E6E1D8] space-y-3"
+                        >
+                          <div className="flex items-start gap-3.5">
+                            {displayPhoto ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPreviewVerifyPhoto({
+                                    url: displayPhoto,
+                                    name: u.verifiedRealName || u.name,
+                                  })
+                                }
+                                className="relative w-20 h-24 rounded-xl overflow-hidden border border-[#E6E1D8] bg-[#171614] shrink-0 group cursor-pointer"
+                              >
+                                <img
+                                  src={displayPhoto}
+                                  alt={u.verifiedRealName || u.name}
+                                  className="w-full h-full object-cover"
+                                />
+                                <span className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                                  <Eye className="w-4 h-4" />
+                                </span>
+                              </button>
+                            ) : (
+                              <div className="w-20 h-24 rounded-xl bg-[#F4EFE6] border border-[#E6E1D8] flex flex-col items-center justify-center text-[#8D867B] shrink-0">
+                                <Camera className="w-5 h-5 mb-1" />
+                                <span className="text-[10px]">
+                                  {isZh ? '未传照片' : 'No Photo'}
+                                </span>
+                              </div>
+                            )}
+
+                            <div className="min-w-0 flex-1 space-y-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-[15px] font-semibold text-[#171614]">
+                                  {u.verifiedRealName || u.name}
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-md text-[10.5px] font-bold ${
+                                    status === 'approved'
+                                      ? 'bg-[#059669] text-white'
+                                      : status === 'pending_review'
+                                        ? 'bg-[#FEF3C7] text-[#92400E]'
+                                        : status === 'rejected'
+                                          ? 'bg-[#FEE2E2] text-[#991B1B]'
+                                          : 'bg-[#F4EFE6] text-[#7C766D]'
+                                  }`}
+                                >
+                                  {status === 'approved'
+                                    ? isZh
+                                      ? '已通过认证'
+                                      : 'Approved'
+                                    : status === 'pending_review'
+                                      ? isZh
+                                        ? '待审核'
+                                        : 'Pending Review'
+                                      : status === 'rejected'
+                                        ? isZh
+                                          ? '已驳回'
+                                          : 'Rejected'
+                                        : isZh
+                                          ? '未提交认证'
+                                          : 'Unverified'}
+                                </span>
+                                {u.verificationPhotoUrl && (
+                                  <span className="px-1.5 py-0.5 rounded bg-[#E0F2FE] text-[#0369A1] text-[10px] font-semibold">
+                                    {isZh ? '实拍认证照已上传' : 'Selfie Uploaded'}
+                                  </span>
+                                )}
+                              </div>
+
+                              <p className="text-[12px] text-[#5C564E] font-mono-tabular">
+                                ID: {u.userId}
+                                {u.city ? ` · ${u.city}` : ''}
+                                {u.email && u.email !== u.telegramHandle ? ` · ${u.email}` : ''}
+                              </p>
+
+                              {u.telegramHandle && (
+                                <p className="text-[12px] text-[#0369A1] font-mono-tabular">
+                                  Telegram: {u.telegramHandle}
+                                  {u.telegramMessagedSupport
+                                    ? isZh
+                                      ? '（已联系客服）'
+                                      : ' (Messaged Support)'
+                                    : ''}
+                                </p>
+                              )}
+
+                              <p className="text-[11px] text-[#7C766D]">
+                                {u.verificationSubmittedAt
+                                  ? `${isZh ? '提交时间：' : 'Submitted: '}${formatShortDateTime(u.verificationSubmittedAt)}`
+                                  : `${isZh ? '最近活跃：' : 'Last active: '}${formatShortDateTime(u.lastActiveAt)}`}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                            <input
+                              type="text"
+                              value={verifyNoteDrafts[u.userId] ?? u.verificationNote ?? ''}
+                              onChange={(e) =>
+                                setVerifyNoteDrafts((prev) => ({
+                                  ...prev,
+                                  [u.userId]: e.target.value,
+                                }))
+                              }
+                              placeholder={
+                                isZh ? '审核备注 / 驳回原因（选填，将同步给用户）' : 'Review note (optional)…'
+                              }
+                              className="flex-1 h-8.5 px-3 rounded-lg border border-[#D7D1C6] bg-[#F8F7F4] text-[12px] text-[#171614] focus:outline-none focus:border-[#171614]"
+                            />
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                disabled={savingUserId === u.userId}
+                                onClick={() => void handleReviewUserIdentity(u, 'approved')}
+                                className="h-8.5 px-3 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[12px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>{isZh ? '通过并开通会员' : 'Approve & VIP'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingUserId === u.userId}
+                                onClick={() => void handleReviewUserIdentity(u, 'rejected')}
+                                className="h-8.5 px-3 rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#991B1B] text-[12px] font-semibold cursor-pointer disabled:opacity-50"
+                              >
+                                {isZh ? '驳回重拍' : 'Reject'}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+
           {/* TAB 2: SUBMITTED TELEGRAM ACCOUNTS & SUPPORT MESSAGE PROOF */}
           {activeTab === 'telegrams' && (
             <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4">
@@ -2118,7 +2438,7 @@ export function AdminConsoleModal({
           {/* TAB 3: LIVE BACKEND CHAT CONSOLE WITH IDENTICAL PRODUCT ORDER SHARING */}
           {activeTab === 'chat' && (
             <div className="flex-1 min-h-0 flex flex-col md:grid md:grid-cols-12 overflow-hidden">
-              {/* Left Companion Switcher */}
+              {/* Left Companion Switcher (Female Avatars + Bound User Status) */}
               <div className="md:col-span-4 border-b md:border-b-0 md:border-r border-[#E6E1D8] bg-white flex md:flex-col overflow-x-auto md:overflow-y-auto shrink-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {PROFILES.map((p) => {
                   const active = p.id === selectedProfile.id;
@@ -2128,6 +2448,7 @@ export function AdminConsoleModal({
                   const preview =
                     thread?.messages[thread.messages.length - 1]?.text ??
                     (isZh ? p.greetingZh : p.greeting);
+                  const boundUser = thread?.userMeta;
 
                   return (
                     <button
@@ -2138,25 +2459,34 @@ export function AdminConsoleModal({
                         active ? 'bg-[#F4EFE6]' : 'hover:bg-[#F8F7F4]'
                       }`}
                     >
-                      <div className="relative w-10 h-10 rounded-full overflow-hidden border border-[#E6E1D8] shrink-0">
+                      <div className="relative w-11 h-11 rounded-full overflow-hidden border border-[#C5AE87]/50 shrink-0 shadow-xs">
                         <EditorialPortrait profile={p} compact className="w-full h-full" />
+                        <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-[#10B981] border-2 border-white" />
                       </div>
-                      <div className="min-w-0 flex-1 max-w-[120px] md:max-w-none">
+                      <div className="min-w-0 flex-1 max-w-[130px] md:max-w-none">
                         <div className="flex items-center justify-between gap-1.5">
                           <p className="text-[13.5px] font-semibold text-[#171614] truncate">
                             {p.name}
                           </p>
-                          {pOrders > 0 && (
-                            <span className="px-1.5 py-0.5 rounded bg-[#10B981] text-white font-mono-tabular text-[10px] font-bold shrink-0">
-                              {pOrders}
-                            </span>
-                          )}
+                          <div className="flex items-center gap-1 shrink-0">
+                            {boundUser?.telegramHandle && (
+                              <span className="hidden md:inline-block px-1.5 py-0.5 rounded bg-[#E0F2FE] text-[#0369A1] text-[9.5px] font-semibold">
+                                {boundUser.telegramHandle}
+                              </span>
+                            )}
+                            {pOrders > 0 && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#10B981] text-white font-mono-tabular text-[10px] font-bold">
+                                {pOrders}
+                              </span>
+                            )}
+                          </div>
                         </div>
                         <p className="hidden md:block mt-0.5 text-[11.5px] text-[#6B655D] truncate">
                           {preview}
                         </p>
-                        <p className="text-[10.5px] text-[#8A7452] font-mono-tabular">
+                        <p className="text-[10.5px] text-[#8A7452] font-mono-tabular truncate">
                           {p.city} · {msgCount} {isZh ? '条消息' : 'msgs'}
+                          {boundUser?.name ? ` · ${boundUser.name}` : ''}
                         </p>
                       </div>
                     </button>
@@ -2166,9 +2496,9 @@ export function AdminConsoleModal({
 
               {/* Right Pane: Conversation Stream + Identical Order Share Sheet */}
               <div className="md:col-span-8 flex-1 min-h-0 flex flex-col bg-[#F8F7F4] overflow-hidden">
-                <div className="px-4 py-2.5 bg-white border-b border-[#E6E1D8] flex items-center justify-between gap-2 shrink-0">
+                <div className="px-4 py-2.5 bg-white border-b border-[#E6E1D8] flex flex-wrap items-center justify-between gap-2 shrink-0">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-8 h-8 rounded-full overflow-hidden border border-[#E6E1D8] shrink-0">
+                    <div className="relative w-10 h-10 rounded-full overflow-hidden border border-[#C5AE87]/60 shrink-0 shadow-xs">
                       <EditorialPortrait
                         profile={selectedProfile}
                         compact
@@ -2176,15 +2506,31 @@ export function AdminConsoleModal({
                       />
                     </div>
                     <div className="min-w-0">
-                      <p className="text-[13.5px] font-semibold text-[#171614] truncate">
-                        {isZh
-                          ? `当前代管账号：${selectedProfile.name}`
-                          : `Operating as: ${selectedProfile.name}`}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="text-[14px] font-semibold text-[#171614] truncate">
+                          {selectedProfile.name}
+                        </p>
+                        <span className="text-[11px] text-[#8A7452] font-medium">
+                          · {profileJob(selectedProfile, lang)}
+                        </span>
+                        {mergedThread?.userMeta && (
+                          <span className="px-2 py-0.5 rounded-md bg-[#F4EFE6] border border-[#E6E1D8] text-[10.5px] font-semibold text-[#171614] inline-flex items-center gap-1">
+                            <span>
+                              {isZh ? '对话用户：' : 'User: '}
+                              {mergedThread.userMeta.name || mergedThread.userMeta.telegramHandle || mergedThread.userMeta.userId}
+                            </span>
+                            {mergedThread.userMeta.isCertifiedMember ? (
+                              <span className="text-[#059669]">✓VIP</span>
+                            ) : mergedThread.userMeta.isPhotoVerified ? (
+                              <span className="text-[#0369A1]">{isZh ? '已拍照' : 'Photo'}</span>
+                            ) : null}
+                          </span>
+                        )}
+                      </div>
                       <p className="text-[11px] text-[#059669] truncate">
                         {isZh
-                          ? '可发送与用户端完全一致的商品订单分享卡片（含官方实拍图与 8 折价格）'
-                          : 'Send rich product order share cards identical to the user chat drawer'}
+                          ? '女性头像与消息实时同步 · 支持发送文字与同款商品订单分享卡片'
+                          : 'Live synced female portrait & chat · supports text and product order cards'}
                       </p>
                     </div>
                   </div>
@@ -2372,79 +2718,144 @@ export function AdminConsoleModal({
                       </p>
                     </div>
                   ) : (
-                    messages.map((m) => (
-                      <div
-                        key={m.id}
-                        className={`flex flex-col ${
-                          m.sender === 'bot'
-                            ? 'items-end'
-                            : m.sender === 'system'
-                              ? 'items-center'
-                              : 'items-start'
-                        }`}
-                      >
-                        {m.sender !== 'system' && (
-                          <span className="text-[10px] text-[#7C766D] mb-0.5 px-1">
-                            {m.sender === 'bot'
-                              ? `${selectedProfile.firstName} (${isZh ? '女方/后台' : 'Companion'})`
-                              : isZh
-                                ? '男方用户'
-                                : 'User'}
-                          </span>
-                        )}
+                    messages.map((m) => {
+                      if (m.sender === 'system') {
+                        return (
+                          <div key={m.id} className="flex justify-center">
+                            <div className="max-w-[90%] px-3.5 py-2 rounded-xl bg-[#FEF3C7] border border-[#F59E0B]/40 text-[#92400E] text-[12px] text-center">
+                              {m.text}
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      const isBot = m.sender === 'bot';
+                      const userMeta = mergedThread?.userMeta;
+                      const userLabel =
+                        userMeta?.name ||
+                        userMeta?.telegramHandle ||
+                        (isZh ? '男方用户' : 'User');
+
+                      return (
                         <div
-                          className={`max-w-[85%] px-3.5 py-2.5 rounded-2xl text-[13.5px] leading-relaxed ${
-                            m.orderShare
-                              ? 'bg-white border border-[#8A7452]/45 text-[#171614] shadow-xs'
-                              : m.sender === 'system'
-                                ? 'bg-[#FEF3C7] border border-[#F59E0B]/40 text-[#92400E] text-[12px] text-center'
-                                : m.sender === 'bot'
-                                  ? 'bg-[#171614] text-white rounded-br-sm'
-                                  : 'bg-white border border-[#E6E1D8] text-[#171614] rounded-bl-sm'
+                          key={m.id}
+                          className={`flex items-end gap-2 ${
+                            isBot ? 'justify-end' : 'justify-start'
                           }`}
                         >
-                          {m.orderShare ? (
-                            <div className="space-y-2 min-w-[230px]">
-                              <div className="flex items-center justify-between gap-3">
-                                <span className="text-[11px] font-bold text-[#8A7452] inline-flex items-center gap-1">
-                                  <Tag className="w-3 h-3" />
-                                  {m.orderShare.orderNo}
-                                </span>
-                                {statusBadge(m.orderShare.status)}
-                              </div>
-                              <div className="flex items-center gap-2.5">
-                                {m.orderShare.image && (
-                                  <img
-                                    src={m.orderShare.image}
-                                    alt={isZh ? m.orderShare.titleZh : m.orderShare.titleEn}
-                                    referrerPolicy="no-referrer"
-                                    className="w-12 h-12 rounded-lg object-cover border border-[#E6E1D8] shrink-0"
-                                  />
-                                )}
-                                <div className="min-w-0">
-                                  <p className="font-semibold text-[13.5px] truncate">
-                                    {isZh ? m.orderShare.titleZh : m.orderShare.titleEn}
-                                  </p>
-                                  <p className="text-[11.5px] text-[#5C564E] font-mono-tabular">
-                                    ${m.orderShare.discountedPrice}{' '}
-                                    {m.orderShare.splitBill
-                                      ? `(${isZh ? 'AA 每人' : 'AA'} $${m.orderShare.perPersonPrice})`
-                                      : `(${isZh ? '全额赠送' : 'Gift'})`}
-                                  </p>
-                                </div>
-                              </div>
-                              {m.orderShare.note && (
-                                <p className="text-[12px] text-[#5C564E] bg-[#F8F7F4] rounded-lg px-2.5 py-1.5">
-                                  “{m.orderShare.note}”
-                                </p>
+                          {!isBot && (
+                            <div className="w-7.5 h-7.5 rounded-full overflow-hidden border border-[#E6E1D8] bg-[#171614] text-[#E5D4B3] text-[11px] font-semibold flex items-center justify-center shrink-0">
+                              {userMeta?.avatarUrl ? (
+                                <img
+                                  src={userMeta.avatarUrl}
+                                  alt={userLabel}
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                userLabel.charAt(0).toUpperCase()
                               )}
                             </div>
-                          ) : (
-                            m.text
+                          )}
+
+                          <div
+                            className={`flex flex-col max-w-[78%] ${
+                              isBot ? 'items-end' : 'items-start'
+                            }`}
+                          >
+                            <span className="text-[10px] text-[#7C766D] mb-0.5 px-1">
+                              {isBot
+                                ? `${selectedProfile.firstName} (${isZh ? '女方/后台' : 'Companion'})`
+                                : userLabel}
+                              {' · '}
+                              {formatShortDateTime(m.ts)}
+                            </span>
+
+                            <div
+                              className={`px-3.5 py-2.5 rounded-2xl text-[13.5px] leading-relaxed ${
+                                m.orderShare
+                                  ? 'bg-white border border-[#8A7452]/45 text-[#171614] shadow-xs'
+                                  : isBot
+                                    ? 'bg-[#171614] text-white rounded-br-sm'
+                                    : 'bg-white border border-[#E6E1D8] text-[#171614] rounded-bl-sm'
+                              }`}
+                            >
+                              {m.orderShare ? (
+                                <div className="space-y-2 min-w-[230px]">
+                                  <div className="flex items-center justify-between gap-3">
+                                    <span className="text-[11px] font-bold text-[#8A7452] inline-flex items-center gap-1">
+                                      <Tag className="w-3 h-3" />
+                                      {m.orderShare.orderNo}
+                                    </span>
+                                    {statusBadge(m.orderShare.status)}
+                                  </div>
+                                  <div className="flex items-center gap-2.5">
+                                    {m.orderShare.image && (
+                                      <img
+                                        src={m.orderShare.image}
+                                        alt={isZh ? m.orderShare.titleZh : m.orderShare.titleEn}
+                                        referrerPolicy="no-referrer"
+                                        className="w-12 h-12 rounded-lg object-cover border border-[#E6E1D8] shrink-0"
+                                      />
+                                    )}
+                                    <div className="min-w-0">
+                                      <p className="font-semibold text-[13.5px] truncate">
+                                        {isZh ? m.orderShare.titleZh : m.orderShare.titleEn}
+                                      </p>
+                                      <p className="text-[11.5px] text-[#5C564E] font-mono-tabular">
+                                        ${m.orderShare.discountedPrice}{' '}
+                                        {m.orderShare.splitBill
+                                          ? `(${isZh ? 'AA 每人' : 'AA'} $${m.orderShare.perPersonPrice})`
+                                          : `(${isZh ? '全额赠送' : 'Gift'})`}
+                                      </p>
+                                    </div>
+                                  </div>
+                                  {m.orderShare.note && (
+                                    <p className="text-[12px] text-[#5C564E] bg-[#F8F7F4] rounded-lg px-2.5 py-1.5">
+                                      “{m.orderShare.note}”
+                                    </p>
+                                  )}
+                                </div>
+                              ) : m.voice ? (
+                                <div className="space-y-1.5">
+                                  <div className="inline-flex items-center gap-2 text-[12px] font-semibold">
+                                    <Mic className="w-3.5 h-3.5 text-[#10B981]" />
+                                    <span>
+                                      {isZh ? `语音消息 ${m.voice.durationSec}"` : `Voice ${m.voice.durationSec}"`}
+                                    </span>
+                                  </div>
+                                  {m.voice.transcript && (
+                                    <p className={`text-[12.5px] leading-relaxed ${isBot ? 'text-white/90' : 'text-[#4D4943]'}`}>
+                                      “{m.voice.transcript}”
+                                    </p>
+                                  )}
+                                </div>
+                              ) : m.activityInvite ? (
+                                <div className="space-y-1">
+                                  <p className="text-[12.5px] font-semibold">
+                                    {isZh ? m.activityInvite.titleZh : m.activityInvite.titleEn}
+                                  </p>
+                                  <p className={`text-[11.5px] ${isBot ? 'text-white/80' : 'text-[#5C564E]'}`}>
+                                    {isZh ? m.activityInvite.subtitleZh : m.activityInvite.subtitleEn}
+                                  </p>
+                                </div>
+                              ) : (
+                                m.text
+                              )}
+                            </div>
+                          </div>
+
+                          {isBot && (
+                            <div className="w-7.5 h-7.5 rounded-full overflow-hidden border border-[#C5AE87]/70 shrink-0 shadow-xs">
+                              <EditorialPortrait
+                                profile={selectedProfile}
+                                compact
+                                className="w-full h-full"
+                              />
+                            </div>
                           )}
                         </div>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
 
@@ -2781,15 +3192,79 @@ export function AdminConsoleModal({
   );
 
   if (standalone) {
-    return consoleShell;
+    return (
+      <>
+        {consoleShell}
+        {previewVerifyPhoto && (
+          <div
+            className="fixed inset-0 z-[95] bg-black/80 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => setPreviewVerifyPhoto(null)}
+          >
+            <div
+              className="relative max-w-[460px] w-full bg-white rounded-2xl overflow-hidden shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-4 py-3 bg-[#171614] text-white flex items-center justify-between">
+                <span className="text-[13.5px] font-semibold">
+                  {previewVerifyPhoto.name} · {isZh ? '实拍认证照片' : 'Verification Photo'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPreviewVerifyPhoto(null)}
+                  className="w-7 h-7 rounded-lg hover:bg-white/10 flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <img
+                src={previewVerifyPhoto.url}
+                alt={previewVerifyPhoto.name}
+                className="w-full max-h-[75dvh] object-contain bg-[#171614]"
+              />
+            </div>
+          </div>
+        )}
+      </>
+    );
   }
 
   return (
-    <div
-      className="fixed inset-0 z-[60] flex items-end justify-center p-0 sm:p-4 bg-[#171614]/65 backdrop-blur-xs"
-      onClick={onClose}
-    >
-      {consoleShell}
-    </div>
+    <>
+      <div
+        className="fixed inset-0 z-[60] flex items-end justify-center p-0 sm:p-4 bg-[#171614]/65 backdrop-blur-xs"
+        onClick={onClose}
+      >
+        {consoleShell}
+      </div>
+      {previewVerifyPhoto && (
+        <div
+          className="fixed inset-0 z-[95] bg-black/80 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setPreviewVerifyPhoto(null)}
+        >
+          <div
+            className="relative max-w-[460px] w-full bg-white rounded-2xl overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 bg-[#171614] text-white flex items-center justify-between">
+              <span className="text-[13.5px] font-semibold">
+                {previewVerifyPhoto.name} · {isZh ? '实拍认证照片' : 'Verification Photo'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPreviewVerifyPhoto(null)}
+                className="w-7 h-7 rounded-lg hover:bg-white/10 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <img
+              src={previewVerifyPhoto.url}
+              alt={previewVerifyPhoto.name}
+              className="w-full max-h-[75dvh] object-contain bg-[#171614]"
+            />
+          </div>
+        </div>
+      )}
+    </>
   );
 }

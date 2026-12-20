@@ -6,9 +6,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isValidLang, pickLang, translate, type Lang } from './data/i18n';
 import { PROFILES, type CompanionProfile, type ProfileComment } from './data/profiles';
-import type { AppPage, ChatThread, EntertainmentTab, SavedOrder } from './types';
+import type { AppPage, ChatThread, EntertainmentTab, SavedOrder, VerificationStatus } from './types';
 import { refreshCompanionOverrides } from './lib/companionOverrides';
-import { getOrCreateClientId, trackUserActivity } from './lib/clientTelemetry';
+import {
+  fetchMyProfileStatus,
+  getOrCreateClientId,
+  trackUserActivity,
+  type UserSyncSnapshot,
+} from './lib/clientTelemetry';
 import {
   computeHolographicWeather,
   getCurrentHourFloat,
@@ -28,7 +33,7 @@ import { MessagesHub } from './components/MessagesHub';
 import { GuaranteeSection } from './components/GuaranteeSection';
 import { BookingSection } from './components/BookingSection';
 import { ProfileDetailModal } from './components/ProfileDetailModal';
-import { VerifyModal } from './components/VerifyModal';
+import { VerifyModal, type VerifyIdentityPayload } from './components/VerifyModal';
 import { ChatModal } from './components/ChatModal';
 import { MatchmakerModal } from './components/MatchmakerModal';
 import { LoginModal } from './components/LoginModal';
@@ -151,10 +156,12 @@ export default function App() {
   const [exclusiveConflictProfile, setExclusiveConflictProfile] =
     useState<CompanionProfile | null>(null);
 
-  // Active modals & verification flow (valid for 1 hour per photo)
+  // Active modals & Telegram-friend camera verification flow (valid for 1 hour per photo)
   const [detailProfile, setDetailProfile] = useState<CompanionProfile | null>(null);
   const [chatProfile, setChatProfile] = useState<CompanionProfile | null>(null);
-  const [pendingChatProfile, setPendingChatProfile] = useState<CompanionProfile | null>(null);
+  const [verifyPromptOpen, setVerifyPromptOpen] = useState(false);
+  const [verifyTargetName, setVerifyTargetName] = useState<string | null>(null);
+  const verifyResolverRef = useRef<((verified: boolean) => void) | null>(null);
   const [verifiedAt, setVerifiedAt] = useState<number>(() =>
     readStorage<number>('uc_verified_at', 0)
   );
@@ -174,9 +181,20 @@ export default function App() {
   const chatThreadsRef = useRef(chatThreads);
   chatThreadsRef.current = chatThreads;
 
-  // Member certification flag (defaults to false until activated via concierge customer service or admin console)
+  // Member certification & identity verification state (synced live with backend /admin)
   const [isCertifiedMember, setIsCertifiedMember] = useState<boolean>(() =>
     readStorage<boolean>('uc_certified_member', false)
+  );
+  const [verificationStatus, setVerificationStatus] = useState<VerificationStatus>(() =>
+    readStorage<VerificationStatus>('uc_verification_status', 'unverified')
+  );
+  const [verificationNote, setVerificationNote] = useState<string>('');
+  const [verificationPhotoUrl, setVerificationPhotoUrl] = useState<string | undefined>(undefined);
+  const [verifiedRealName, setVerifiedRealName] = useState<string>(() =>
+    readStorage<string>('uc_verified_name', '')
+  );
+  const [verifiedCity, setVerifiedCity] = useState<string>(() =>
+    readStorage<string>('uc_verified_city', '')
   );
 
   // Unified Private Advisor Modal open state (launched from unified Weather + Concierge edge dock)
@@ -286,6 +304,52 @@ export default function App() {
     };
   }, []);
 
+  const applyServerUserSnapshot = useCallback((u: UserSyncSnapshot | null | undefined) => {
+    if (!u) return;
+    if (typeof u.isCertifiedMember === 'boolean') {
+      setIsCertifiedMember(u.isCertifiedMember);
+      try {
+        localStorage.setItem('uc_certified_member', JSON.stringify(u.isCertifiedMember));
+      } catch {
+        // ignore
+      }
+    }
+    if (u.verificationStatus) {
+      setVerificationStatus(u.verificationStatus);
+      try {
+        localStorage.setItem('uc_verification_status', JSON.stringify(u.verificationStatus));
+      } catch {
+        // ignore
+      }
+      if (u.verificationStatus === 'rejected') {
+        setVerifiedAt(0);
+        try {
+          localStorage.removeItem('uc_verified_at');
+        } catch {
+          // ignore
+        }
+      }
+    }
+    setVerificationNote(u.verificationNote || '');
+    if (u.verificationPhotoUrl) setVerificationPhotoUrl(u.verificationPhotoUrl);
+    if (u.verifiedRealName) {
+      setVerifiedRealName(u.verifiedRealName);
+      try {
+        localStorage.setItem('uc_verified_name', JSON.stringify(u.verifiedRealName));
+      } catch {
+        // ignore
+      }
+    }
+    if (u.city) {
+      setVerifiedCity(u.city);
+      try {
+        localStorage.setItem('uc_verified_city', JSON.stringify(u.city));
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
   useEffect(() => {
     void refreshCompanionOverrides();
     if (isAdminRoute) return;
@@ -304,16 +368,15 @@ export default function App() {
       messagesSent: totalMsgs,
       pageViewsDelta: 1,
     }).then((u) => {
-      if (typeof u?.isCertifiedMember === 'boolean') {
-        setIsCertifiedMember(u.isCertifiedMember);
-        try {
-          localStorage.setItem('uc_certified_member', JSON.stringify(u.isCertifiedMember));
-        } catch {
-          // ignore
-        }
-      }
+      applyServerUserSnapshot(u);
     });
-  }, [isAdminRoute]);
+
+    const syncInterval = window.setInterval(() => {
+      void fetchMyProfileStatus().then((u) => applyServerUserSnapshot(u));
+      void refreshCompanionOverrides();
+    }, 6000);
+    return () => window.clearInterval(syncInterval);
+  }, [isAdminRoute, applyServerUserSnapshot]);
 
   useEffect(() => {
     return () => {
@@ -427,17 +490,33 @@ export default function App() {
       try {
         const res = await fetch(`/api/chat-sync/${encodeURIComponent(watchedId)}`);
         if (!res.ok) return;
-        const data = (await res.json()) as { thread?: ChatThread | null };
+        const data = (await res.json()) as { thread?: ChatThread | null; clearedAt?: number };
         const serverThread = data.thread;
-        if (!serverThread || !Array.isArray(serverThread.messages)) return;
-
         const localThread = chatThreadsRef.current[watchedId];
+
+        if (!serverThread) {
+          if (data.clearedAt && localThread && data.clearedAt > (localThread.updatedAt ?? 0)) {
+            setChatThreads((prev) => {
+              const next = { ...prev };
+              delete next[watchedId];
+              return next;
+            });
+          }
+          return;
+        }
+        if (!Array.isArray(serverThread.messages)) return;
+
         const localLen = localThread?.messages.length ?? 0;
         const localLatestId = localThread?.messages[localLen - 1]?.id;
         const serverLen = serverThread.messages.length;
         const serverLatest = serverThread.messages[serverLen - 1];
 
-        if (serverLen > localLen || (serverLatest && serverLatest.id !== localLatestId && serverThread.updatedAt > (localThread?.updatedAt ?? 0))) {
+        if (
+          serverLen > localLen ||
+          (serverLatest &&
+            serverLatest.id !== localLatestId &&
+            serverThread.updatedAt > (localThread?.updatedAt ?? 0))
+        ) {
           setChatThreads((prev) => ({
             ...prev,
             [watchedId]: serverThread,
@@ -462,7 +541,7 @@ export default function App() {
 
     const interval = window.setInterval(() => {
       void poll();
-    }, 5000);
+    }, 3500);
     return () => window.clearInterval(interval);
   }, [isAdminRoute, chatProfile?.id, exclusiveCompanionId, lang, triggerFloatingAlert]);
 
@@ -552,30 +631,56 @@ export default function App() {
     }));
   };
 
-  const handleUpdateThread = useCallback((profileId: string, nextThread: ChatThread) => {
-    setChatThreads((prev) => {
-      const updatedMap = {
-        ...prev,
-        [profileId]: nextThread,
+  const handleUpdateThread = useCallback(
+    (profileId: string, nextThread: ChatThread) => {
+      const enrichedThread: ChatThread = {
+        ...nextThread,
+        userMeta: {
+          userId: getOrCreateClientId(),
+          name:
+            verifiedRealName ||
+            telegramAccount ||
+            (userEmail ? userEmail.split('@')[0] : undefined),
+          telegramHandle: telegramAccount ?? undefined,
+          avatarUrl: userAvatarUrl ?? undefined,
+          isPhotoVerified: verifiedAt > 0,
+          isCertifiedMember,
+          verificationStatus,
+        },
       };
-      const totalMsgs = Object.values(updatedMap).reduce(
-        (sum, th) => sum + (th?.userCount ?? 0),
-        0
-      );
-      void trackUserActivity({
-        userId: getOrCreateClientId(),
-        messagesSent: totalMsgs,
+      setChatThreads((prev) => {
+        const updatedMap = {
+          ...prev,
+          [profileId]: enrichedThread,
+        };
+        const totalMsgs = Object.values(updatedMap).reduce(
+          (sum, th) => sum + (th?.userCount ?? 0),
+          0
+        );
+        void trackUserActivity({
+          userId: getOrCreateClientId(),
+          messagesSent: totalMsgs,
+        });
+        return updatedMap;
       });
-      return updatedMap;
-    });
-    void fetch('/api/chat-sync', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ profileId, thread: nextThread }),
-    }).catch(() => {
-      // ignore offline sync error
-    });
-  }, []);
+      void fetch('/api/chat-sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profileId, thread: enrichedThread }),
+      }).catch(() => {
+        // ignore offline sync error
+      });
+    },
+    [
+      verifiedRealName,
+      telegramAccount,
+      userEmail,
+      userAvatarUrl,
+      verifiedAt,
+      isCertifiedMember,
+      verificationStatus,
+    ]
+  );
 
   const handleLockExclusiveCompanion = useCallback((profileId: string, hardLock = false) => {
     setExclusiveCompanionId((prev) => prev ?? profileId);
@@ -584,17 +689,28 @@ export default function App() {
     }
   }, []);
 
-  const isVerificationFresh = () => verifiedAt > 0 && Date.now() - verifiedAt < VERIFY_TTL_MS;
+  const requestCameraVerification = useCallback(
+    (targetName?: string): Promise<boolean> => {
+      if (verifiedAt > 0 && Date.now() - verifiedAt < VERIFY_TTL_MS) {
+        return Promise.resolve(true);
+      }
+      return new Promise<boolean>((resolve) => {
+        if (verifyResolverRef.current) {
+          verifyResolverRef.current(false);
+        }
+        verifyResolverRef.current = resolve;
+        setVerifyTargetName(targetName ?? null);
+        setVerifyPromptOpen(true);
+      });
+    },
+    [verifiedAt]
+  );
 
   const openChatForProfile = (profile: CompanionProfile) => {
     setExclusiveCompanionId(profile.id);
     setFloatingAlert(null);
     setUnreadCount(0);
-    if (isVerificationFresh()) {
-      setChatProfile(profile);
-    } else {
-      setPendingChatProfile(profile);
-    }
+    setChatProfile(profile);
   };
 
   const handleRequestChat = (profile: CompanionProfile) => {
@@ -732,6 +848,16 @@ export default function App() {
         (exclusiveCompanionId
           ? PROFILES.find((p) => p.id === exclusiveCompanionId) ?? PROFILES[0]
           : PROFILES[0]);
+      const cameraVerified = await requestCameraVerification(target.firstName);
+      if (!cameraVerified) {
+        return {
+          ok: false,
+          error:
+            lang === 'zh'
+              ? '添加好友飞机前需先完成摄像头真人身份认证。'
+              : 'Camera identity verification is required before adding a friend on Telegram.',
+        };
+      }
       try {
         const res = await fetch('/api/telegram-applications', {
           method: 'POST',
@@ -813,7 +939,7 @@ export default function App() {
         };
       }
     },
-    [exclusiveCompanionId, lang, userEmail, telegramAccount, loginProvider]
+    [exclusiveCompanionId, lang, userEmail, telegramAccount, loginProvider, requestCameraVerification]
   );
 
   // Guard dog catches user stealing crops -> seeds companion chat message and immediately pops open chat dialog
@@ -972,6 +1098,11 @@ export default function App() {
         userEmail={userEmail}
         telegramAccount={telegramAccount}
         loginProvider={loginProvider}
+        verificationStatus={verificationStatus}
+        onOpenVerify={() => {
+          setVerifyTargetName(null);
+          setVerifyPromptOpen(true);
+        }}
         onOpenLogin={() => {
           setLoginRequireTelegram(false);
           setLoginOpen(true);
@@ -1181,25 +1312,70 @@ export default function App() {
 
       <VerifyModal
         lang={lang}
-        open={Boolean(pendingChatProfile)}
-        onCancel={() => setPendingChatProfile(null)}
-        onVerified={() => {
+        open={verifyPromptOpen}
+        targetName={verifyTargetName}
+        defaultName={
+          verifiedRealName ||
+          telegramAccount ||
+          (userEmail ? userEmail.split('@')[0] : '')
+        }
+        defaultCity={verifiedCity}
+        verificationStatus={verificationStatus}
+        verificationNote={verificationNote}
+        existingPhotoUrl={verificationPhotoUrl}
+        onCancel={() => {
+          setVerifyPromptOpen(false);
+          setVerifyTargetName(null);
+          const resolve = verifyResolverRef.current;
+          verifyResolverRef.current = null;
+          resolve?.(false);
+        }}
+        onVerified={async (payload: VerifyIdentityPayload) => {
           const now = Date.now();
           setVerifiedAt(now);
           try {
             localStorage.setItem('uc_verified_at', JSON.stringify(now));
+            if (payload.realName) {
+              setVerifiedRealName(payload.realName);
+              localStorage.setItem('uc_verified_name', JSON.stringify(payload.realName));
+            }
+            if (payload.city) {
+              setVerifiedCity(payload.city);
+              localStorage.setItem('uc_verified_city', JSON.stringify(payload.city));
+            }
           } catch {
             // ignore
           }
-          void trackUserActivity({
-            userId: getOrCreateClientId(),
-            isPhotoVerified: true,
-          });
-          if (pendingChatProfile) {
-            setExclusiveCompanionId(pendingChatProfile.id);
-            setChatProfile(pendingChatProfile);
-            setPendingChatProfile(null);
+          try {
+            const res = await fetch('/api/users/verify-identity', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                userId: getOrCreateClientId(),
+                photoDataUrl: payload.photoDataUrl,
+                realName: payload.realName,
+                city: payload.city,
+                telegramHandle: telegramAccount ?? undefined,
+                email: userEmail ?? undefined,
+                ageConfirmed: true,
+              }),
+            });
+            if (res.ok) {
+              const data = (await res.json()) as { user?: UserSyncSnapshot };
+              applyServerUserSnapshot(data.user);
+            }
+          } catch {
+            // fall back to basic telemetry ping
+            void trackUserActivity({
+              userId: getOrCreateClientId(),
+              isPhotoVerified: true,
+            });
           }
+          setVerifyPromptOpen(false);
+          setVerifyTargetName(null);
+          const resolve = verifyResolverRef.current;
+          verifyResolverRef.current = null;
+          resolve?.(true);
         }}
       />
 

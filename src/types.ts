@@ -46,13 +46,21 @@ export interface BackendOrderRecord extends SharedOrderCardData {
   updatedAt: number;
 }
 
+export type VerificationStatus = 'unverified' | 'pending_review' | 'approved' | 'rejected';
+
 export interface AdminUserRecord {
   userId: string;
   name: string;
+  verifiedRealName?: string;
   email?: string;
   telegramHandle?: string;
   loginProvider?: 'google' | 'telegram' | 'email';
   avatarUrl?: string;
+  verificationPhotoUrl?: string;
+  verificationStatus?: VerificationStatus;
+  verificationNote?: string;
+  verificationSubmittedAt?: number;
+  verificationReviewedAt?: number;
   telegramMessagedSupport?: boolean;
   telegramSupportMessage?: string;
   telegramVerifiedByAdmin?: boolean;
@@ -92,6 +100,7 @@ export interface AdminAnalyticsSummary {
   activeTodayUsers: number;
   certifiedUsers: number;
   verifiedPhotoUsers: number;
+  pendingIdentityReviews?: number;
   totalPurchases: number;
   totalRevenue: number;
   pendingVerificationOrders: number;
@@ -133,10 +142,21 @@ export interface ChatMessage {
   activityInvite?: ActivityInviteData;
 }
 
+export interface ThreadUserMeta {
+  userId?: string;
+  name?: string;
+  telegramHandle?: string;
+  avatarUrl?: string;
+  isPhotoVerified?: boolean;
+  isCertifiedMember?: boolean;
+  verificationStatus?: VerificationStatus;
+}
+
 export interface ChatThread {
   messages: ChatMessage[];
   userCount: number;
   updatedAt: number;
+  userMeta?: ThreadUserMeta;
 }
 
 export interface CartOrderItem {

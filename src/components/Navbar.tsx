@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Globe } from 'lucide-react';
 import { SUPPORTED_LANGUAGES, translate, type Lang } from '../data/i18n';
-import type { AppPage } from '../types';
+import type { AppPage, VerificationStatus } from '../types';
 import { TelegramLogo, UrbanCompanionLogo } from './BrandLogos';
 import { LuxuryChristmasTreeSvg } from './ChristmasOrnaments';
+import { ShieldCheck } from 'lucide-react';
 
 interface NavbarProps {
   lang: Lang;
@@ -16,6 +17,8 @@ interface NavbarProps {
   userEmail: string | null;
   telegramAccount: string | null;
   loginProvider?: 'google' | 'telegram' | 'email' | null;
+  verificationStatus?: VerificationStatus;
+  onOpenVerify?: () => void;
   onOpenLogin: () => void;
   onSignOut: () => void;
   headerBg?: string;
@@ -33,6 +36,8 @@ export function Navbar({
   userEmail,
   telegramAccount,
   loginProvider,
+  verificationStatus = 'unverified',
+  onOpenVerify,
   onOpenLogin,
   onSignOut,
   headerBg,
@@ -216,6 +221,46 @@ export function Navbar({
           </div>
 
           <span aria-hidden="true" className="w-px h-3.5 bg-[#E0D9CE]" />
+
+          {onOpenVerify && (
+            <button
+              type="button"
+              onClick={onOpenVerify}
+              title={
+                lang === 'zh'
+                  ? '个人信息与真人身份认证'
+                  : 'Personal Info & Identity Verification'
+              }
+              className={`h-7 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                verificationStatus === 'approved'
+                  ? 'bg-[#E7F8F0] text-[#065F46] border border-[#A7F3D0]'
+                  : verificationStatus === 'pending_review'
+                    ? 'bg-[#FEF3C7] text-[#92400E] border border-[#FCD34D]'
+                    : verificationStatus === 'rejected'
+                      ? 'bg-[#FEE2E2] text-[#991B1B] border border-[#FCA5A5]'
+                      : 'bg-[#F4EFE6] text-[#4D4943] border border-[#E6E1D8] hover:border-[#8A7452] hover:text-[#171614]'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">
+                {verificationStatus === 'approved'
+                  ? lang === 'zh'
+                    ? '已认证'
+                    : 'Verified'
+                  : verificationStatus === 'pending_review'
+                    ? lang === 'zh'
+                      ? '审核中'
+                      : 'Pending'
+                    : verificationStatus === 'rejected'
+                      ? lang === 'zh'
+                        ? '需重验'
+                        : 'Retry ID'
+                      : lang === 'zh'
+                        ? '身份认证'
+                        : 'Verify ID'}
+              </span>
+            </button>
+          )}
 
           {userEmail || telegramAccount ? (
             <button

@@ -2604,7 +2604,6 @@ export function ChatModal({
                       onClick={async () => {
                         setShowLeaveForm(false);
                         setTgErr('');
-                        onUnlockExclusiveTelegram(profile.id);
                         if (onSubmitTelegramApplication && telegramAccount) {
                           setApplyingTg(true);
                           try {
@@ -2619,6 +2618,7 @@ export function ChatModal({
                               source: 'chat',
                             });
                             if (res.ok) {
+                              onUnlockExclusiveTelegram(profile.id);
                               setGateFeedback(
                                 lang === 'zh'
                                   ? `已向客服 @Wendy990031 提交联系申请，您的飞机号 ${res.normalizedHandle || telegramAccount} 已发送给 ${profile.firstName}！`
@@ -2636,6 +2636,7 @@ export function ChatModal({
                             setApplyingTg(false);
                           }
                         } else {
+                          onUnlockExclusiveTelegram(profile.id);
                           setGateFeedback(t('gate.seeResult', { name: profile.firstName }));
                         }
                       }}
@@ -2671,7 +2672,6 @@ export function ChatModal({
                           return;
                         }
                         if (applyingTg) return;
-                        onUnlockExclusiveTelegram(profile.id);
                         if (onSubmitTelegramApplication) {
                           setApplyingTg(true);
                           try {
@@ -2686,6 +2686,7 @@ export function ChatModal({
                               source: 'chat',
                             });
                             if (res.ok) {
+                              onUnlockExclusiveTelegram(profile.id);
                               setGateFeedback(
                                 lang === 'zh'
                                   ? `已通过客服提交添加申请，您的飞机号 ${res.normalizedHandle || normalized} 已发送给 ${profile.firstName}！`
@@ -2699,6 +2700,7 @@ export function ChatModal({
                             setApplyingTg(false);
                           }
                         } else {
+                          onUnlockExclusiveTelegram(profile.id);
                           setGateFeedback(t('gate.success', { tg: normalized, name: profile.firstName }));
                           setShowLeaveForm(false);
                         }

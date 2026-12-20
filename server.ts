@@ -1052,19 +1052,36 @@ async function startServer() {
     };
   }
 
+  interface StoredThreadUserMeta {
+    userId?: string;
+    name?: string;
+    telegramHandle?: string;
+    avatarUrl?: string;
+    isPhotoVerified?: boolean;
+    isCertifiedMember?: boolean;
+    verificationStatus?: 'unverified' | 'pending_review' | 'approved' | 'rejected';
+  }
+
   interface StoredChatThread {
     messages: StoredChatMessage[];
     userCount: number;
     updatedAt: number;
+    userMeta?: StoredThreadUserMeta;
   }
 
   interface StoredUserRecord {
     userId: string;
     name: string;
+    verifiedRealName?: string;
     email?: string;
     telegramHandle?: string;
     loginProvider?: 'google' | 'telegram' | 'email';
     avatarUrl?: string;
+    verificationPhotoUrl?: string;
+    verificationStatus?: 'unverified' | 'pending_review' | 'approved' | 'rejected';
+    verificationNote?: string;
+    verificationSubmittedAt?: number;
+    verificationReviewedAt?: number;
     telegramMessagedSupport?: boolean;
     telegramSupportMessage?: string;
     telegramVerifiedByAdmin?: boolean;
@@ -1119,6 +1136,7 @@ async function startServer() {
     adminSessionSecret: string | null;
     orders: StoredOrderRecord[];
     threads: Record<string, StoredChatThread>;
+    clearedThreads?: Record<string, number>;
     users: Record<string, StoredUserRecord>;
     telegramSubmissions: TelegramSubmissionRecord[];
     companionOverrides: Record<string, CompanionOverrideRecord>;
@@ -1189,6 +1207,10 @@ async function startServer() {
             typeof parsed.adminSessionSecret === 'string' ? parsed.adminSessionSecret : null,
           orders: Array.isArray(parsed.orders) ? parsed.orders : [],
           threads: parsed.threads && typeof parsed.threads === 'object' ? parsed.threads : {},
+          clearedThreads:
+            parsed.clearedThreads && typeof parsed.clearedThreads === 'object'
+              ? parsed.clearedThreads
+              : {},
           users: parsed.users && typeof parsed.users === 'object' ? parsed.users : {},
           telegramSubmissions: Array.isArray(parsed.telegramSubmissions)
             ? parsed.telegramSubmissions
@@ -1219,6 +1241,7 @@ async function startServer() {
       adminSessionSecret: null,
       orders: [],
       threads: {},
+      clearedThreads: {},
       users: {},
       telegramSubmissions: [],
       companionOverrides: {},
@@ -1628,11 +1651,36 @@ async function startServer() {
         activityInvite: safeActivity,
       };
     });
+    const rawMeta = body.thread?.userMeta;
+    const prevMeta = store.threads[profileId]?.userMeta;
+    const nextUserMeta: StoredThreadUserMeta | undefined =
+      rawMeta && typeof rawMeta === 'object'
+        ? {
+            userId: cleanStr(rawMeta.userId, 64) || prevMeta?.userId,
+            name: cleanStr(rawMeta.name, 80) || prevMeta?.name,
+            telegramHandle: cleanStr(rawMeta.telegramHandle, 64) || prevMeta?.telegramHandle,
+            avatarUrl: cleanSafeImageUrl(rawMeta.avatarUrl) || prevMeta?.avatarUrl,
+            isPhotoVerified:
+              typeof rawMeta.isPhotoVerified === 'boolean'
+                ? rawMeta.isPhotoVerified
+                : prevMeta?.isPhotoVerified,
+            isCertifiedMember:
+              typeof rawMeta.isCertifiedMember === 'boolean'
+                ? rawMeta.isCertifiedMember
+                : prevMeta?.isCertifiedMember,
+            verificationStatus: rawMeta.verificationStatus ?? prevMeta?.verificationStatus,
+          }
+        : prevMeta;
+
     store.threads[profileId] = {
       messages: safeMessages,
       userCount: Math.max(0, Math.min(50, Number(body.thread?.userCount) || 0)),
       updatedAt: Date.now(),
+      userMeta: nextUserMeta,
     };
+    if (safeMessages.length > 0 && store.clearedThreads?.[profileId]) {
+      delete store.clearedThreads[profileId];
+    }
     persistStore();
     res.json({ ok: true });
   });
@@ -1644,7 +1692,10 @@ async function startServer() {
       res.status(400).json({ error: 'Invalid profileId.' });
       return;
     }
-    res.json({ thread: store.threads[profileId] ?? null });
+    res.json({
+      thread: store.threads[profileId] ?? null,
+      clearedAt: store.clearedThreads?.[profileId] ?? 0,
+    });
   });
 
   // Record a user-initiated or companion-initiated order share
@@ -2103,6 +2154,88 @@ async function startServer() {
     res.json({ user: updated });
   });
 
+  // Submit personal identity verification (camera selfie or uploaded photo + personal info -> /admin review)
+  app.post('/api/users/verify-identity', (req, res) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const userId = cleanStr(b.userId, 64) || `u-${Date.now().toString(36)}`;
+    if (!/^[a-zA-Z0-9_-]+$/.test(userId)) {
+      res.status(400).json({ error: 'Invalid userId.' });
+      return;
+    }
+
+    const realName = cleanStr(b.realName, 80);
+    const city = cleanStr(b.city, 80);
+    const email = cleanStr(b.email, 120) || undefined;
+    const telegramHandle = cleanStr(b.telegramHandle, 64) || undefined;
+    const photoDataUrl = typeof b.photoDataUrl === 'string' ? b.photoDataUrl.trim() : '';
+
+    let verificationPhotoUrl: string | undefined;
+    if (photoDataUrl) {
+      const match = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/i.exec(photoDataUrl);
+      if (match) {
+        const ext = match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase();
+        const buf = Buffer.from(match[2], 'base64');
+        if (buf.length > 0 && buf.length <= 6 * 1024 * 1024) {
+          const filename = `verify-${userId.replace(/[^a-zA-Z0-9_-]/g, '')}-${Date.now()}.${ext}`;
+          const filePath = path.resolve(UPLOADS_DIR, filename);
+          fs.writeFileSync(filePath, buf);
+          verificationPhotoUrl = `/uploads/${filename}`;
+        }
+      }
+    }
+
+    const updated = upsertUserRecord(userId, {
+      name: realName || undefined,
+      email,
+      telegramHandle,
+      city: city || undefined,
+      isPhotoVerified: true,
+    });
+
+    const now = Date.now();
+    if (realName) updated.verifiedRealName = realName;
+    if (verificationPhotoUrl) updated.verificationPhotoUrl = verificationPhotoUrl;
+    updated.verificationStatus =
+      updated.verificationStatus === 'approved' && updated.isCertifiedMember
+        ? 'approved'
+        : 'pending_review';
+    updated.verificationNote = undefined;
+    updated.verificationSubmittedAt = now;
+    updated.isValidUser = computeIsValidUser(updated);
+    store.users[userId] = updated;
+
+    persistStore();
+    res.status(201).json({ ok: true, user: updated });
+  });
+
+  // Poll live user profile & admin verification status back to frontend
+  app.get('/api/users/me', (req, res) => {
+    const userId = cleanStr(req.query.userId, 64);
+    if (!userId || !/^[a-zA-Z0-9_-]+$/.test(userId)) {
+      res.status(400).json({ error: 'Valid userId is required.' });
+      return;
+    }
+    const u = store.users[userId];
+    if (!u) {
+      res.json({ user: null });
+      return;
+    }
+    res.json({
+      user: {
+        userId: u.userId,
+        name: u.name,
+        verifiedRealName: u.verifiedRealName,
+        city: u.city,
+        isPhotoVerified: u.isPhotoVerified,
+        isCertifiedMember: u.isCertifiedMember,
+        verificationStatus: u.verificationStatus ?? 'unverified',
+        verificationNote: u.verificationNote,
+        verificationPhotoUrl: u.verificationPhotoUrl,
+        telegramVerifiedByAdmin: u.telegramVerifiedByAdmin,
+      },
+    });
+  });
+
   // Public read of companion portrait/gallery overrides
   app.get('/api/companions/overrides', (_req, res) => {
     res.json({ overrides: store.companionOverrides });
@@ -2138,6 +2271,9 @@ async function startServer() {
       activeTodayUsers: usersList.filter((u) => u.lastActiveAt >= dayAgo).length,
       certifiedUsers: usersList.filter((u) => u.isCertifiedMember).length,
       verifiedPhotoUsers: usersList.filter((u) => u.isPhotoVerified).length,
+      pendingIdentityReviews: usersList.filter(
+        (u) => u.verificationStatus === 'pending_review' || (u.isPhotoVerified && u.verificationStatus !== 'approved' && u.verificationStatus !== 'rejected')
+      ).length,
       totalPurchases: store.orders.length,
       totalRevenue: store.orders.reduce((sum, o) => sum + (o.discountedPrice || 0), 0),
       pendingVerificationOrders: store.orders.filter(
@@ -2210,6 +2346,28 @@ async function startServer() {
     }
     if (typeof b.isPhotoVerified === 'boolean') {
       existing.isPhotoVerified = b.isPhotoVerified;
+    }
+    if (
+      b.verificationStatus === 'approved' ||
+      b.verificationStatus === 'rejected' ||
+      b.verificationStatus === 'pending_review' ||
+      b.verificationStatus === 'unverified'
+    ) {
+      existing.verificationStatus = b.verificationStatus;
+      existing.verificationReviewedAt = Date.now();
+      if (b.verificationStatus === 'approved') {
+        existing.isPhotoVerified = true;
+        existing.isCertifiedMember = true;
+      } else if (b.verificationStatus === 'rejected') {
+        existing.isPhotoVerified = false;
+        existing.isCertifiedMember = false;
+      }
+    }
+    if (typeof b.verificationNote === 'string') {
+      existing.verificationNote = cleanStr(b.verificationNote, 300);
+    }
+    if (typeof b.verifiedRealName === 'string' && b.verifiedRealName.trim()) {
+      existing.verifiedRealName = cleanStr(b.verifiedRealName, 80);
     }
     if (typeof b.telegramVerifiedByAdmin === 'boolean') {
       existing.telegramVerifiedByAdmin = b.telegramVerifiedByAdmin;
@@ -2362,9 +2520,11 @@ async function startServer() {
     const profileId = cleanStr(req.params.profileId, 32);
     if (store.threads[profileId]) {
       delete store.threads[profileId];
-      persistStore();
     }
-    res.json({ ok: true, profileId });
+    store.clearedThreads = store.clearedThreads ?? {};
+    store.clearedThreads[profileId] = Date.now();
+    persistStore();
+    res.json({ ok: true, profileId, clearedAt: store.clearedThreads[profileId] });
   });
 
   // Admin Backend: Send message and/or companion-initiated shared-bill/gift order card into chat

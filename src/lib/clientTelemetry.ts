@@ -1,3 +1,5 @@
+import type { VerificationStatus } from '../types';
+
 const CLIENT_ID_KEY = 'uc_client_id';
 
 export function getOrCreateClientId(): string {
@@ -31,9 +33,20 @@ export interface TrackUserPayload {
   spentDelta?: number;
 }
 
-export async function trackUserActivity(payload: TrackUserPayload): Promise<{
+export interface UserSyncSnapshot {
   isCertifiedMember?: boolean;
-} | null> {
+  isPhotoVerified?: boolean;
+  verificationStatus?: VerificationStatus;
+  verificationNote?: string;
+  verificationPhotoUrl?: string;
+  verifiedRealName?: string;
+  city?: string;
+  telegramVerifiedByAdmin?: boolean;
+}
+
+export async function trackUserActivity(
+  payload: TrackUserPayload
+): Promise<UserSyncSnapshot | null> {
   try {
     const userId = payload.userId || getOrCreateClientId();
     const res = await fetch('/api/users/track', {
@@ -46,8 +59,20 @@ export async function trackUserActivity(payload: TrackUserPayload): Promise<{
     });
     if (!res.ok) return null;
     const data = (await res.json()) as {
-      user?: { isCertifiedMember?: boolean };
+      user?: UserSyncSnapshot;
     };
+    return data.user ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchMyProfileStatus(): Promise<UserSyncSnapshot | null> {
+  try {
+    const userId = getOrCreateClientId();
+    const res = await fetch(`/api/users/me?userId=${encodeURIComponent(userId)}`);
+    if (!res.ok) return null;
+    const data = (await res.json()) as { user?: UserSyncSnapshot | null };
     return data.user ?? null;
   } catch {
     return null;
