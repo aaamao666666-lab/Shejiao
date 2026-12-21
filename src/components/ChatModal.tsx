@@ -569,6 +569,12 @@ export function ChatModal({
     maxRepliesPerSession: 8,
   });
   const recentAutoReplyTsRef = useRef<Record<string, number[]>>({});
+  const pendingWaitOriginRef = useRef<Record<string, number>>({});
+  const catchUpAttemptedRef = useRef<Record<string, string>>({});
+  const latestThreadStateRef = useRef<{ messages: ChatMessage[]; userCount: number }>({
+    messages: [],
+    userCount: 0,
+  });
 
   const fetchLiveChatSettings = async () => {
     try {
@@ -614,6 +620,7 @@ export function ChatModal({
   // Seed initial system-framed dual-conversation guide if no thread exists yet
   useEffect(() => {
     replySessionRef.current += 1;
+    pendingWaitOriginRef.current = {};
     if (!profile) return;
     if (!thread) {
       const topTags = profileTags(profile, lang).slice(0, 2).join(' · ');
@@ -657,6 +664,7 @@ export function ChatModal({
   useEffect(() => {
     return () => {
       replySessionRef.current += 1;
+      pendingWaitOriginRef.current = {};
       stopVoicePlayback();
       cancelRecordingCleanup();
       synthesizedVoiceUrlsRef.current.forEach((url) => {
@@ -687,9 +695,49 @@ export function ChatModal({
 
   const messages: ChatMessage[] = thread?.messages ?? [];
   const userCount = thread?.userCount ?? 0;
+  latestThreadStateRef.current = { messages, userCount };
   const botVoiceCount = countBotVoiceMessages(messages);
   const voiceQuotaRemaining = Math.max(0, MAX_COMPANION_VOICE_REPLIES - botVoiceCount);
   const canUseCompanionVoice = voiceReplyEnabled && voiceQuotaRemaining > 0;
+
+  // Automatically catch up if a recent user message went unanswered (e.g. backgrounded iPhone Safari tab, modal close, or server restart)
+  useEffect(() => {
+    if (!profile) return;
+    const msgs = thread?.messages ?? [];
+    if (msgs.length === 0) return;
+    const lastMsg = msgs[msgs.length - 1];
+    if (lastMsg.sender !== 'user') return;
+    if (Date.now() - lastMsg.ts > 2 * 60 * 60 * 1000) return;
+    if (catchUpAttemptedRef.current[profile.id] === lastMsg.id) return;
+    if (replyActivity !== 'idle') return;
+    if (pendingWaitOriginRef.current[profile.id]) return;
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      void (async () => {
+        const liveCfg = await fetchLiveChatSettings();
+        if (cancelled || !liveCfg.autoReplyEnabled) return;
+        const latestMsgs = latestThreadStateRef.current.messages;
+        const latestLast = latestMsgs[latestMsgs.length - 1];
+        if (!latestLast || latestLast.sender !== 'user') return;
+        if (liveCfg.maxRepliesPerSession > 0 && countBotMessages(latestMsgs) >= liveCfg.maxRepliesPerSession) {
+          return;
+        }
+        catchUpAttemptedRef.current[profile.id] = latestLast.id;
+        pendingWaitOriginRef.current[profile.id] = latestLast.ts;
+        void deliverCompanionVoiceReply(latestMsgs, latestThreadStateRef.current.userCount, false, {
+          userPrompt: latestLast.voice?.transcript || latestLast.text,
+          waitStartedAt: latestLast.ts,
+        });
+      })();
+    }, 450);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [profile?.id, messages.length]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -752,7 +800,7 @@ export function ChatModal({
 
   if (!profile) return null;
 
-  const gateReached = userCount >= GATE_LIMIT;
+  const gateReached = !isCertifiedMember && !telegramAccount && userCount >= GATE_LIMIT;
   const remaining = Math.max(0, GATE_LIMIT - userCount);
 
   const isVoicePausedForProfile = (pid: string): boolean => {
@@ -771,10 +819,13 @@ export function ChatModal({
     if (isVoicePausedForProfile(profile.id)) {
       return { voiceDisabled: true };
     }
+    const ctrl = new AbortController();
+    const abortTimer = window.setTimeout(() => ctrl.abort(), 16_000);
     try {
       const res = await fetch('/api/companion-tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: ctrl.signal,
         body: JSON.stringify({
           userId: getOrCreateClientId(),
           text,
@@ -813,17 +864,20 @@ export function ChatModal({
       };
     } catch {
       return { voiceDisabled: true };
+    } finally {
+      window.clearTimeout(abortTimer);
     }
   };
 
   // Realistic human response pacing controlled by Admin settings (default 30s–55s, never instant).
-  // Keeps input unlocked during the natural unseen wait so the user can send follow-up messages freely.
+  // Uses wall-clock target timestamps + visibility recovery so iPhone Safari tab switching never freezes replies.
   const waitHumanReplyPace = async (
     mode: 'typing' | 'recording',
     replyLength: number,
     sessionId: number,
     parallelTask?: Promise<unknown>,
-    customDelayRangeSec?: { min: number; max: number }
+    customDelayRangeSec?: { min: number; max: number },
+    waitStartedAt?: number
   ): Promise<boolean> => {
     const cfg = autoReplySettingsRef.current;
     const minSec = Math.max(5, customDelayRangeSec?.min ?? cfg.minDelaySec ?? 30);
@@ -831,45 +885,71 @@ export function ChatModal({
     const totalTargetMs =
       minSec * 1000 + Math.floor(Math.random() * Math.max(1000, (maxSec - minSec) * 1000 + 1));
 
-    const readPauseMs = 1500 + Math.floor(Math.random() * 900);
-    const baseComposeMs = mode === 'recording' ? 2800 : 2400;
-    const lengthBonusMs = Math.min(1800, Math.round(replyLength * (mode === 'recording' ? 35 : 30)));
-    const composeMs = baseComposeMs + lengthBonusMs + Math.floor(Math.random() * 700);
+    const readPauseMs = 1300 + Math.floor(Math.random() * 800);
+    const baseComposeMs = mode === 'recording' ? 2400 : 2100;
+    const lengthBonusMs = Math.min(1600, Math.round(replyLength * (mode === 'recording' ? 30 : 25)));
+    const composeMs = baseComposeMs + lengthBonusMs + Math.floor(Math.random() * 600);
     const unseenWaitMs = Math.max(0, totalTargetMs - readPauseMs - composeMs);
 
-    // Phase 0: Realistic unseen life delay (she is busy / hasn't picked up her phone yet)
-    if (unseenWaitMs > 0) {
-      await new Promise((resolve) => window.setTimeout(resolve, unseenWaitMs));
+    const originTs = waitStartedAt ?? Date.now();
+    const unseenTargetTs = originTs + unseenWaitMs;
+
+    // Phase 0: Realistic unseen life delay tracked via real wall-clock time
+    if (Date.now() < unseenTargetTs) {
+      await new Promise<void>((resolve) => {
+        const check = () => {
+          if (replySessionRef.current !== sessionId || Date.now() >= unseenTargetTs) {
+            cleanup();
+            resolve();
+          }
+        };
+        const interval = window.setInterval(check, 350);
+        const onWake = () => check();
+        const cleanup = () => {
+          window.clearInterval(interval);
+          window.removeEventListener('focus', onWake);
+          document.removeEventListener('visibilitychange', onWake);
+        };
+        window.addEventListener('focus', onWake);
+        document.addEventListener('visibilitychange', onWake);
+      });
       if (replySessionRef.current !== sessionId) return false;
       // Re-check live rest-mode switch right before starting to type/record
       const fresh = await fetchLiveChatSettings();
       if (!fresh.autoReplyEnabled || replySessionRef.current !== sessionId) return false;
     }
 
-    // Phase 1: Brief reading pause right as she opens the chat
-    setReplyActivity('reading');
-    await new Promise((resolve) => window.setTimeout(resolve, readPauseMs));
-    if (replySessionRef.current !== sessionId) {
-      setReplyActivity('idle');
-      return false;
-    }
+    try {
+      // Phase 1: Brief reading pause right as she opens the chat
+      setReplyActivity('reading');
+      await new Promise((resolve) => window.setTimeout(resolve, readPauseMs));
+      if (replySessionRef.current !== sessionId) {
+        return false;
+      }
 
-    // Phase 2: Natural typing or voice-recording indicator right before delivery
-    setReplyActivity(mode);
-    const composeWait = new Promise<void>((resolve) => window.setTimeout(resolve, composeMs));
+      // Phase 2: Natural typing or voice-recording indicator right before delivery
+      setReplyActivity(mode);
+      const composeWait = new Promise<void>((resolve) => window.setTimeout(resolve, composeMs));
 
-    if (parallelTask) {
-      await Promise.all([composeWait, parallelTask.catch(() => undefined)]);
-    } else {
-      await composeWait;
-    }
+      if (parallelTask) {
+        const boundedParallel = Promise.race([
+          parallelTask.catch(() => undefined),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 20_000)),
+        ]);
+        await Promise.all([composeWait, boundedParallel]);
+      } else {
+        await composeWait;
+      }
 
-    if (replySessionRef.current !== sessionId) {
-      setReplyActivity('idle');
-      return false;
+      if (replySessionRef.current !== sessionId) {
+        return false;
+      }
+      return true;
+    } finally {
+      if (replySessionRef.current === sessionId) {
+        setReplyActivity('idle');
+      }
     }
-    setReplyActivity('idle');
-    return true;
   };
 
   const playAudioUrlClip = (msgId: string, audioUrl: string, durationSec: number) => {
@@ -947,6 +1027,8 @@ export function ChatModal({
     autoReplyPaused?: boolean;
     pauseReason?: string;
   }> => {
+    const ctrl = new AbortController();
+    const abortTimer = window.setTimeout(() => ctrl.abort(), 18_000);
     try {
       const endpoint = (localStorage.getItem('uc_bot_endpoint') || '').trim();
       const key = (localStorage.getItem('uc_bot_key') || '').trim();
@@ -963,6 +1045,7 @@ export function ChatModal({
       const res = await fetch('/api/chat-reply', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: ctrl.signal,
         body: JSON.stringify({
           userId: getOrCreateClientId(),
           profileId: profile.id,
@@ -1005,6 +1088,8 @@ export function ChatModal({
       }
     } catch {
       // fall through to local fallback
+    } finally {
+      window.clearTimeout(abortTimer);
     }
     return { reply: '' };
   };
@@ -1019,6 +1104,7 @@ export function ChatModal({
       audioMimeType?: string;
       userVoiceMsgId?: string;
       forceVoice?: boolean;
+      waitStartedAt?: number;
     }
   ) => {
     const sessionId = ++replySessionRef.current;
@@ -1036,9 +1122,12 @@ export function ChatModal({
     const recentList = (recentAutoReplyTsRef.current[profile.id] ?? []).filter(
       (ts) => nowTs - ts < 60_000
     );
+    let rateDelayStartAt = opts?.waitStartedAt;
     if (recentList.length >= liveCfg.maxRepliesPerMinute) {
-      recentAutoReplyTsRef.current[profile.id] = recentList;
-      return;
+      const sorted = [...recentList].sort((a, b) => a - b);
+      const oldestBlocking = sorted[sorted.length - liveCfg.maxRepliesPerMinute];
+      const nextWindowAt = oldestBlocking + 61_000 - Math.max(5, liveCfg.minDelaySec) * 1000;
+      rateDelayStartAt = Math.max(rateDelayStartAt ?? nowTs, nextWindowAt);
     }
 
     const voiceAvailable = voiceReplyEnabled && !isVoicePausedForProfile(profile.id);
@@ -1083,8 +1172,9 @@ export function ChatModal({
       replyMouthCue = smart.mouthCue;
 
       if (!replyText) {
+        const detectedLang = detectReplyLang(userTranscript || latestUserPrompt, lang);
         replyText = shouldSpeakVoice
-          ? generateCompanionVoiceReply(profile, lang, currentBotVoices)
+          ? generateCompanionVoiceReply(profile, detectedLang, currentBotVoices)
           : generateLocalReply(userTranscript || latestUserPrompt, profile, lang);
       }
 
@@ -1100,15 +1190,24 @@ export function ChatModal({
       shouldSpeakVoice ? 'recording' : 'typing',
       Math.max(20, latestUserPrompt.length + 14),
       sessionId,
-      prepareTask
+      prepareTask,
+      undefined,
+      rateDelayStartAt
     );
+    delete pendingWaitOriginRef.current[profile.id];
     if (!ok || autoReplyPaused || !replyText) return;
     recentAutoReplyTsRef.current[profile.id] = [...recentList, Date.now()];
+
+    const currentBase =
+      latestThreadStateRef.current.messages.length >= baseMessages.length
+        ? latestThreadStateRef.current.messages
+        : baseMessages;
+    const syncedCount = Math.max(nextCount, latestThreadStateRef.current.userCount);
 
     // Update user voice bubble with transcribed speech if we transcribed an audio recording
     const syncedBase =
       userTranscript && opts?.userVoiceMsgId
-        ? baseMessages.map((m) =>
+        ? currentBase.map((m) =>
             m.id === opts.userVoiceMsgId && m.voice
               ? {
                   ...m,
@@ -1119,7 +1218,7 @@ export function ChatModal({
                 }
               : m
           )
-        : baseMessages;
+        : currentBase;
 
     // Switch cleanly to text chat when rhythm calls for text, quota/billing paused, or real audio wasn't synthesized
     const canDeliverRealVoice = shouldSpeakVoice && Boolean(synthResult.audioUrl) && !synthResult.voiceDisabled;
@@ -1132,7 +1231,7 @@ export function ChatModal({
       };
       onUpdateThread(profile.id, {
         messages: [...syncedBase, botMsg],
-        userCount: nextCount,
+        userCount: syncedCount,
         updatedAt: Date.now(),
       });
       onBotMessageReceived?.(profile, replyText);
@@ -1167,7 +1266,7 @@ export function ChatModal({
 
     onUpdateThread(profile.id, {
       messages: [...syncedBase, botMsg],
-      userCount: nextCount,
+      userCount: syncedCount,
       updatedAt: Date.now(),
     });
     onBotMessageReceived?.(
@@ -1393,9 +1492,12 @@ export function ChatModal({
     const recentList = (recentAutoReplyTsRef.current[profile.id] ?? []).filter(
       (ts) => nowTs - ts < 60_000
     );
+    let rateAdjustedOrigin = pendingWaitOriginRef.current[profile.id] || nowTs;
     if (recentList.length >= liveCfg.maxRepliesPerMinute) {
-      recentAutoReplyTsRef.current[profile.id] = recentList;
-      return;
+      const sorted = [...recentList].sort((a, b) => a - b);
+      const oldestBlocking = sorted[sorted.length - liveCfg.maxRepliesPerMinute];
+      const nextWindowAt = oldestBlocking + 61_000 - Math.max(5, liveCfg.minDelaySec) * 1000;
+      rateAdjustedOrigin = Math.max(rateAdjustedOrigin, nextWindowAt);
     }
 
     // Fetch external auto-chat site / persona-grounded AI reply via backend during realistic 30s+ life delay
@@ -1423,8 +1525,9 @@ export function ChatModal({
       if (!replyText) {
         replyText = generateLocalReply(cleaned, profile, lang);
         if (shouldInviteContact) {
+          const inviteLang = detectReplyLang(cleaned, lang);
           replyText =
-            lang === 'zh'
+            inviteLang === 'zh'
               ? `${replyText} 对了，这里通知老延迟，方便的话加我一下私人联系方式聊吧。`
               : `${replyText} By the way, notifications here lag a bit — want to add my private contact?`;
         }
@@ -1438,14 +1541,28 @@ export function ChatModal({
       }
     })();
 
+    if (!pendingWaitOriginRef.current[profile.id]) {
+      pendingWaitOriginRef.current[profile.id] = rateAdjustedOrigin;
+    }
+    const waitStartedAt = Math.max(pendingWaitOriginRef.current[profile.id], rateAdjustedOrigin);
+
     const ok = await waitHumanReplyPace(
       shouldReplyWithVoice ? 'recording' : 'typing',
       Math.max(20, cleaned.length + 14),
       sessionId,
-      prepareTask
+      prepareTask,
+      undefined,
+      waitStartedAt
     );
+    delete pendingWaitOriginRef.current[profile.id];
     if (!ok || autoReplyPaused || !replyText) return;
     recentAutoReplyTsRef.current[profile.id] = [...recentList, Date.now()];
+
+    const latestBase =
+      latestThreadStateRef.current.messages.length >= nextMessages.length
+        ? latestThreadStateRef.current.messages
+        : nextMessages;
+    const syncedCount = Math.max(nextCount, latestThreadStateRef.current.userCount);
 
     const botMsgId = `b-${Date.now()}`;
     const deliverRealVoice =
@@ -1478,8 +1595,8 @@ export function ChatModal({
       ...(botVoice ? { voice: botVoice } : {}),
     };
     onUpdateThread(profile.id, {
-      messages: [...nextMessages, botMsg],
-      userCount: nextCount,
+      messages: [...latestBase, botMsg],
+      userCount: syncedCount,
       updatedAt: Date.now(),
     });
     onBotMessageReceived?.(profile, replyText);
@@ -3147,7 +3264,7 @@ export function ChatModal({
           {/* WhatsApp-Inspired Clean Composer Bar (Text + Voice Bar Recorder) */}
           <div className="px-3 sm:px-5 py-2.5 border-t border-[#DDE3E7] bg-[#F0F2F5] shrink-0">
             <div className="max-w-[840px] mx-auto">
-              {!gateReached && userCount > 0 && (
+              {!gateReached && !telegramAccount && !isCertifiedMember && userCount > 0 && remaining > 0 && (
                 <p className="mb-1.5 px-1 text-[11px] text-[#667781] tabular-nums">
                   {t('chat.remaining', { n: remaining })}
                 </p>

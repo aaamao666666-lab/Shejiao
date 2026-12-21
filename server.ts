@@ -730,6 +730,25 @@ interface PhotonFeature {
 }
 
 let aiBackoffUntil = 0;
+let heliumRateLimitedUntil = 0;
+
+function raceTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${ms}ms`));
+    }, ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
 
 async function resolveLocationFromCoords(lat: number, lon: number): Promise<string | null> {
   try {
@@ -5099,19 +5118,27 @@ async function startServer() {
         ? `Recent conversation:\n${historyTranscript}\n\nUser's latest message: ${userMessage}\n\nReply directly to the user in first person ("I"/"我") as ${profileName} in JSON:`
         : `User's message: ${userMessage}\n\nReply directly to the user in first person ("I"/"我") as ${profileName} in JSON:`;
 
-      const chatModels = ['gemini-helium', 'gemini-3.5-flash-lite'] as const;
-      let hitRateLimit = false;
+      const chatModels = (
+        Date.now() < heliumRateLimitedUntil
+          ? ['gemini-3.5-flash-lite']
+          : ['gemini-helium', 'gemini-3.5-flash-lite']
+      ) as ReadonlyArray<'gemini-helium' | 'gemini-3.5-flash-lite'>;
+      let allRateLimited = true;
       for (const chatModel of chatModels) {
         try {
-          const interaction = await ai.interactions.create({
-            model: chatModel,
-            input: promptInput,
-            system_instruction: systemInstruction,
-            ...(chatModel === 'gemini-helium'
-              ? { generation_config: { thinking_level: 'low' as const } }
-              : {}),
-            store: false,
-          });
+          const interaction = await raceTimeout(
+            ai.interactions.create({
+              model: chatModel,
+              input: promptInput,
+              system_instruction: systemInstruction,
+              ...(chatModel === 'gemini-helium'
+                ? { generation_config: { thinking_level: 'low' as const } }
+                : {}),
+              store: false,
+            }),
+            9_500,
+            `chat:${chatModel}`
+          );
 
           const rawOut = (interaction.output_text || '').trim();
           let replyText = '';
@@ -5160,6 +5187,7 @@ async function startServer() {
           }
 
           if (replyText) {
+            allRateLimited = false;
             res.json({
               reply: replyText,
               mood,
@@ -5171,13 +5199,20 @@ async function startServer() {
           }
         } catch (err) {
           const msg = err instanceof Error ? err.message : '';
-          if (msg.includes('429') || msg.toLowerCase().includes('quota') || msg.toLowerCase().includes('rate limit')) {
-            hitRateLimit = true;
+          const is429 =
+            msg.includes('429') ||
+            msg.toLowerCase().includes('quota') ||
+            msg.toLowerCase().includes('rate limit');
+          if (chatModel === 'gemini-helium' && (is429 || msg.includes('timed out'))) {
+            heliumRateLimitedUntil = Date.now() + 30 * 60_000;
+          }
+          if (!is429) {
+            allRateLimited = false;
           }
           console.warn(`[chat-reply] ${chatModel} failed:`, msg);
         }
       }
-      if (hitRateLimit) {
+      if (allRateLimited) {
         aiBackoffUntil = Date.now() + 30_000;
       }
     }
@@ -5480,31 +5515,35 @@ async function startServer() {
     let quotaHit = false;
 
     try {
-      const interaction = await audioAi.interactions.create({
-        model: 'gemini-3.8-flash-tts',
-        input: [
-          {
-            type: 'text',
-            text: expressiveScript,
-            annotations: [
+      const interaction = await raceTimeout(
+        audioAi.interactions.create({
+          model: 'gemini-3.8-flash-tts',
+          input: [
+            {
+              type: 'text',
+              text: expressiveScript,
+              annotations: [
+                {
+                  type: 'speech_metadata',
+                  style: styleDirective,
+                } as Record<string, unknown>,
+              ],
+            } as Record<string, unknown>,
+          ] as unknown as string,
+          response_format: { type: 'audio' } as unknown as Record<string, unknown>,
+          generation_config: {
+            speech_config: [
               {
-                type: 'speech_metadata',
-                style: styleDirective,
-              } as Record<string, unknown>,
+                language: locale,
+                voice,
+              },
             ],
           } as Record<string, unknown>,
-        ] as unknown as string,
-        response_format: { type: 'audio' } as unknown as Record<string, unknown>,
-        generation_config: {
-          speech_config: [
-            {
-              language: locale,
-              voice,
-            },
-          ],
-        } as Record<string, unknown>,
-        store: false,
-      });
+          store: false,
+        }),
+        11_000,
+        'tts:gemini-3.8-flash-tts'
+      );
 
       const out = (interaction as unknown as { output_audio?: { data?: string; mime_type?: string } }).output_audio;
       if (out?.data) {
@@ -5521,8 +5560,9 @@ async function startServer() {
 
     if (!audioBase64 && !quotaHit) {
       try {
-        const fallbackInteraction = await audioAi.interactions.create({
-          model: 'gemini-3.8-flash-lite-tts',
+        const fallbackInteraction = await raceTimeout(
+          audioAi.interactions.create({
+            model: 'gemini-3.8-flash-lite-tts',
           input: [
             {
               type: 'text',
@@ -5545,7 +5585,10 @@ async function startServer() {
             ],
           } as Record<string, unknown>,
           store: false,
-        });
+          }),
+          11_000,
+          'tts:gemini-3.8-flash-lite-tts'
+        );
 
         const out = (fallbackInteraction as unknown as { output_audio?: { data?: string; mime_type?: string } }).output_audio;
         if (out?.data) {

@@ -969,7 +969,11 @@ export default function App() {
         void fetch('/api/chat-sync', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ profileId: target.id, thread: updatedThread }),
+          body: JSON.stringify({
+            profileId: target.id,
+            userId: getOrCreateClientId(),
+            thread: updatedThread,
+          }),
         }).catch(() => {
           // ignore
         });
