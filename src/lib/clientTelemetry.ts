@@ -42,6 +42,8 @@ export interface UserSyncSnapshot {
   verifiedRealName?: string;
   city?: string;
   telegramVerifiedByAdmin?: boolean;
+  isBlocked?: boolean;
+  blockedReason?: string;
 }
 
 export async function trackUserActivity(
@@ -57,6 +59,16 @@ export async function trackUserActivity(
         userId,
       }),
     });
+    if (res.status === 403) {
+      const blockedData = (await res.json().catch(() => ({}))) as {
+        blocked?: boolean;
+        blockedReason?: string;
+      };
+      return {
+        isBlocked: true,
+        blockedReason: blockedData.blockedReason,
+      };
+    }
     if (!res.ok) return null;
     const data = (await res.json()) as {
       user?: UserSyncSnapshot;
@@ -71,6 +83,16 @@ export async function fetchMyProfileStatus(): Promise<UserSyncSnapshot | null> {
   try {
     const userId = getOrCreateClientId();
     const res = await fetch(`/api/users/me?userId=${encodeURIComponent(userId)}`);
+    if (res.status === 403) {
+      const blockedData = (await res.json().catch(() => ({}))) as {
+        blocked?: boolean;
+        blockedReason?: string;
+      };
+      return {
+        isBlocked: true,
+        blockedReason: blockedData.blockedReason,
+      };
+    }
     if (!res.ok) return null;
     const data = (await res.json()) as { user?: UserSyncSnapshot | null };
     return data.user ?? null;

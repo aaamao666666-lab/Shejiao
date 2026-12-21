@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Ban,
   BarChart3,
   Building2,
   Calendar,
@@ -31,8 +32,10 @@ import {
   ShoppingBag,
   Tag,
   Trash2,
+  Unlock,
   UserCheck,
   Users,
+  UserX,
   Utensils,
   Webhook,
   X,
@@ -54,15 +57,25 @@ import type {
   BackendOrderRecord,
   ChatMessage,
   ChatThread,
+  CompanionChatSession,
   CompanionOverridesMap,
+  CustomerQuality,
   ShareOrderCategory,
   ShareOrderMode,
   ShareOrderStatus,
   TelegramSubmissionRecord,
+  VoicePackRecord,
 } from '../types';
 import { EditorialPortrait } from './EditorialPortrait';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';
 import { setCompanionOverrides } from '../lib/companionOverrides';
+import {
+  AdminVoiceManagerPanel,
+  CompanionVoiceSelector,
+  DEFAULT_BUILTIN_VOICES,
+  type BuiltinVoiceOption,
+} from './AdminVoiceManagerPanel';
+import { AdminDailyCompanionStats } from './AdminDailyCompanionStats';
 import { getTelegramUrlForHandle } from '../lib/telegramAuth';
 
 interface AdminConsoleModalProps {
@@ -192,8 +205,13 @@ export function AdminConsoleModal({
   // Console tabs & data
   const [activeTab, setActiveTab] = useState<AdminTab>('analytics');
   const [selectedProfileId, setSelectedProfileId] = useState<string>(PROFILES[0].id);
+  const [selectedChatUserId, setSelectedChatUserId] = useState<string | null>(null);
+  const [chatCustomerFilter, setChatCustomerFilter] = useState<
+    'all' | 'today' | 'certified' | 'useless' | 'blocked'
+  >('all');
   const [orders, setOrders] = useState<BackendOrderRecord[]>([]);
   const [serverThreads, setServerThreads] = useState<Record<string, ChatThread>>({});
+  const [userThreads, setUserThreads] = useState<CompanionChatSession[]>([]);
   const [users, setUsers] = useState<AdminUserRecord[]>([]);
   const [telegramSubmissions, setTelegramSubmissions] = useState<TelegramSubmissionRecord[]>([]);
   const [telegramSearch, setTelegramSearch] = useState('');
@@ -203,20 +221,32 @@ export function AdminConsoleModal({
     totalUsers: 0,
     validUsers: 0,
     activeTodayUsers: 0,
+    todayNewUsers: 0,
+    todayChatUsers: 0,
+    todayChatSessions: 0,
+    todayCertifiedChatUsers: 0,
+    todayCertifiedUsers: 0,
     certifiedUsers: 0,
     verifiedPhotoUsers: 0,
+    blockedUsersCount: 0,
+    uselessUsersCount: 0,
     totalPurchases: 0,
     totalRevenue: 0,
     pendingVerificationOrders: 0,
     submittedTelegramsCount: 0,
     verifiedTelegramsCount: 0,
+    companionStats: [],
   });
   const [overrides, setOverrides] = useState<CompanionOverridesMap>({});
   const [loadingData, setLoadingData] = useState(false);
 
-  // Users filter, identity verification review & profile editor
+  // Users filter, identity verification review, useless customer screening & profile editor
   const [userSearch, setUserSearch] = useState('');
-  const [userFilter, setUserFilter] = useState<'all' | 'valid' | 'certified'>('all');
+  const [userFilter, setUserFilter] = useState<
+    'all' | 'today_chat' | 'valid' | 'certified' | 'useless' | 'blocked'
+  >('all');
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [batchNotice, setBatchNotice] = useState('');
   const [verifyFilter, setVerifyFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
   const [verifyNoteDrafts, setVerifyNoteDrafts] = useState<Record<string, string>>({});
   const [previewVerifyPhoto, setPreviewVerifyPhoto] = useState<{ url: string; name: string } | null>(null);
@@ -244,9 +274,11 @@ export function AdminConsoleModal({
   const [orderDateLabel, setOrderDateLabel] = useState('2026-12-24 19:30');
   const [orderNote, setOrderNote] = useState('');
 
-  // Companion photo upload state
+  // Companion photo upload & voice pack state
   const [uploadingPhotoKey, setUploadingPhotoKey] = useState<string | null>(null);
   const [photoFeedback, setPhotoFeedback] = useState<string>('');
+  const [voicePacks, setVoicePacks] = useState<VoicePackRecord[]>([]);
+  const [builtinVoices, setBuiltinVoices] = useState<BuiltinVoiceOption[]>(DEFAULT_BUILTIN_VOICES);
 
   // External auto-chat website connection state
   const [botPanelOpen, setBotPanelOpen] = useState(false);
@@ -273,13 +305,81 @@ export function AdminConsoleModal({
   const selectedProfile =
     PROFILES.find((p) => p.id === selectedProfileId) ?? PROFILES[0];
 
-  const mergedThread =
-    (serverThreads[selectedProfile.id]?.messages.length ?? 0) >=
-    (localThreads[selectedProfile.id]?.messages.length ?? 0)
-      ? serverThreads[selectedProfile.id] ?? localThreads[selectedProfile.id]
-      : localThreads[selectedProfile.id];
+  const usersById = useMemo(() => {
+    const map = new Map<string, AdminUserRecord>();
+    users.forEach((u) => map.set(u.userId, u));
+    return map;
+  }, [users]);
 
-  const messages = mergedThread?.messages ?? [];
+  const companionStatMap = useMemo(() => {
+    const map = new Map<string, NonNullable<AdminAnalyticsSummary['companionStats']>[number]>();
+    (analytics.companionStats ?? []).forEach((s) => map.set(s.profileId, s));
+    return map;
+  }, [analytics.companionStats]);
+
+  const isUserLowQuality = useCallback((u: AdminUserRecord): boolean => {
+    if (u.customerQuality === 'useless') return true;
+    if (u.customerQuality === 'high' || u.isCertifiedMember || u.isPhotoVerified || u.ordersCount > 0) {
+      return false;
+    }
+    return !u.telegramHandle && !u.email && u.messagesSent <= 1;
+  }, []);
+
+  // All independent customer chat sessions for the currently selected companion
+  const selectedCompanionSessions = useMemo<CompanionChatSession[]>(() => {
+    const fromServer = userThreads
+      .filter((s) => s.profileId === selectedProfile.id)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    if (fromServer.length > 0) return fromServer;
+    const fallbackThread = serverThreads[selectedProfile.id] ?? localThreads[selectedProfile.id];
+    if (fallbackThread && fallbackThread.messages.length > 0) {
+      const uid = fallbackThread.userMeta?.userId || `local-${selectedProfile.id}`;
+      return [
+        {
+          sessionKey: `${selectedProfile.id}::${uid}`,
+          profileId: selectedProfile.id,
+          userId: uid,
+          messages: fallbackThread.messages,
+          userCount: fallbackThread.userCount,
+          firstMessageAt: fallbackThread.messages[0]?.ts || fallbackThread.updatedAt,
+          updatedAt: fallbackThread.updatedAt,
+          lastUserMessageAt: [...fallbackThread.messages]
+            .reverse()
+            .find((m) => m.sender === 'user')?.ts,
+          userMeta: fallbackThread.userMeta,
+        },
+      ];
+    }
+    return [];
+  }, [userThreads, serverThreads, localThreads, selectedProfile.id]);
+
+  const filteredCompanionSessions = useMemo(() => {
+    const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+    return selectedCompanionSessions.filter((sess) => {
+      const uRec = usersById.get(sess.userId);
+      const isCert = Boolean(uRec?.isCertifiedMember || sess.userMeta?.isCertifiedMember);
+      const isBlk = Boolean(uRec?.isBlocked);
+      const isUseless = uRec ? isUserLowQuality(uRec) : sess.userCount <= 1 && !sess.userMeta?.telegramHandle;
+      if (chatCustomerFilter === 'today') {
+        return (sess.lastUserMessageAt ?? sess.updatedAt) >= dayAgo;
+      }
+      if (chatCustomerFilter === 'certified') return isCert;
+      if (chatCustomerFilter === 'blocked') return isBlk;
+      if (chatCustomerFilter === 'useless') return isUseless && !isBlk;
+      return true;
+    });
+  }, [selectedCompanionSessions, usersById, chatCustomerFilter, isUserLowQuality]);
+
+  const activeSession = useMemo(() => {
+    if (selectedChatUserId) {
+      const exact = selectedCompanionSessions.find((s) => s.userId === selectedChatUserId);
+      if (exact) return exact;
+    }
+    return filteredCompanionSessions[0] ?? selectedCompanionSessions[0] ?? null;
+  }, [selectedChatUserId, selectedCompanionSessions, filteredCompanionSessions]);
+
+  const activeChatUserRecord = activeSession ? usersById.get(activeSession.userId) ?? null : null;
+  const messages = activeSession?.messages ?? [];
 
   const presets = useMemo<OrderPresetItem[]>(() => {
     const cityLabel = `${selectedProfile.city}, ${selectedProfile.state}`;
@@ -358,6 +458,7 @@ export function AdminConsoleModal({
       const data = (await res.json()) as {
         orders?: BackendOrderRecord[];
         threads?: Record<string, ChatThread>;
+        userThreads?: CompanionChatSession[];
         users?: AdminUserRecord[];
         telegramSubmissions?: TelegramSubmissionRecord[];
         companionOverrides?: CompanionOverridesMap;
@@ -365,6 +466,7 @@ export function AdminConsoleModal({
       };
       if (Array.isArray(data.orders)) setOrders(data.orders);
       if (data.threads && typeof data.threads === 'object') setServerThreads(data.threads);
+      if (Array.isArray(data.userThreads)) setUserThreads(data.userThreads);
       if (Array.isArray(data.users)) setUsers(data.users);
       if (Array.isArray(data.telegramSubmissions)) {
         setTelegramSubmissions(data.telegramSubmissions);
@@ -408,11 +510,31 @@ export function AdminConsoleModal({
     }
   }, []);
 
+  const fetchVoicePacks = useCallback(async (authToken: string) => {
+    try {
+      const res = await fetch('/api/admin/voice-packs', {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (!res.ok) return;
+      const d = (await res.json()) as {
+        voicePacks?: VoicePackRecord[];
+        builtinVoices?: BuiltinVoiceOption[];
+      };
+      if (Array.isArray(d.voicePacks)) setVoicePacks(d.voicePacks);
+      if (Array.isArray(d.builtinVoices) && d.builtinVoices.length > 0) {
+        setBuiltinVoices(d.builtinVoices);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
   useEffect(() => {
     if (!open) return;
     if (token) {
       void fetchOverview(token);
       void fetchBotConfig(token);
+      void fetchVoicePacks(token);
       const timer = window.setInterval(() => {
         void fetchOverview(token, true);
       }, 5000);
@@ -429,7 +551,7 @@ export function AdminConsoleModal({
         setNeedsSetup(false);
       })
       .finally(() => setCheckingAuth(false));
-  }, [open, token, fetchOverview, fetchBotConfig]);
+  }, [open, token, fetchOverview, fetchBotConfig, fetchVoicePacks]);
 
   const handleSaveBotConfig = async (runTest = false) => {
     if (!token) return;
@@ -572,21 +694,28 @@ export function AdminConsoleModal({
 
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
+    const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
     return users.filter((u) => {
+      if (userFilter === 'today_chat' && !((u.lastChatAt ?? 0) >= dayAgo)) return false;
       if (userFilter === 'valid' && !u.isValidUser) return false;
       if (userFilter === 'certified' && !u.isCertifiedMember) return false;
+      if (userFilter === 'useless' && (u.isBlocked || !isUserLowQuality(u))) return false;
+      if (userFilter === 'blocked' && !u.isBlocked) return false;
       if (!q) return true;
       return (
         u.name.toLowerCase().includes(q) ||
+        (u.verifiedRealName || '').toLowerCase().includes(q) ||
         u.userId.toLowerCase().includes(q) ||
         (u.telegramHandle || '').toLowerCase().includes(q) ||
         (u.telegramSupportMessage || '').toLowerCase().includes(q) ||
         (u.email || '').toLowerCase().includes(q) ||
+        (u.lastIp || '').toLowerCase().includes(q) ||
+        (u.deviceLabel || '').toLowerCase().includes(q) ||
         (u.loginProvider || '').toLowerCase().includes(q) ||
         (u.city || '').toLowerCase().includes(q)
       );
     });
-  }, [users, userSearch, userFilter]);
+  }, [users, userSearch, userFilter, isUserLowQuality]);
 
   const filteredTelegrams = useMemo(() => {
     const q = telegramSearch.trim().toLowerCase();
@@ -776,6 +905,94 @@ export function AdminConsoleModal({
     }
   };
 
+  const handleToggleUserBlocked = async (u: AdminUserRecord, alsoBlockIp = false) => {
+    if (!token) return;
+    setSavingUserId(u.userId);
+    try {
+      const nextBlocked = !u.isBlocked;
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(u.userId)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          isBlocked: nextBlocked,
+          blockIp: nextBlocked ? alsoBlockIp : false,
+          blockedReason: nextBlocked
+            ? isZh
+              ? '经平台管理员筛选，您的平台访问权限已关闭。'
+              : 'Your platform access has been closed by the administrator.'
+            : undefined,
+        }),
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { user: AdminUserRecord };
+      setUsers((prev) => prev.map((x) => (x.userId === u.userId ? data.user : x)));
+      void fetchOverview(token, true);
+    } finally {
+      setSavingUserId(null);
+    }
+  };
+
+  const handleSetUserQuality = async (u: AdminUserRecord, nextQuality: CustomerQuality) => {
+    if (!token) return;
+    setSavingUserId(u.userId);
+    try {
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(u.userId)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ customerQuality: nextQuality }),
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { user: AdminUserRecord };
+      setUsers((prev) => prev.map((x) => (x.userId === u.userId ? data.user : x)));
+      void fetchOverview(token, true);
+    } finally {
+      setSavingUserId(null);
+    }
+  };
+
+  const handleBatchUserAction = async (
+    action: 'block_useless' | 'delete_useless' | 'unblock_all'
+  ) => {
+    if (!token || batchBusy) return;
+    setBatchBusy(true);
+    setBatchNotice('');
+    try {
+      const res = await fetch('/api/admin/users/batch-action', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ action }),
+      });
+      if (!res.ok) return;
+      const d = (await res.json()) as { affected?: number };
+      const count = d.affected ?? 0;
+      setBatchNotice(
+        action === 'block_useless'
+          ? isZh
+            ? `已关闭 ${count} 位无用客户的平台访问权限。`
+            : `Blocked ${count} low-intent customers from accessing the platform.`
+          : action === 'delete_useless'
+            ? isZh
+              ? `已清理 ${count} 条无用访客记录。`
+              : `Removed ${count} low-intent visitor records.`
+            : isZh
+              ? `已恢复 ${count} 位用户的平台访问权限。`
+              : `Restored access for ${count} users.`
+      );
+      void fetchOverview(token, true);
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
   const handleDeleteUser = async (userId: string) => {
     if (!token) return;
     setSavingUserId(userId);
@@ -786,6 +1003,7 @@ export function AdminConsoleModal({
       });
       if (!res.ok) return;
       setUsers((prev) => prev.filter((x) => x.userId !== userId));
+      setUserThreads((prev) => prev.filter((s) => s.userId !== userId));
       void fetchOverview(token, true);
     } finally {
       setSavingUserId(null);
@@ -847,6 +1065,7 @@ export function AdminConsoleModal({
         },
         body: JSON.stringify({
           profileId: selectedProfile.id,
+          userId: activeSession?.userId,
           profileName: selectedProfile.name,
           text: replyText.trim(),
         }),
@@ -859,9 +1078,17 @@ export function AdminConsoleModal({
       const data = (await res.json()) as {
         message: ChatMessage;
         thread: ChatThread;
+        session?: CompanionChatSession;
       };
       setReplyText('');
       setServerThreads((prev) => ({ ...prev, [selectedProfile.id]: data.thread }));
+      if (data.session) {
+        setUserThreads((prev) => [
+          data.session!,
+          ...prev.filter((s) => s.sessionKey !== data.session!.sessionKey),
+        ]);
+        setSelectedChatUserId(data.session.userId);
+      }
       onAdminDispatchedMessage(selectedProfile, data.thread, data.message);
     } finally {
       setSendingReply(false);
@@ -875,6 +1102,7 @@ export function AdminConsoleModal({
     const targetProfile = overrideOrder
       ? PROFILES.find((p) => p.id === overrideOrder.profileId) ?? selectedProfile
       : selectedProfile;
+    const targetUserId = overrideOrder?.userId || activeSession?.userId;
 
     const category = overrideOrder ? overrideOrder.category : orderCat;
     const mode = overrideOrder ? overrideOrder.mode : orderMode;
@@ -919,6 +1147,7 @@ export function AdminConsoleModal({
         },
         body: JSON.stringify({
           profileId: targetProfile.id,
+          userId: targetUserId,
           profileName: targetProfile.name,
           text: noteVal,
           order: {
@@ -947,11 +1176,19 @@ export function AdminConsoleModal({
         message: ChatMessage;
         order?: BackendOrderRecord;
         thread: ChatThread;
+        session?: CompanionChatSession;
       };
       setReplyText('');
       setOrderNote('');
       setOrderPanelOpen(false);
       setSelectedProfileId(targetProfile.id);
+      if (data.session) {
+        setUserThreads((prev) => [
+          data.session!,
+          ...prev.filter((s) => s.sessionKey !== data.session!.sessionKey),
+        ]);
+        setSelectedChatUserId(data.session.userId);
+      }
       setActiveTab('chat');
       setServerThreads((prev) => ({ ...prev, [targetProfile.id]: data.thread }));
       if (data.order) {
@@ -1001,9 +1238,10 @@ export function AdminConsoleModal({
     void fetchOverview(token, true);
   };
 
-  const handleClearThread = async (profileId: string) => {
+  const handleClearThread = async (profileId: string, userId?: string) => {
     if (!token) return;
-    const res = await fetch(`/api/admin/threads/${encodeURIComponent(profileId)}`, {
+    const qs = userId ? `?userId=${encodeURIComponent(userId)}` : '';
+    const res = await fetch(`/api/admin/threads/${encodeURIComponent(profileId)}${qs}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -1013,11 +1251,20 @@ export function AdminConsoleModal({
       return;
     }
     if (!res.ok) return;
-    setServerThreads((prev) => {
-      const next = { ...prev };
-      delete next[profileId];
-      return next;
-    });
+    if (userId) {
+      const sk = `${profileId}::${userId}`;
+      setUserThreads((prev) => prev.filter((s) => s.sessionKey !== sk));
+      if (selectedChatUserId === userId) {
+        setSelectedChatUserId(null);
+      }
+    } else {
+      setServerThreads((prev) => {
+        const next = { ...prev };
+        delete next[profileId];
+        return next;
+      });
+    }
+    void fetchOverview(token, true);
   };
 
   const handleCompanionPhotoUpload = async (
@@ -1400,7 +1647,10 @@ export function AdminConsoleModal({
               }`}
             >
               <MessageSquare className="w-4 h-4" />
-              <span>{isZh ? '聊天窗 · 商品订单分享' : 'Live Chat & Share'}</span>
+              <span>{isZh ? '各人物独立聊天窗' : 'Companion Inboxes'}</span>
+              <span className="px-1.5 py-0.5 rounded-md bg-[#171614]/80 text-white font-mono-tabular text-[11px]">
+                {analytics.todayChatSessions ?? userThreads.length}
+              </span>
             </button>
 
             <button
@@ -1413,123 +1663,210 @@ export function AdminConsoleModal({
               }`}
             >
               <Camera className="w-4 h-4" />
-              <span>{isZh ? '人物照片上传' : 'Companion Photos'}</span>
+              <span>{isZh ? '人物照片与语音' : 'Photos & Voices'}</span>
               <span className="px-1.5 py-0.5 rounded-md bg-[#171614]/15 text-current font-mono-tabular text-[11px]">
                 {Object.keys(overrides).length}/{PROFILES.length}
               </span>
             </button>
           </div>
 
-          {/* TAB 1: USER ANALYTICS, VALID USERS & PROFILE DIRECTORY */}
+          {/* TAB 1: DAILY ANALYTICS, PER-COMPANION BREAKDOWN, USER CRM & ACCESS CONTROL */}
           {activeTab === 'analytics' && (
             <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-5">
-              {/* Top KPI Metrics */}
+              {/* Top Executive Daily KPI Metrics */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                <div className="p-4 rounded-2xl bg-white border border-[#E6E1D8]">
-                  <p className="text-[11.5px] font-medium text-[#7C766D]">
-                    {isZh ? '总访问统计用户' : 'Total Tracked Users'}
+                <div className="p-4 rounded-2xl bg-white border border-[#171614]/25">
+                  <p className="text-[11.5px] font-medium text-[#6B655D]">
+                    {isZh ? '今日找我们聊天人数' : "Today's Chatting Users"}
                   </p>
                   <p className="mt-1 font-mono-tabular text-[26px] font-bold text-[#171614]">
-                    {analytics.totalUsers}
+                    {analytics.todayChatUsers ?? 0}
+                    <span className="ml-1.5 text-[13px] font-normal text-[#6B655D]">
+                      {isZh ? '人' : 'users'}
+                    </span>
                   </p>
-                  <p className="mt-1 text-[11px] text-[#059669] font-medium">
+                  <p className="mt-1 text-[11.5px] text-[#059669] font-medium font-mono-tabular">
                     {isZh
-                      ? `24h 活跃 ${analytics.activeTodayUsers} 人`
-                      : `${analytics.activeTodayUsers} active in 24h`}
+                      ? `其中已认证 ${analytics.todayCertifiedChatUsers ?? 0} 人 · ${analytics.todayChatSessions ?? 0} 个独立窗口`
+                      : `${analytics.todayCertifiedChatUsers ?? 0} certified · ${analytics.todayChatSessions ?? 0} chats`}
                   </p>
                 </div>
 
                 <div className="p-4 rounded-2xl bg-white border border-[#059669]/35">
                   <p className="text-[11.5px] font-medium text-[#065F46]">
-                    {isZh ? '有效统计用户 (高质量)' : 'Valid Engaged Users'}
+                    {isZh ? '总认证会员 / 实拍核验' : 'Certified / Photo Verified'}
                   </p>
                   <p className="mt-1 font-mono-tabular text-[26px] font-bold text-[#059669]">
-                    {analytics.validUsers}
-                  </p>
-                  <p className="mt-1 text-[11px] text-[#5C564E]">
-                    {isZh
-                      ? '已绑定账号/拍照核验/下单或深度互动'
-                      : 'Bound account, photo-verified, ordered or 2+ msgs'}
-                  </p>
-                </div>
-
-                <div className="p-4 rounded-2xl bg-white border border-[#E6E1D8]">
-                  <p className="text-[11.5px] font-medium text-[#7C766D]">
-                    {isZh ? '认证会员 / 已拍照' : 'Certified / Photo Verified'}
-                  </p>
-                  <p className="mt-1 font-mono-tabular text-[26px] font-bold text-[#8A7452]">
                     {analytics.certifiedUsers}{' '}
                     <span className="text-[16px] font-normal text-[#7C766D]">
                       / {analytics.verifiedPhotoUsers}
                     </span>
                   </p>
-                  <p className="mt-1 text-[11px] text-[#5C564E]">
-                    {isZh ? '可在下方一键开通或取消认证' : 'Toggle member tier directly below'}
+                  <p className="mt-1 text-[11.5px] text-[#5C564E] font-mono-tabular">
+                    {isZh
+                      ? `今日活跃认证 ${analytics.todayCertifiedUsers ?? 0} 人 · 待审 ${analytics.pendingIdentityReviews ?? 0} 人`
+                      : `${analytics.todayCertifiedUsers ?? 0} today · ${analytics.pendingIdentityReviews ?? 0} pending`}
                   </p>
                 </div>
 
                 <div className="p-4 rounded-2xl bg-white border border-[#E6E1D8]">
                   <p className="text-[11.5px] font-medium text-[#7C766D]">
-                    {isZh ? '累计商品订单 / 成交额' : 'Purchases / Gross Value'}
+                    {isZh ? '总访问用户 / 有效客户' : 'Total / Valid Customers'}
                   </p>
                   <p className="mt-1 font-mono-tabular text-[26px] font-bold text-[#171614]">
-                    {analytics.totalPurchases}{' '}
+                    {analytics.totalUsers}{' '}
                     <span className="text-[16px] font-semibold text-[#8A7452]">
-                      · ${analytics.totalRevenue.toLocaleString()}
+                      / {analytics.validUsers}
                     </span>
                   </p>
-                  <p className="mt-1 text-[11px] text-[#B45309]">
+                  <p className="mt-1 text-[11.5px] text-[#5C564E] font-mono-tabular">
                     {isZh
-                      ? `待验证/待确认 ${analytics.pendingVerificationOrders} 笔`
-                      : `${analytics.pendingVerificationOrders} awaiting verification`}
+                      ? `今日新增 ${analytics.todayNewUsers ?? 0} 人 · 24h 活跃 ${analytics.activeTodayUsers} 人`
+                      : `${analytics.todayNewUsers ?? 0} new today · ${analytics.activeTodayUsers} active 24h`}
+                  </p>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-white border border-[#FECACA]">
+                  <p className="text-[11.5px] font-medium text-[#991B1B]">
+                    {isZh ? '已关闭访问 / 疑似无用客户' : 'Blocked / Low-Intent Users'}
+                  </p>
+                  <p className="mt-1 font-mono-tabular text-[26px] font-bold text-[#B91C1C]">
+                    {analytics.blockedUsersCount ?? 0}{' '}
+                    <span className="text-[16px] font-normal text-[#7C766D]">
+                      / {analytics.uselessUsersCount ?? 0}
+                    </span>
+                  </p>
+                  <p className="mt-1 text-[11.5px] text-[#5C564E]">
+                    {isZh ? '下方支持单个或一键禁止无用客户访问' : 'Block or prune useless users below'}
                   </p>
                 </div>
               </div>
 
-              {/* Filter & Search Toolbar */}
-              <div className="p-3.5 rounded-2xl bg-white border border-[#E6E1D8] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {(
-                    [
-                      { id: 'all', label: isZh ? `全部用户 (${users.length})` : `All (${users.length})` },
-                      {
-                        id: 'valid',
-                        label: isZh
-                          ? `有效用户 (${analytics.validUsers})`
-                          : `Valid Only (${analytics.validUsers})`,
-                      },
-                      {
-                        id: 'certified',
-                        label: isZh
-                          ? `认证会员 (${analytics.certifiedUsers})`
-                          : `Certified (${analytics.certifiedUsers})`,
-                      },
-                    ] as const
-                  ).map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => setUserFilter(f.id)}
-                      className={`h-8 px-3 rounded-lg text-[12px] font-semibold cursor-pointer ${
-                        userFilter === f.id
-                          ? 'bg-[#171614] text-white'
-                          : 'bg-[#F4EFE6] text-[#4D4943] hover:text-[#171614]'
-                      }`}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
+              {/* Per-Companion Today Chat & Certification Breakdown */}
+              <AdminDailyCompanionStats
+                lang={lang}
+                companionStats={analytics.companionStats ?? []}
+                onOpenCompanionChat={(p) => {
+                  setSelectedProfileId(p.id);
+                  setSelectedChatUserId(null);
+                  setActiveTab('chat');
+                }}
+              />
+
+              {/* Customer Screening, Access Control & Search Toolbar */}
+              <div className="p-4 rounded-2xl bg-white border border-[#E6E1D8] space-y-3">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { id: 'all', label: isZh ? `全部用户 (${users.length})` : `All (${users.length})` },
+                        {
+                          id: 'today_chat',
+                          label: isZh
+                            ? `今日来聊 (${analytics.todayChatUsers ?? 0})`
+                            : `Chatted Today (${analytics.todayChatUsers ?? 0})`,
+                        },
+                        {
+                          id: 'certified',
+                          label: isZh
+                            ? `已认证会员 (${analytics.certifiedUsers})`
+                            : `Certified (${analytics.certifiedUsers})`,
+                        },
+                        {
+                          id: 'valid',
+                          label: isZh
+                            ? `有效客户 (${analytics.validUsers})`
+                            : `Valid (${analytics.validUsers})`,
+                        },
+                        {
+                          id: 'useless',
+                          label: isZh
+                            ? `疑似无用客户 (${analytics.uselessUsersCount ?? 0})`
+                            : `Useless (${analytics.uselessUsersCount ?? 0})`,
+                        },
+                        {
+                          id: 'blocked',
+                          label: isZh
+                            ? `已关闭访问 (${analytics.blockedUsersCount ?? 0})`
+                            : `Blocked (${analytics.blockedUsersCount ?? 0})`,
+                        },
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setUserFilter(f.id)}
+                        className={`h-8 px-3 rounded-lg text-[12px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                          userFilter === f.id
+                            ? f.id === 'blocked'
+                              ? 'bg-[#B91C1C] text-white'
+                              : 'bg-[#171614] text-white'
+                            : 'bg-[#F4EFE6] text-[#4D4943] hover:text-[#171614]'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="relative w-full lg:w-64 shrink-0">
+                    <Search className="w-3.5 h-3.5 text-[#7C766D] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={userSearch}
+                      onChange={(e) => setUserSearch(e.target.value)}
+                      placeholder={isZh ? '搜姓名、ID、飞机号、IP、城市…' : 'Search name, ID, TG, IP, city…'}
+                      className="w-full h-9 pl-8 pr-3 rounded-xl border border-[#D7D1C6] bg-[#F8F7F4] text-[12.5px] text-[#171614] focus:outline-none focus:border-[#171614]"
+                    />
+                  </div>
                 </div>
 
-                <div className="relative w-full sm:w-64">
-                  <Search className="w-3.5 h-3.5 text-[#7C766D] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={userSearch}
-                    onChange={(e) => setUserSearch(e.target.value)}
-                    placeholder={isZh ? '搜索昵称、Telegram、邮箱、城市…' : 'Search name, Telegram, city…'}
-                    className="w-full h-9 pl-8 pr-3 rounded-xl border border-[#D7D1C6] bg-[#F8F7F4] text-[12.5px] text-[#171614] focus:outline-none focus:border-[#171614]"
-                  />
+                {/* One-Click Useless Customer Screening Actions */}
+                <div className="pt-2.5 border-t border-[#EFECE6] flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[12px] text-[#6B655D]">
+                    {batchNotice ? (
+                      <span className="text-[#059669] font-semibold">{batchNotice}</span>
+                    ) : isZh ? (
+                      '筛选无用客户：未认证、未绑定联系方式且无实质互动的访客可一键禁止访问平台或清理记录。'
+                    ) : (
+                      'Screen out low-intent visitors (unverified, no contact, ≤1 msg) by blocking platform access or pruning records.'
+                    )}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={batchBusy || (analytics.uselessUsersCount ?? 0) === 0}
+                      onClick={() => void handleBatchUserAction('block_useless')}
+                      className="h-8 px-3 rounded-lg bg-[#FEF2F2] border border-[#FECACA] hover:bg-[#FEE2E2] text-[#B91C1C] text-[12px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-45"
+                    >
+                      <Ban className="w-3.5 h-3.5" />
+                      <span>
+                        {isZh
+                          ? `一键关闭无用客户访问 (${analytics.uselessUsersCount ?? 0})`
+                          : `Block Useless (${analytics.uselessUsersCount ?? 0})`}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={batchBusy || (analytics.uselessUsersCount ?? 0) === 0}
+                      onClick={() => void handleBatchUserAction('delete_useless')}
+                      className="h-8 px-3 rounded-lg border border-[#D7D1C6] bg-white hover:border-[#171614] text-[#4D4943] text-[12px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-45"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>{isZh ? '清理无用记录' : 'Prune Useless'}</span>
+                    </button>
+                    {(analytics.blockedUsersCount ?? 0) > 0 && (
+                      <button
+                        type="button"
+                        disabled={batchBusy}
+                        onClick={() => void handleBatchUserAction('unblock_all')}
+                        className="h-8 px-3 rounded-lg border border-[#D7D1C6] bg-[#F8F7F4] hover:border-[#171614] text-[#171614] text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-45"
+                      >
+                        <Unlock className="w-3.5 h-3.5" />
+                        <span>{isZh ? '全部解封' : 'Unblock All'}</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -1545,10 +1882,17 @@ export function AdminConsoleModal({
                 </div>
               ) : (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
-                  {filteredUsers.map((u) => (
+                  {filteredUsers.map((u) => {
+                    const lowQuality = isUserLowQuality(u);
+                    const chattedNames = (u.chattedProfiles ?? [])
+                      .map((pid) => PROFILES.find((p) => p.id === pid)?.firstName || pid)
+                      .filter(Boolean);
+                    return (
                     <div
                       key={u.userId}
-                      className="p-4 rounded-2xl bg-white border border-[#E6E1D8] space-y-3"
+                      className={`p-4 rounded-2xl bg-white border space-y-3 ${
+                        u.isBlocked ? 'border-[#FCA5A5] bg-[#FFFBFB]' : 'border-[#E6E1D8]'
+                      }`}
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-center gap-3 min-w-0">
@@ -1559,38 +1903,43 @@ export function AdminConsoleModal({
                               className="w-11 h-11 rounded-full object-cover border border-[#E6E1D8] shrink-0"
                             />
                           ) : (
-                            <div className="w-11 h-11 rounded-full bg-[#171614] text-[#E5D4B3] font-display text-[18px] font-semibold flex items-center justify-center shrink-0">
+                            <div
+                              className={`w-11 h-11 rounded-full font-display text-[18px] font-semibold flex items-center justify-center shrink-0 ${
+                                u.isBlocked
+                                  ? 'bg-[#B91C1C] text-white'
+                                  : 'bg-[#171614] text-[#E5D4B3]'
+                              }`}
+                            >
                               {u.name.charAt(0).toUpperCase()}
                             </div>
                           )}
                           <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-1.5">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                               <span className="text-[14.5px] font-semibold text-[#171614] truncate">
-                                {u.name}
+                                {u.verifiedRealName || u.name}
                               </span>
-                              {u.loginProvider === 'google' && (
-                                <span className="px-1.5 py-0.5 rounded bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] text-[10px] font-bold inline-flex items-center gap-1">
-                                  <span>G</span>
-                                  <span>{isZh ? 'Google 账号' : 'Google'}</span>
-                                </span>
-                              )}
-                              {u.isValidUser && (
-                                <span className="px-1.5 py-0.5 rounded bg-[#D1FAE5] text-[#065F46] text-[10px] font-bold">
-                                  {isZh ? '有效用户' : 'VALID'}
-                                </span>
-                              )}
-                              {u.isCertifiedMember ? (
-                                <span className="px-1.5 py-0.5 rounded bg-[#171614] text-[#E5D4B3] text-[10px] font-bold">
-                                  {isZh ? '认证会员' : 'CERTIFIED'}
-                                </span>
-                              ) : (
-                                <span className="px-1.5 py-0.5 rounded bg-[#FEF3C7] text-[#92400E] text-[10px] font-semibold">
-                                  {isZh ? '未认证' : 'UNVERIFIED'}
-                                </span>
-                              )}
+                              <span className="text-[11.5px] font-semibold">
+                                {u.isBlocked ? (
+                                  <span className="text-[#B91C1C]">
+                                    {isZh ? '已关闭访问' : 'Blocked'}
+                                  </span>
+                                ) : u.isCertifiedMember ? (
+                                  <span className="text-[#059669]">
+                                    {isZh ? '已认证会员' : 'Certified'}
+                                  </span>
+                                ) : lowQuality ? (
+                                  <span className="text-[#B45309]">
+                                    {isZh ? '疑似无用客户' : 'Low-Intent'}
+                                  </span>
+                                ) : (
+                                  <span className="text-[#6B655D]">
+                                    {isZh ? '未认证' : 'Unverified'}
+                                  </span>
+                                )}
+                              </span>
                               {u.isPhotoVerified && (
-                                <span className="px-1.5 py-0.5 rounded bg-[#E0F2FE] text-[#075985] text-[10px] font-semibold">
-                                  {isZh ? '已拍照核验' : 'Photo OK'}
+                                <span className="text-[11px] text-[#0369A1] font-medium">
+                                  · {isZh ? '已实拍核验' : 'Photo Verified'}
                                 </span>
                               )}
                             </div>
@@ -1599,23 +1948,32 @@ export function AdminConsoleModal({
                               {u.email && u.email !== u.telegramHandle
                                 ? ` · ${u.loginProvider === 'google' ? 'Google: ' : ''}${u.email}`
                                 : ''}
+                              {u.lastIp ? ` · IP: ${u.lastIp}` : ''}
+                              {u.deviceLabel ? ` · ${u.deviceLabel}` : ''}
                             </p>
                             {u.telegramHandle && (
-                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                                <span className="px-2 py-0.5 rounded-md bg-[#E0F2FE] border border-[#BAE6FD] text-[#0369A1] text-[11px] font-semibold font-mono-tabular">
-                                  飞机号: {u.telegramHandle}
+                              <p className="mt-1 text-[11.5px] text-[#0369A1] font-mono-tabular font-medium">
+                                {isZh ? '飞机号：' : 'Telegram: '}
+                                {u.telegramHandle}
+                                {u.telegramMessagedSupport
+                                  ? isZh
+                                    ? ' · 已联系客服'
+                                    : ' · Messaged Support'
+                                  : ''}
+                                {u.telegramVerifiedByAdmin
+                                  ? isZh
+                                    ? ' · 核验通过'
+                                    : ' · Verified'
+                                  : ''}
+                              </p>
+                            )}
+                            {chattedNames.length > 0 && (
+                              <p className="mt-1 text-[11.5px] text-[#5C564E]">
+                                {isZh ? '聊过人物：' : 'Chatted with: '}
+                                <span className="font-medium text-[#171614]">
+                                  {chattedNames.join('、')}
                                 </span>
-                                {u.telegramMessagedSupport && (
-                                  <span className="px-1.5 py-0.5 rounded bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] text-[10px] font-semibold">
-                                    {isZh ? '已登录 · 已给客服发消息' : 'Logged & Messaged Support'}
-                                  </span>
-                                )}
-                                {u.telegramVerifiedByAdmin && (
-                                  <span className="px-1.5 py-0.5 rounded bg-[#059669] text-white text-[10px] font-bold">
-                                    {isZh ? '客服核验通过' : 'Verified'}
-                                  </span>
-                                )}
-                              </div>
+                              </p>
                             )}
                             {u.telegramSupportMessage && (
                               <p className="mt-1 text-[11px] text-[#4D4943] bg-[#F8F7F4] px-2 py-1 rounded-md border border-[#E6E1D8] line-clamp-1">
@@ -1625,7 +1983,71 @@ export function AdminConsoleModal({
                           </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={savingUserId === u.userId}
+                            onClick={() => void handleToggleUserBlocked(u, true)}
+                            title={
+                              u.isBlocked
+                                ? isZh
+                                  ? '恢复该用户访问平台'
+                                  : 'Restore platform access'
+                                : isZh
+                                  ? '关闭此用户访问平台权限（同时拦截当前设备与IP）'
+                                  : 'Block user from accessing platform'
+                            }
+                            className={`h-8 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                              u.isBlocked
+                                ? 'bg-[#171614] hover:bg-[#2E2C28] text-white'
+                                : 'bg-[#FEF2F2] border border-[#FECACA] text-[#B91C1C] hover:bg-[#FEE2E2]'
+                            }`}
+                          >
+                            {u.isBlocked ? (
+                              <Unlock className="w-3.5 h-3.5" />
+                            ) : (
+                              <Ban className="w-3.5 h-3.5" />
+                            )}
+                            <span>
+                              {u.isBlocked
+                                ? isZh
+                                  ? '恢复访问'
+                                  : 'Unblock'
+                                : isZh
+                                  ? '关闭访问'
+                                  : 'Block'}
+                            </span>
+                          </button>
+
+                          {!u.isBlocked && (
+                            <button
+                              type="button"
+                              disabled={savingUserId === u.userId}
+                              onClick={() =>
+                                void handleSetUserQuality(
+                                  u,
+                                  u.customerQuality === 'useless' ? 'normal' : 'useless'
+                                )
+                              }
+                              className={`h-8 px-2 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                                u.customerQuality === 'useless'
+                                  ? 'bg-[#FEF3C7] text-[#92400E]'
+                                  : 'border border-[#E6E1D8] bg-[#F8F7F4] text-[#5C564E] hover:border-[#171614]'
+                              }`}
+                            >
+                              <UserX className="w-3 h-3" />
+                              <span>
+                                {u.customerQuality === 'useless'
+                                  ? isZh
+                                    ? '已标无用'
+                                    : 'Useless'
+                                  : isZh
+                                    ? '标无用'
+                                    : 'Mark Useless'}
+                              </span>
+                            </button>
+                          )}
+
                           <button
                             type="button"
                             disabled={savingUserId === u.userId}
@@ -1638,7 +2060,7 @@ export function AdminConsoleModal({
                             }`}
                           >
                             <Camera className="w-3 h-3" />
-                            <span>{u.isPhotoVerified ? (isZh ? '已拍照' : 'Photo') : isZh ? '设已拍照' : 'Verify Photo'}</span>
+                            <span>{u.isPhotoVerified ? (isZh ? '已拍照' : 'Photo') : isZh ? '设已拍照' : 'Photo'}</span>
                           </button>
 
                           <button
@@ -1658,8 +2080,8 @@ export function AdminConsoleModal({
                                   ? '取消认证'
                                   : 'Revoke'
                                 : isZh
-                                  ? '开通认证会员'
-                                  : 'Grant VIP'}
+                                  ? '开通认证'
+                                  : 'Certify'}
                             </span>
                           </button>
 
@@ -1779,7 +2201,8 @@ export function AdminConsoleModal({
                         </div>
                       )}
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -2435,58 +2858,59 @@ export function AdminConsoleModal({
             </div>
           )}
 
-          {/* TAB 3: LIVE BACKEND CHAT CONSOLE WITH IDENTICAL PRODUCT ORDER SHARING */}
+          {/* TAB 3: INDEPENDENT PER-COMPANION × PER-CUSTOMER CHAT WORKSPACE */}
           {activeTab === 'chat' && (
             <div className="flex-1 min-h-0 flex flex-col md:grid md:grid-cols-12 overflow-hidden">
-              {/* Left Companion Switcher (Female Avatars + Bound User Status) */}
-              <div className="md:col-span-4 border-b md:border-b-0 md:border-r border-[#E6E1D8] bg-white flex md:flex-col overflow-x-auto md:overflow-y-auto shrink-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {/* COLUMN 1: 11 Independent Companion Windows with Daily Chat & Certified Counts */}
+              <div className="md:col-span-3 border-b md:border-b-0 md:border-r border-[#E6E1D8] bg-white flex md:flex-col overflow-x-auto md:overflow-y-auto shrink-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <div className="hidden md:flex items-center justify-between px-3.5 py-2.5 border-b border-[#EFECE6] bg-[#FAF8F4] shrink-0">
+                  <span className="text-[11.5px] font-semibold text-[#5C564E]">
+                    {isZh ? '11 位人物独立窗口' : 'Companions (Isolated)'}
+                  </span>
+                  <span className="text-[11px] font-mono-tabular text-[#8A7452]">
+                    {isZh
+                      ? `今日 ${analytics.todayChatUsers ?? 0} 人`
+                      : `${analytics.todayChatUsers ?? 0} today`}
+                  </span>
+                </div>
                 {PROFILES.map((p) => {
                   const active = p.id === selectedProfile.id;
-                  const thread = serverThreads[p.id] ?? localThreads[p.id];
-                  const msgCount = thread?.messages.length ?? 0;
-                  const pOrders = orders.filter((o) => o.profileId === p.id).length;
-                  const preview =
-                    thread?.messages[thread.messages.length - 1]?.text ??
-                    (isZh ? p.greetingZh : p.greeting);
-                  const boundUser = thread?.userMeta;
+                  const pStat = companionStatMap.get(p.id);
+                  const pSessions = userThreads.filter((s) => s.profileId === p.id);
+                  const todayUsers = pStat?.todayChatUsers ?? 0;
+                  const totalUsers = Math.max(pStat?.totalChatUsers ?? 0, pSessions.length);
+                  const certUsers = pStat?.totalCertifiedUsers ?? 0;
 
                   return (
                     <button
                       key={p.id}
                       type="button"
-                      onClick={() => setSelectedProfileId(p.id)}
-                      className={`p-3 sm:px-4 md:py-3.5 text-left border-r md:border-r-0 md:border-b border-[#EFECE6] flex items-center gap-2.5 shrink-0 md:w-full transition-colors cursor-pointer ${
-                        active ? 'bg-[#F4EFE6]' : 'hover:bg-[#F8F7F4]'
+                      onClick={() => {
+                        setSelectedProfileId(p.id);
+                        setSelectedChatUserId(null);
+                      }}
+                      className={`p-3 md:px-3.5 md:py-3 text-left border-r md:border-r-0 md:border-b border-[#EFECE6] flex items-center gap-2.5 shrink-0 md:w-full transition-colors cursor-pointer ${
+                        active ? 'bg-[#F4EFE6]' : 'hover:bg-[#FAF8F4]'
                       }`}
                     >
-                      <div className="relative w-11 h-11 rounded-full overflow-hidden border border-[#C5AE87]/50 shrink-0 shadow-xs">
+                      <div className="w-10 h-10 rounded-full overflow-hidden border border-[#C5AE87]/50 shrink-0">
                         <EditorialPortrait profile={p} compact className="w-full h-full" />
-                        <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-[#10B981] border-2 border-white" />
                       </div>
-                      <div className="min-w-0 flex-1 max-w-[130px] md:max-w-none">
-                        <div className="flex items-center justify-between gap-1.5">
-                          <p className="text-[13.5px] font-semibold text-[#171614] truncate">
+                      <div className="min-w-0 flex-1 max-w-[125px] md:max-w-none">
+                        <div className="flex items-center justify-between gap-1">
+                          <p className="text-[13px] font-semibold text-[#171614] truncate">
                             {p.name}
                           </p>
-                          <div className="flex items-center gap-1 shrink-0">
-                            {boundUser?.telegramHandle && (
-                              <span className="hidden md:inline-block px-1.5 py-0.5 rounded bg-[#E0F2FE] text-[#0369A1] text-[9.5px] font-semibold">
-                                {boundUser.telegramHandle}
-                              </span>
-                            )}
-                            {pOrders > 0 && (
-                              <span className="px-1.5 py-0.5 rounded bg-[#10B981] text-white font-mono-tabular text-[10px] font-bold">
-                                {pOrders}
-                              </span>
-                            )}
-                          </div>
+                          {todayUsers > 0 && (
+                            <span className="text-[11px] font-mono-tabular font-bold text-[#059669] shrink-0">
+                              +{todayUsers}
+                            </span>
+                          )}
                         </div>
-                        <p className="hidden md:block mt-0.5 text-[11.5px] text-[#6B655D] truncate">
-                          {preview}
-                        </p>
-                        <p className="text-[10.5px] text-[#8A7452] font-mono-tabular truncate">
-                          {p.city} · {msgCount} {isZh ? '条消息' : 'msgs'}
-                          {boundUser?.name ? ` · ${boundUser.name}` : ''}
+                        <p className="text-[11px] text-[#7C766D] font-mono-tabular truncate mt-0.5">
+                          {isZh
+                            ? `今日 ${todayUsers} · 总 ${totalUsers} · 认证 ${certUsers}`
+                            : `Today ${todayUsers} · ${totalUsers} total · ${certUsers} cert`}
                         </p>
                       </div>
                     </button>
@@ -2494,98 +2918,315 @@ export function AdminConsoleModal({
                 })}
               </div>
 
-              {/* Right Pane: Conversation Stream + Identical Order Share Sheet */}
-              <div className="md:col-span-8 flex-1 min-h-0 flex flex-col bg-[#F8F7F4] overflow-hidden">
-                <div className="px-4 py-2.5 bg-white border-b border-[#E6E1D8] flex flex-wrap items-center justify-between gap-2 shrink-0">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="relative w-10 h-10 rounded-full overflow-hidden border border-[#C5AE87]/60 shrink-0 shadow-xs">
-                      <EditorialPortrait
-                        profile={selectedProfile}
-                        compact
-                        className="w-full h-full"
-                      />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <p className="text-[14px] font-semibold text-[#171614] truncate">
-                          {selectedProfile.name}
-                        </p>
-                        <span className="text-[11px] text-[#8A7452] font-medium">
-                          · {profileJob(selectedProfile, lang)}
-                        </span>
-                        {mergedThread?.userMeta && (
-                          <span className="px-2 py-0.5 rounded-md bg-[#F4EFE6] border border-[#E6E1D8] text-[10.5px] font-semibold text-[#171614] inline-flex items-center gap-1">
-                            <span>
-                              {isZh ? '对话用户：' : 'User: '}
-                              {mergedThread.userMeta.name || mergedThread.userMeta.telegramHandle || mergedThread.userMeta.userId}
-                            </span>
-                            {mergedThread.userMeta.isCertifiedMember ? (
-                              <span className="text-[#059669]">✓VIP</span>
-                            ) : mergedThread.userMeta.isPhotoVerified ? (
-                              <span className="text-[#0369A1]">{isZh ? '已拍照' : 'Photo'}</span>
-                            ) : null}
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[11px] text-[#059669] truncate">
+              {/* COLUMN 2: Independent Customers Talking to the Selected Companion */}
+              <div className="md:col-span-3 border-b md:border-b-0 md:border-r border-[#E6E1D8] bg-[#FAF8F4] flex flex-col min-h-0 max-h-[210px] md:max-h-none shrink-0">
+                <div className="px-3 py-2.5 bg-white border-b border-[#EFECE6] space-y-2 shrink-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[12.5px] font-semibold text-[#171614] truncate">
+                      {isZh
+                        ? `${selectedProfile.firstName} 的客户列表 (${selectedCompanionSessions.length})`
+                        : `${selectedProfile.firstName}'s Chats (${selectedCompanionSessions.length})`}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                    {(
+                      [
+                        { id: 'all', zh: '全部', en: 'All' },
+                        { id: 'today', zh: '今日', en: 'Today' },
+                        { id: 'certified', zh: '已认证', en: 'Cert' },
+                        { id: 'useless', zh: '无用', en: 'Useless' },
+                        { id: 'blocked', zh: '已封禁', en: 'Blocked' },
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setChatCustomerFilter(f.id)}
+                        className={`h-6.5 px-2 rounded-md text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+                          chatCustomerFilter === f.id
+                            ? 'bg-[#171614] text-white'
+                            : 'bg-[#F4EFE6] text-[#5C564E] hover:text-[#171614]'
+                        }`}
+                      >
+                        {isZh ? f.zh : f.en}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-[#EFECE6]">
+                  {filteredCompanionSessions.length === 0 ? (
+                    <div className="p-5 text-center text-[12px] text-[#7C766D] space-y-1">
+                      <p>
                         {isZh
-                          ? '女性头像与消息实时同步 · 支持发送文字与同款商品订单分享卡片'
-                          : 'Live synced female portrait & chat · supports text and product order cards'}
+                          ? `${selectedProfile.firstName} 窗口暂无符合筛选的来聊客户`
+                          : `No customer threads for ${selectedProfile.firstName} in this filter`}
                       </p>
+                    </div>
+                  ) : (
+                    filteredCompanionSessions.map((sess) => {
+                      const isSel = activeSession?.sessionKey === sess.sessionKey;
+                      const uRec = usersById.get(sess.userId);
+                      const displayName =
+                        uRec?.verifiedRealName ||
+                        uRec?.name ||
+                        sess.userMeta?.name ||
+                        sess.userMeta?.telegramHandle ||
+                        sess.userId;
+                      const isCert = Boolean(
+                        uRec?.isCertifiedMember || sess.userMeta?.isCertifiedMember
+                      );
+                      const isBlk = Boolean(uRec?.isBlocked);
+                      const lastMsg = sess.messages[sess.messages.length - 1];
+                      return (
+                        <button
+                          key={sess.sessionKey}
+                          type="button"
+                          onClick={() => setSelectedChatUserId(sess.userId)}
+                          className={`w-full px-3 py-2.5 text-left transition-colors cursor-pointer ${
+                            isSel ? 'bg-white' : 'hover:bg-white/60'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span
+                              className={`text-[12.5px] font-semibold truncate ${
+                                isBlk ? 'text-[#B91C1C] line-through' : 'text-[#171614]'
+                              }`}
+                            >
+                              {displayName}
+                            </span>
+                            <span className="text-[10.5px] font-mono-tabular text-[#8D867B] shrink-0">
+                              {formatShortDateTime(sess.updatedAt)}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-mono-tabular">
+                            {isBlk ? (
+                              <span className="text-[#B91C1C] font-semibold">
+                                {isZh ? '已封禁' : 'Blocked'}
+                              </span>
+                            ) : isCert ? (
+                              <span className="text-[#059669] font-semibold">
+                                {isZh ? '已认证' : 'Certified'}
+                              </span>
+                            ) : (
+                              <span className="text-[#8D867B]">
+                                {isZh ? '未认证' : 'Unverified'}
+                              </span>
+                            )}
+                            <span className="text-[#D7D1C6]">·</span>
+                            <span className="text-[#6B655D]">
+                              {sess.messages.length} {isZh ? '条' : 'msgs'}
+                            </span>
+                            {(uRec?.telegramHandle || sess.userMeta?.telegramHandle) && (
+                              <>
+                                <span className="text-[#D7D1C6]">·</span>
+                                <span className="text-[#0369A1] truncate">
+                                  {uRec?.telegramHandle || sess.userMeta?.telegramHandle}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                          {lastMsg && (
+                            <p className="mt-1 text-[11.5px] text-[#6B655D] truncate">
+                              {lastMsg.text}
+                            </p>
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              {/* COLUMN 3: Selected Companion × Selected Customer Isolated Chat Window + Customer Profile Bar */}
+              <div className="md:col-span-6 flex-1 min-h-0 flex flex-col bg-[#F8F7F4] overflow-hidden">
+                <div className="px-4 py-2.5 bg-white border-b border-[#E6E1D8] space-y-2 shrink-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-9 h-9 rounded-full overflow-hidden border border-[#C5AE87]/60 shrink-0">
+                        <EditorialPortrait
+                          profile={selectedProfile}
+                          compact
+                          className="w-full h-full"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-[13.5px] font-semibold text-[#171614] truncate">
+                          {selectedProfile.name}{' '}
+                          <span className="text-[11.5px] font-normal text-[#8A7452]">
+                            · {profileJob(selectedProfile, lang)}
+                          </span>
+                        </p>
+                        <p className="text-[11px] text-[#6B655D] truncate font-mono-tabular">
+                          {isZh
+                            ? `今日来聊 ${companionStatMap.get(selectedProfile.id)?.todayChatUsers ?? 0} 人 · 已认证 ${companionStatMap.get(selectedProfile.id)?.todayCertifiedUsers ?? 0} 人`
+                            : `Today: ${companionStatMap.get(selectedProfile.id)?.todayChatUsers ?? 0} chatters · ${companionStatMap.get(selectedProfile.id)?.todayCertifiedUsers ?? 0} certified`}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setBotPanelOpen((v) => !v)}
+                        className={`h-8 px-2.5 rounded-lg border text-[11.5px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${
+                          botEnabled && botEndpoint && botLastStatus !== 'error'
+                            ? 'bg-[#ECFDF5] border-[#6EE7B7] text-[#065F46]'
+                            : botLastStatus === 'error'
+                              ? 'bg-[#FEF2F2] border-[#FCA5A5] text-[#B91C1C]'
+                              : 'bg-white border-[#E6E1D8] text-[#171614] hover:border-[#8A7452]'
+                        }`}
+                      >
+                        <Webhook className="w-3.5 h-3.5" />
+                        <span>{isZh ? '自动聊天' : 'Auto-Chat'}</span>
+                      </button>
+                      {messages.length > 0 && activeSession && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleClearThread(selectedProfile.id, activeSession.userId)
+                          }
+                          title={isZh ? '清空当前客户对话' : 'Clear this customer chat'}
+                          className="h-8 px-2 rounded-lg border border-[#E6E1D8] text-[#7C766D] hover:text-[#B3402F] hover:border-[#B3402F] text-[11.5px] font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>{isZh ? '清空' : 'Clear'}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setOrderPanelOpen((v) => !v)}
+                        className={`h-8 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                          orderPanelOpen
+                            ? 'bg-[#8A7452] text-white'
+                            : 'bg-[#171614] text-white hover:bg-[#2E2C28]'
+                        }`}
+                      >
+                        <ShoppingBag className="w-3.5 h-3.5" />
+                        <span>{isZh ? '分享商品订单' : 'Share Order'}</span>
+                      </button>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setBotPanelOpen((v) => !v)}
-                      className={`h-8.5 px-2.5 rounded-lg border text-[12px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
-                        botEnabled && botEndpoint && botLastStatus !== 'error'
-                          ? 'bg-[#ECFDF5] border-[#6EE7B7] text-[#065F46]'
-                          : botLastStatus === 'error'
-                            ? 'bg-[#FEF2F2] border-[#FCA5A5] text-[#B91C1C]'
-                            : 'bg-white border-[#E6E1D8] text-[#171614] hover:border-[#8A7452]'
-                      }`}
-                    >
-                      <Webhook className="w-3.5 h-3.5" />
-                      <span>
-                        {botEnabled && botEndpoint
-                          ? botLastStatus === 'error'
-                            ? isZh
-                              ? '自动聊天连接异常'
-                              : 'Bot Error'
-                            : isZh
-                              ? '自动聊天已连接'
-                              : 'Auto-Chat Linked'
-                          : isZh
-                            ? '连接自动聊天网站'
-                            : 'Connect Auto-Chat'}
-                      </span>
-                    </button>
-                    {messages.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => void handleClearThread(selectedProfile.id)}
-                        title={isZh ? '清空当前对话' : 'Clear thread'}
-                        className="h-8.5 px-2.5 rounded-lg border border-[#E6E1D8] text-[#7C766D] hover:text-[#B3402F] hover:border-[#B3402F] text-[12px] font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">{isZh ? '清空对话' : 'Clear'}</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setOrderPanelOpen((v) => !v)}
-                      className={`h-8.5 px-3 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                        orderPanelOpen
-                          ? 'bg-[#8A7452] text-white'
-                          : 'bg-[#171614] text-white hover:bg-[#2E2C28]'
-                      }`}
-                    >
-                      <ShoppingBag className="w-3.5 h-3.5" />
-                      <span>{isZh ? '发送同款商品订单分享' : 'Share Product Order'}</span>
-                    </button>
-                  </div>
+                  {/* Active Customer Info & Direct Access Control Strip */}
+                  {activeSession && (
+                    <div className="pt-2 border-t border-[#EFECE6] flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[#171614]">
+                          <span className="font-semibold">
+                            {isZh ? '当前客户：' : 'Customer: '}
+                            {activeChatUserRecord?.verifiedRealName ||
+                              activeChatUserRecord?.name ||
+                              activeSession.userMeta?.name ||
+                              activeSession.userId}
+                          </span>
+                          <span className="font-mono-tabular text-[#7C766D]">
+                            {activeSession.userId}
+                          </span>
+                          {(activeChatUserRecord?.telegramHandle ||
+                            activeSession.userMeta?.telegramHandle) && (
+                            <span className="font-mono-tabular text-[#0369A1] font-medium">
+                              · {activeChatUserRecord?.telegramHandle || activeSession.userMeta?.telegramHandle}
+                            </span>
+                          )}
+                          {activeChatUserRecord?.email && (
+                            <span className="text-[#5C564E]">· {activeChatUserRecord.email}</span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-[#7C766D] font-mono-tabular">
+                          {activeChatUserRecord?.city ? `${activeChatUserRecord.city} · ` : ''}
+                          {activeChatUserRecord?.lastIp ? `IP ${activeChatUserRecord.lastIp} · ` : ''}
+                          {activeChatUserRecord?.deviceLabel ? `${activeChatUserRecord.deviceLabel} · ` : ''}
+                          {isZh
+                            ? `发消息 ${activeChatUserRecord?.messagesSent ?? activeSession.userCount} 条 · 消费 $${activeChatUserRecord?.totalSpent ?? 0}`
+                            : `${activeChatUserRecord?.messagesSent ?? activeSession.userCount} msgs · $${activeChatUserRecord?.totalSpent ?? 0} spent`}
+                        </p>
+                      </div>
+
+                      {activeChatUserRecord && (
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={savingUserId === activeChatUserRecord.userId}
+                            onClick={() => void handleToggleUserCertified(activeChatUserRecord)}
+                            className={`h-7 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                              activeChatUserRecord.isCertifiedMember
+                                ? 'bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0]'
+                                : 'bg-[#059669] text-white hover:bg-[#047857]'
+                            }`}
+                          >
+                            <UserCheck className="w-3 h-3" />
+                            <span>
+                              {activeChatUserRecord.isCertifiedMember
+                                ? isZh
+                                  ? '已认证'
+                                  : 'Certified'
+                                : isZh
+                                  ? '设为认证'
+                                  : 'Certify'}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={savingUserId === activeChatUserRecord.userId}
+                            onClick={() =>
+                              void handleSetUserQuality(
+                                activeChatUserRecord,
+                                activeChatUserRecord.customerQuality === 'useless'
+                                  ? 'normal'
+                                  : 'useless'
+                              )
+                            }
+                            className={`h-7 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                              activeChatUserRecord.customerQuality === 'useless'
+                                ? 'bg-[#FEF3C7] text-[#92400E]'
+                                : 'border border-[#D7D1C6] bg-white text-[#5C564E] hover:border-[#171614]'
+                            }`}
+                          >
+                            <UserX className="w-3 h-3" />
+                            <span>
+                              {activeChatUserRecord.customerQuality === 'useless'
+                                ? isZh
+                                  ? '已标无用'
+                                  : 'Useless'
+                                : isZh
+                                  ? '标无用'
+                                  : 'Useless'}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={savingUserId === activeChatUserRecord.userId}
+                            onClick={() =>
+                              void handleToggleUserBlocked(activeChatUserRecord, true)
+                            }
+                            className={`h-7 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                              activeChatUserRecord.isBlocked
+                                ? 'bg-[#171614] text-white'
+                                : 'bg-[#FEF2F2] border border-[#FECACA] text-[#B91C1C] hover:bg-[#FEE2E2]'
+                            }`}
+                          >
+                            {activeChatUserRecord.isBlocked ? (
+                              <Unlock className="w-3 h-3" />
+                            ) : (
+                              <Ban className="w-3 h-3" />
+                            )}
+                            <span>
+                              {activeChatUserRecord.isBlocked
+                                ? isZh
+                                  ? '恢复访问'
+                                  : 'Unblock'
+                                : isZh
+                                  ? '禁止访问平台'
+                                  : 'Block Access'}
+                            </span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* External Auto-Chat Website Configuration Panel */}
@@ -2736,8 +3377,10 @@ export function AdminConsoleModal({
                       }
 
                       const isBot = m.sender === 'bot';
-                      const userMeta = mergedThread?.userMeta;
+                      const userMeta = activeSession?.userMeta;
                       const userLabel =
+                        activeChatUserRecord?.verifiedRealName ||
+                        activeChatUserRecord?.name ||
                         userMeta?.name ||
                         userMeta?.telegramHandle ||
                         (isZh ? '男方用户' : 'User');
@@ -3052,18 +3695,37 @@ export function AdminConsoleModal({
             </div>
           )}
 
-          {/* TAB 4: COMPANION PORTRAIT & GALLERY PHOTO UPLOAD */}
+          {/* TAB 4: COMPANION PORTRAIT, GALLERY & CLONED VOICE PACK STUDIO */}
           {activeTab === 'companions' && (
             <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4">
+              {token && (
+                <AdminVoiceManagerPanel
+                  token={token}
+                  lang={lang}
+                  voicePacks={voicePacks}
+                  onVoicePacksChanged={(packs, nextOverrides) => {
+                    setVoicePacks(packs);
+                    if (nextOverrides) {
+                      setOverrides(nextOverrides);
+                      setCompanionOverrides(nextOverrides);
+                    }
+                  }}
+                  onAuthExpired={() => {
+                    writeAdminToken(null);
+                    setToken(null);
+                  }}
+                />
+              )}
+
               <div className="p-4 rounded-2xl bg-white border border-[#E6E1D8] flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h4 className="text-[15px] font-semibold text-[#171614]">
-                    {isZh ? '人物照片上传与全站实时同步' : 'Companion Portrait & Gallery Manager'}
+                    {isZh ? '人物照片与声音切换（全站实时同步）' : 'Companion Portraits & Voice Assignment'}
                   </h4>
                   <p className="text-[12.5px] text-[#5C564E] mt-0.5">
                     {isZh
-                      ? '支持 PNG / JPG / WEBP，上传后自动压缩保存至服务器，并立即同步替换前台首页、发现页、详情页与聊天头像。'
-                      : 'Upload PNG/JPG/WEBP portraits or lifestyle album photos; updates sync immediately across Home, Discover, Profile & Chat.'}
+                      ? '支持 PNG / JPG / WEBP 照片上传，并可在每张卡片下方一键切换该人物绑定的自定义语音包或内置熟女音色，支持立即试听。'
+                      : 'Upload portraits/gallery photos and switch each companion’s custom voice pack or built-in voice with live preview.'}
                   </p>
                 </div>
                 {photoFeedback && (
@@ -3185,6 +3847,27 @@ export function AdminConsoleModal({
                             </div>
                           ))}
                         </div>
+                      )}
+
+                      {/* Per-Companion Voice Switcher & Live Preview */}
+                      {token && (
+                        <CompanionVoiceSelector
+                          profileId={p.id}
+                          profileName={p.firstName}
+                          lang={lang}
+                          token={token}
+                          override={ov}
+                          voicePacks={voicePacks}
+                          builtinVoices={builtinVoices}
+                          onOverridesUpdated={(next) => {
+                            setOverrides(next);
+                            setCompanionOverrides(next);
+                          }}
+                          onAuthExpired={() => {
+                            writeAdminToken(null);
+                            setToken(null);
+                          }}
+                        />
                       )}
                     </div>
                   );

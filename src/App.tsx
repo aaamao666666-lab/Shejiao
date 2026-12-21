@@ -196,6 +196,8 @@ export default function App() {
   const [verifiedCity, setVerifiedCity] = useState<string>(() =>
     readStorage<string>('uc_verified_city', '')
   );
+  const [platformBlocked, setPlatformBlocked] = useState<boolean>(false);
+  const [platformBlockReason, setPlatformBlockReason] = useState<string>('');
 
   // Unified Private Advisor Modal open state (launched from unified Weather + Concierge edge dock)
   const [advisorOpen, setAdvisorOpen] = useState(false);
@@ -306,6 +308,16 @@ export default function App() {
 
   const applyServerUserSnapshot = useCallback((u: UserSyncSnapshot | null | undefined) => {
     if (!u) return;
+    if (typeof u.isBlocked === 'boolean') {
+      setPlatformBlocked(u.isBlocked);
+      setPlatformBlockReason(u.blockedReason || '');
+      if (u.isBlocked) {
+        setChatProfile(null);
+        setDetailProfile(null);
+        setLoginOpen(false);
+        return;
+      }
+    }
     if (typeof u.isCertifiedMember === 'boolean') {
       setIsCertifiedMember(u.isCertifiedMember);
       try {
@@ -488,7 +500,19 @@ export default function App() {
 
     const poll = async () => {
       try {
-        const res = await fetch(`/api/chat-sync/${encodeURIComponent(watchedId)}`);
+        const clientId = getOrCreateClientId();
+        const res = await fetch(
+          `/api/chat-sync/${encodeURIComponent(watchedId)}?userId=${encodeURIComponent(clientId)}`
+        );
+        if (res.status === 403) {
+          const blockedData = (await res.json().catch(() => ({}))) as {
+            blockedReason?: string;
+          };
+          setPlatformBlocked(true);
+          setPlatformBlockReason(blockedData.blockedReason || '');
+          setChatProfile(null);
+          return;
+        }
         if (!res.ok) return;
         const data = (await res.json()) as { thread?: ChatThread | null; clearedAt?: number };
         const serverThread = data.thread;
@@ -666,10 +690,23 @@ export default function App() {
       void fetch('/api/chat-sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ profileId, thread: enrichedThread }),
-      }).catch(() => {
-        // ignore offline sync error
-      });
+        body: JSON.stringify({
+          profileId,
+          userId: getOrCreateClientId(),
+          thread: enrichedThread,
+        }),
+      })
+        .then(async (res) => {
+          if (res.status === 403) {
+            const d = (await res.json().catch(() => ({}))) as { blockedReason?: string };
+            setPlatformBlocked(true);
+            setPlatformBlockReason(d.blockedReason || '');
+            setChatProfile(null);
+          }
+        })
+        .catch(() => {
+          // ignore offline sync error
+        });
     },
     [
       verifiedRealName,
@@ -1036,6 +1073,34 @@ export default function App() {
           });
         }}
       />
+    );
+  }
+
+  if (platformBlocked) {
+    return (
+      <div className="min-h-screen bg-[#F8F7F4] text-[#171614] flex items-center justify-center p-6">
+        <div className="w-full max-w-[440px] bg-white rounded-3xl border border-[#E6E1D8] p-8 text-center shadow-sm space-y-4">
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-[#FEF2F2] border border-[#FECACA] text-[#B91C1C] flex items-center justify-center font-display text-[22px] font-bold">
+            !
+          </div>
+          <div className="space-y-2">
+            <h1 className="font-display text-[24px] font-semibold text-[#171614]">
+              {lang === 'zh' ? '平台访问已暂停' : 'Platform Access Suspended'}
+            </h1>
+            <p className="text-[14px] text-[#5C564E] leading-relaxed">
+              {platformBlockReason ||
+                (lang === 'zh'
+                  ? '管理员已关闭当前账号的平台访问权限，您暂时无法继续浏览或发起对话。'
+                  : 'Your access to this platform has been restricted by the administrator.')}
+            </p>
+          </div>
+          <p className="text-[12px] text-[#7C766D] pt-2 border-t border-[#EFECE6]">
+            {lang === 'zh'
+              ? '如有疑问请联系官方礼宾客服 @Wendy990031 核实身份。'
+              : 'If you believe this is an error, please contact Concierge Support @Wendy990031.'}
+          </p>
+        </div>
+      </div>
     );
   }
 

@@ -48,6 +48,8 @@ export interface BackendOrderRecord extends SharedOrderCardData {
 
 export type VerificationStatus = 'unverified' | 'pending_review' | 'approved' | 'rejected';
 
+export type CustomerQuality = 'high' | 'normal' | 'useless';
+
 export interface AdminUserRecord {
   userId: string;
   name: string;
@@ -67,6 +69,10 @@ export interface AdminUserRecord {
   telegramSubmittedAt?: number;
   city?: string;
   lang?: string;
+  lastIp?: string;
+  deviceLabel?: string;
+  chattedProfiles?: string[];
+  lastChatAt?: number;
   isPhotoVerified: boolean;
   isCertifiedMember: boolean;
   messagesSent: number;
@@ -76,6 +82,11 @@ export interface AdminUserRecord {
   lastActiveAt: number;
   createdAt: number;
   isValidUser: boolean;
+  customerQuality?: CustomerQuality;
+  isBlocked?: boolean;
+  blockedAt?: number;
+  blockedReason?: string;
+  blockIp?: boolean;
   notes?: string;
 }
 
@@ -94,23 +105,90 @@ export interface TelegramSubmissionRecord {
   updatedAt: number;
 }
 
+export interface CompanionDailyStat {
+  profileId: string;
+  todayChatUsers: number;
+  todayCertifiedUsers: number;
+  todayMessages: number;
+  totalChatUsers: number;
+  totalCertifiedUsers: number;
+  totalMessages: number;
+  lastActiveAt: number;
+}
+
+export interface CompanionChatSession {
+  sessionKey: string;
+  profileId: string;
+  userId: string;
+  messages: ChatMessage[];
+  userCount: number;
+  firstMessageAt: number;
+  updatedAt: number;
+  lastUserMessageAt?: number;
+  userMeta?: ThreadUserMeta;
+}
+
 export interface AdminAnalyticsSummary {
   totalUsers: number;
   validUsers: number;
   activeTodayUsers: number;
+  todayNewUsers?: number;
+  todayChatUsers?: number;
+  todayChatSessions?: number;
+  todayCertifiedChatUsers?: number;
+  todayCertifiedUsers?: number;
   certifiedUsers: number;
   verifiedPhotoUsers: number;
   pendingIdentityReviews?: number;
+  blockedUsersCount?: number;
+  uselessUsersCount?: number;
   totalPurchases: number;
   totalRevenue: number;
   pendingVerificationOrders: number;
   submittedTelegramsCount?: number;
   verifiedTelegramsCount?: number;
+  companionStats?: CompanionDailyStat[];
+}
+
+export interface VoicePackClip {
+  id: string;
+  label: string;
+  url: string;
+  mimeType: string;
+  durationSec: number;
+  tags?: string[];
+  createdAt: number;
+}
+
+export interface VoicePackRecord {
+  id: string;
+  name: string;
+  description?: string;
+  mode: 'clips' | 'clone_api' | 'gemini';
+  geminiVoice?: string;
+  voiceStyleZh?: string;
+  externalVoiceId?: string;
+  clips: VoicePackClip[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface VoiceCloneApiConfig {
+  enabled: boolean;
+  provider: 'fish_audio' | 'elevenlabs' | 'openai_compat' | 'custom_http';
+  apiUrl: string;
+  hasApiKey?: boolean;
+  model?: string;
 }
 
 export interface CompanionPhotoOverride {
   avatarUrl?: string;
   galleryUrls?: string[];
+  voiceMode?: 'default' | 'voice_pack' | 'gemini' | 'clone_api';
+  voicePackId?: string;
+  geminiVoice?: string;
+  voiceStyleZh?: string;
+  externalVoiceId?: string;
   updatedAt?: number;
 }
 

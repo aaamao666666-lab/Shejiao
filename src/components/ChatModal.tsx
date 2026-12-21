@@ -149,6 +149,30 @@ function pickReplyIsVoice(
   return false;
 }
 
+function getUsCityLocalHour(cityOrState: string): number {
+  const s = (cityOrState || '').toLowerCase();
+  let timeZone = 'America/New_York';
+  if (/(santa monica|los angeles|san francisco|san diego|seattle|portland|california|oregon|washington)/.test(s)) {
+    timeZone = 'America/Los_Angeles';
+  } else if (/(aspen|denver|boulder|colorado)/.test(s)) {
+    timeZone = 'America/Denver';
+  } else if (/(chicago|austin|nashville|dallas|houston|illinois|texas|tennessee)/.test(s)) {
+    timeZone = 'America/Chicago';
+  }
+  try {
+    const h = Number(
+      new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        hour12: false,
+        hour: '2-digit',
+      }).format(new Date())
+    );
+    return Number.isFinite(h) ? (h === 24 ? 0 : h) : 14;
+  } catch {
+    return 14;
+  }
+}
+
 function generateLocalReply(
   text: string,
   profile: CompanionProfile,
@@ -158,6 +182,9 @@ function generateLocalReply(
     translate(lang, k, vars);
   const lower = text.toLowerCase();
   const has = (word: string) => lower.includes(word);
+  const localHour = getUsCityLocalHour(`${profile.city} ${profile.state}`);
+  const isLateNight = localHour >= 22 || localHour < 6;
+  const isMorning = localHour >= 6 && localHour < 12;
 
   if (
     has('晚上好') ||
@@ -170,15 +197,24 @@ function generateLocalReply(
     has('hey') ||
     has('evening')
   ) {
+    if (isLateNight) {
+      return lang === 'zh'
+        ? `哈喽，我这儿都夜深准备睡了，你怎么也还没休息呀？`
+        : `Hey, it's getting pretty late over here in ${profile.city} — you're still up too?`;
+    }
+    if (isMorning) {
+      return lang === 'zh'
+        ? `早呀，刚睡醒没多久，正准备吃点早饭呢。`
+        : `Morning! Just got up not long ago and getting ready for breakfast.`;
+    }
     const zhOpts = [
       `哈喽，刚放下手机歇口气，你怎么这会儿上线了？`,
-      `哟，晚上好呀，刚喝了口水差点呛到哈哈。`,
-      `嗨，才看到消息，今天忙完没？`,
+      `嗨，才看到消息，今天忙不忙呀？`,
     ];
     const pick = zhOpts[(profile.id.charCodeAt(1) || 0) % zhOpts.length];
     return lang === 'zh'
       ? pick
-      : `Hey, just caught your message while grabbing some water — how's your day going?`;
+      : `Hey, just caught your message — how's your day going?`;
   }
   if (has('name') || has('who') || has('名字') || has('你是') || has('是谁')) {
     return t('kb.name', { name: profile.firstName });
@@ -276,23 +312,45 @@ function generateCompanionVoiceReply(
   lang: Lang,
   turnIndex: number
 ): string {
-  const zhPool = [
-    `哎我刚喝了口水，才听见你语音，你今天过得咋样？`,
-    `哈哈真巧，我这边刚忙完${profileJob(profile, 'zh')}，窝沙发上有点犯困了。`,
-    `对了，这里消息老卡，要不你加一下我私人联系方式吧，平时聊起来方便。`,
-  ];
-  const enPool = [
-    `Oh hey, I just took a sip of water and heard your voice note — how's your day?`,
-    `Haha nice timing, just wrapped up ${profileJob(profile, 'en')} and lounging on the couch.`,
-    `By the way, notifications here are kinda slow — want to add my private contact so it's easier to chat?`,
-  ];
+  const localHour = getUsCityLocalHour(`${profile.city} ${profile.state}`);
+  const isLateNight = localHour >= 22 || localHour < 6;
+  const isMorning = localHour >= 6 && localHour < 12;
+
+  const zhPool = isLateNight
+    ? [
+        `哎我刚洗完澡躺床上，才听见你语音，你怎么这么晚还没睡呀？`,
+        `哈哈外头都安静下来了，正打算敷完面膜就睡，再陪你聊两句。`,
+        `对了，这里消息老卡，要不你加一下我私人联系方式吧，平时聊起来方便。`,
+      ]
+    : isMorning
+      ? [
+          `早呀，我刚倒了杯温水才听见你语音，你今天起得挺早？`,
+          `哈哈刚醒没多久，正收拾准备今天的事呢。`,
+          `对了，这里消息老卡，要不你加一下我私人联系方式吧，平时聊起来方便。`,
+        ]
+      : [
+          `哎我刚喝了口水，才听见你语音，你今天过得咋样？`,
+          `哈哈真巧，我这边刚歇下来喘口气，在屋里听歌呢。`,
+          `对了，这里消息老卡，要不你加一下我私人联系方式吧，平时聊起来方便。`,
+        ];
+  const enPool = isLateNight
+    ? [
+        `Hey, I'm already winding down in bed — just heard your voice note. Still up late too?`,
+        `Haha it's so quiet out here tonight, just relaxing before sleep.`,
+        `By the way, notifications here are kinda slow — want to add my private contact so it's easier to chat?`,
+      ]
+    : [
+        `Oh hey, I just took a sip of water and heard your voice note — how's your day?`,
+        `Haha nice timing, just taking a quiet breather at home right now.`,
+        `By the way, notifications here are kinda slow — want to add my private contact so it's easier to chat?`,
+      ];
   const koPool = [
-    `어, 물 한 모금 마시다가 이제 들었어요. 오늘 하루 어땠어요?`,
-    `하하 마침 일 끝내고 소파에서 좀 쉬고 있었거든요.`,
+    `어, 물 한 모금 마시다가 이제 들었어요. 잘 지내고 있어요?`,
+    `하하 마침 잠깐 쉬고 있었거든요.`,
     `참, 여기 알림이 좀 느려서 그런데 편하게 개인 연락처 추가할래요?`,
   ];
   const jaPool = [
-    `あ、ちょうどお水飲んでて今聞きました。今日どうでした？`,
+    `あ、ちょうどお水飲んでて今聞きました。元気にしてますか？`,
     `ふふ、ちょうど仕事が終わってソファでのんびりしてたところ。`,
     `そうだ、ここ通知が遅れがちだから、よかったら個人連絡先も追加しませんか？`,
   ];
@@ -463,6 +521,7 @@ export function ChatModal({
   const playbackSessionRef = useRef<number>(0);
   const replySessionRef = useRef<number>(0);
   const synthesizedVoiceUrlsRef = useRef<Map<string, string>>(new Map());
+  const voiceQuotaPausedMapRef = useRef<Record<string, number>>({});
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const { sheetStyle, handleProps } = useBottomSheetDrag({ onDismiss: onClose });
@@ -613,15 +672,28 @@ export function ChatModal({
   const gateReached = userCount >= GATE_LIMIT;
   const remaining = Math.max(0, GATE_LIMIT - userCount);
 
+  const isVoicePausedForProfile = (pid: string): boolean => {
+    const until = voiceQuotaPausedMapRef.current[pid] || 0;
+    return until > Date.now();
+  };
+
+  const pauseVoiceForProfile = (pid: string) => {
+    voiceQuotaPausedMapRef.current[pid] = Date.now() + 10 * 60 * 1000;
+  };
+
   const synthesizeCompanionVoiceAudio = async (
     text: string,
     vocalMeta?: { mood?: string; mouthCue?: string }
-  ): Promise<{ audioUrl?: string; durationSec?: number }> => {
+  ): Promise<{ audioUrl?: string; durationSec?: number; voiceDisabled?: boolean }> => {
+    if (isVoicePausedForProfile(profile.id)) {
+      return { voiceDisabled: true };
+    }
     try {
       const res = await fetch('/api/companion-tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          userId: getOrCreateClientId(),
           text,
           lang,
           profileId: profile.id,
@@ -633,20 +705,31 @@ export function ChatModal({
           mouthCue: vocalMeta?.mouthCue,
         }),
       });
-      if (!res.ok) return {};
+      if (!res.ok) {
+        if (res.status === 402 || res.status === 403 || res.status === 429) {
+          pauseVoiceForProfile(profile.id);
+        }
+        return { voiceDisabled: true };
+      }
       const data = (await res.json()) as {
         audioBase64?: string;
         mimeType?: string;
         durationSec?: number;
+        voiceDisabled?: boolean;
       };
-      if (!data.audioBase64) return {};
+      if (data.voiceDisabled || !data.audioBase64) {
+        if (data.voiceDisabled) {
+          pauseVoiceForProfile(profile.id);
+        }
+        return { voiceDisabled: true };
+      }
       const audioUrl = base64ToAudioBlobUrl(data.audioBase64, data.mimeType || 'audio/wav');
       return {
         audioUrl,
         durationSec: data.durationSec,
       };
     } catch {
-      return {};
+      return { voiceDisabled: true };
     }
   };
 
@@ -738,76 +821,8 @@ export function ChatModal({
       }
     }
 
-    // 3. Calm, clause-by-clause paused SpeechSynthesis fallback (relaxed rate + natural breathing pauses)
-    const fallbackMs = Math.max(2400, Math.min(14000, durationSec * 1000));
-    if (spokenText && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined') {
-      try {
-        const locale = langToSpeechLocale(lang);
-        const voices = window.speechSynthesis.getVoices();
-        const matchingVoice =
-          voices.find(
-            (v) =>
-              v.lang.toLowerCase().startsWith(locale.slice(0, 2).toLowerCase()) &&
-              /female|ting|mei|xiaoxiao|yuna|kyoko|samantha|victoria|amelie|google/i.test(v.name)
-          ) ||
-          voices.find((v) => v.lang.toLowerCase().startsWith(locale.slice(0, 2).toLowerCase()));
-
-        const clauses = splitSpeechClauses(spokenText);
-        window.speechSynthesis.cancel();
-
-        const speakClauseAt = (idx: number) => {
-          if (playbackSessionRef.current !== myPlaybackSession) return;
-          if (idx >= clauses.length) {
-            setPlayingMsgId((curr) => (curr === msg.id ? null : curr));
-            return;
-          }
-          const clause = clauses[idx];
-          const utterance = new SpeechSynthesisUtterance(clause);
-          utterance.lang = locale;
-          // Slow, gentle, warm conversational cadence with authentic breathing pauses
-          utterance.rate = msg.sender === 'bot' ? (idx % 2 === 0 ? 0.81 : 0.85) : 0.96;
-          utterance.pitch = msg.sender === 'bot' ? (/[？?～哈哈呵]/.test(clause) ? 1.07 : 1.02) : 0.96;
-          if (matchingVoice) {
-            utterance.voice = matchingVoice;
-          }
-
-          let advanced = false;
-          const next = () => {
-            if (advanced || playbackSessionRef.current !== myPlaybackSession) return;
-            advanced = true;
-            if (playTimerRef.current) {
-              window.clearTimeout(playTimerRef.current);
-              playTimerRef.current = null;
-            }
-            const pauseMs = /[。！？!?…]/.test(clause.slice(-1)) ? 580 : 390;
-            playTimerRef.current = window.setTimeout(() => speakClauseAt(idx + 1), pauseMs);
-          };
-
-          utterance.onend = next;
-          utterance.onerror = () => {
-            if (playbackSessionRef.current !== myPlaybackSession) return;
-            chimeStopRef.current = playGentleAudioChime(durationSec);
-            playTimerRef.current = window.setTimeout(() => {
-              setPlayingMsgId((curr) => (curr === msg.id ? null : curr));
-            }, Math.min(3200, fallbackMs));
-          };
-
-          window.speechSynthesis.speak(utterance);
-          // Safety guard per clause
-          playTimerRef.current = window.setTimeout(next, Math.max(3200, clause.length * 420));
-        };
-
-        speakClauseAt(0);
-        return;
-      } catch {
-        // fall through to Web Audio chime
-      }
-    }
-
-    chimeStopRef.current = playGentleAudioChime(durationSec);
-    playTimerRef.current = window.setTimeout(() => {
-      setPlayingMsgId((curr) => (curr === msg.id ? null : curr));
-    }, fallbackMs);
+    // 3. NEVER fall back to robotic browser speechSynthesis AI voice — stop cleanly if real/cloned audio is unavailable
+    setPlayingMsgId((curr) => (curr === msg.id ? null : curr));
   };
 
   const requestSmartChatReply = async (opts: {
@@ -836,6 +851,7 @@ export function ChatModal({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          userId: getOrCreateClientId(),
           profileId: profile.id,
           profileName: profile.firstName,
           profileAge: profile.age,
@@ -891,9 +907,10 @@ export function ChatModal({
     const sessionId = ++replySessionRef.current;
     const currentBotVoices = countBotVoiceMessages(baseMessages);
     const currentBotCount = countBotMessages(baseMessages);
+    const voiceAvailable = voiceReplyEnabled && !isVoicePausedForProfile(profile.id);
     const shouldSpeakVoice = opts?.forceVoice
-      ? voiceReplyEnabled && currentBotVoices < MAX_COMPANION_VOICE_REPLIES
-      : pickReplyIsVoice(profile.id, currentBotCount, currentBotVoices, voiceReplyEnabled);
+      ? voiceAvailable && currentBotVoices < MAX_COMPANION_VOICE_REPLIES
+      : pickReplyIsVoice(profile.id, currentBotCount, currentBotVoices, voiceAvailable);
     const isFinalVoice = shouldSpeakVoice && currentBotVoices === MAX_COMPANION_VOICE_REPLIES - 1;
     const shouldInviteContact = !telegramAccount && (currentBotCount === 3 || isFinalVoice);
 
@@ -909,7 +926,7 @@ export function ChatModal({
     let userTranscript: string | undefined;
     let replyMood: string | undefined;
     let replyMouthCue: string | undefined;
-    let synthResult: { audioUrl?: string; durationSec?: number } = {};
+    let synthResult: { audioUrl?: string; durationSec?: number; voiceDisabled?: boolean } = {};
 
     const prepareTask = (async () => {
       const smart = await requestSmartChatReply({
@@ -964,8 +981,9 @@ export function ChatModal({
           )
         : baseMessages;
 
-    // Switch cleanly to text chat when rhythm calls for text or voice quota is reached
-    if (!shouldSpeakVoice) {
+    // Switch cleanly to text chat when rhythm calls for text, quota/billing paused, or real audio wasn't synthesized
+    const canDeliverRealVoice = shouldSpeakVoice && Boolean(synthResult.audioUrl) && !synthResult.voiceDisabled;
+    if (!canDeliverRealVoice) {
       const botMsg: ChatMessage = {
         id: `b-txt-${Date.now()}`,
         sender: 'bot',
@@ -1212,7 +1230,7 @@ export function ChatModal({
       profile.id,
       currentBotCount,
       currentBotVoices,
-      voiceReplyEnabled
+      voiceReplyEnabled && !isVoicePausedForProfile(profile.id)
     );
     const isFinalVoice = shouldReplyWithVoice && currentBotVoices === MAX_COMPANION_VOICE_REPLIES - 1;
     const shouldInviteContact = !telegramAccount && (currentBotCount === 3 || isFinalVoice);
@@ -1228,7 +1246,7 @@ export function ChatModal({
     let replyText = '';
     let replyMood: string | undefined;
     let replyMouthCue: string | undefined;
-    let synthResult: { audioUrl?: string; durationSec?: number } = {};
+    let synthResult: { audioUrl?: string; durationSec?: number; voiceDisabled?: boolean } = {};
     const prepareTask = (async () => {
       const smart = await requestSmartChatReply({
         userMessage: cleaned,
@@ -1268,11 +1286,13 @@ export function ChatModal({
     if (!ok) return;
 
     const botMsgId = `b-${Date.now()}`;
-    if (shouldReplyWithVoice && synthResult.audioUrl) {
+    const deliverRealVoice =
+      shouldReplyWithVoice && Boolean(synthResult.audioUrl) && !synthResult.voiceDisabled;
+    if (deliverRealVoice && synthResult.audioUrl) {
       synthesizedVoiceUrlsRef.current.set(botMsgId, synthResult.audioUrl);
     }
 
-    const botVoice: VoiceMessageData | undefined = shouldReplyWithVoice
+    const botVoice: VoiceMessageData | undefined = deliverRealVoice
       ? {
           durationSec:
             synthResult.durationSec ??
@@ -1375,7 +1395,10 @@ export function ChatModal({
 
     const sessionId = ++replySessionRef.current;
     const currentBotVoices = countBotVoiceMessages(nextMessages);
-    const shouldReplyWithVoice = voiceReplyEnabled && currentBotVoices < MAX_COMPANION_VOICE_REPLIES;
+    const shouldReplyWithVoice =
+      voiceReplyEnabled &&
+      !isVoicePausedForProfile(profile.id) &&
+      currentBotVoices < MAX_COMPANION_VOICE_REPLIES;
 
     const replyText =
       kind === 'ktv'
@@ -1390,7 +1413,7 @@ export function ChatModal({
             ? `哈哈，谢谢你的分享呀……有空随时来找我聊天，或者一起听歌看电影哦～`
             : `Haha, thank you for sharing... feel free to message me anytime or invite me to KTV or a movie~`;
 
-    let synthResult: { audioUrl?: string; durationSec?: number } = {};
+    let synthResult: { audioUrl?: string; durationSec?: number; voiceDisabled?: boolean } = {};
     const synthPromise = shouldReplyWithVoice
       ? synthesizeCompanionVoiceAudio(replyText).then((res) => {
           synthResult = res;
@@ -1406,7 +1429,9 @@ export function ChatModal({
     if (!ok) return;
 
     const botMsgId = `b-act-${Date.now()}`;
-    if (shouldReplyWithVoice && synthResult.audioUrl) {
+    const deliverActivityVoice =
+      shouldReplyWithVoice && Boolean(synthResult.audioUrl) && !synthResult.voiceDisabled;
+    if (deliverActivityVoice && synthResult.audioUrl) {
       synthesizedVoiceUrlsRef.current.set(botMsgId, synthResult.audioUrl);
     }
 
@@ -1415,7 +1440,7 @@ export function ChatModal({
       sender: 'bot',
       text: replyText,
       ts: Date.now(),
-      ...(shouldReplyWithVoice
+      ...(deliverActivityVoice
         ? {
             voice: {
               durationSec:

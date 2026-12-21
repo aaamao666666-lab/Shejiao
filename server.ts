@@ -253,6 +253,123 @@ const audioAi = isRealEnvValue(process.env.GEMINI_API_KEY)
   : null;
 
 const ttsAudioCache = new Map<string, { audioBase64: string; mimeType: string; durationSec: number }>();
+let voiceBillingPausedUntil = 0;
+
+function isQuotaOrBillingError(err: unknown, statusCode?: number): boolean {
+  if (statusCode === 402 || statusCode === 403 || statusCode === 429) return true;
+  const msg = String(err instanceof Error ? err.message : err ?? '').toLowerCase();
+  return /429|402|resource_exhausted|quota|billing|payment|insufficient|credit|balance|exceeded|limit|unpaid/.test(
+    msg
+  );
+}
+
+function resolveUsTimezone(cityOrState: string): { timeZone: string; zoneLabelZh: string; zoneLabelEn: string } {
+  const s = (cityOrState || '').toLowerCase();
+  if (/(santa monica|los angeles|san francisco|san diego|seattle|portland|california|oregon|washington|la\b|sf\b|ca\b|wa\b|or\b)/.test(s)) {
+    return { timeZone: 'America/Los_Angeles', zoneLabelZh: '美西太平洋时间', zoneLabelEn: 'Pacific Time (PT)' };
+  }
+  if (/(aspen|denver|boulder|colorado|phoenix|utah|co\b)/.test(s)) {
+    return { timeZone: 'America/Denver', zoneLabelZh: '美山山地时间', zoneLabelEn: 'Mountain Time (MT)' };
+  }
+  if (/(chicago|austin|nashville|dallas|houston|illinois|texas|tennessee|il\b|tx\b|tn\b)/.test(s)) {
+    return { timeZone: 'America/Chicago', zoneLabelZh: '美中中部时间', zoneLabelEn: 'Central Time (CT)' };
+  }
+  return { timeZone: 'America/New_York', zoneLabelZh: '美东东部时间', zoneLabelEn: 'Eastern Time (ET)' };
+}
+
+function getUsCityTimeContext(cityOrState: string) {
+  const { timeZone, zoneLabelZh, zoneLabelEn } = resolveUsTimezone(cityOrState);
+  const now = new Date();
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hour12: false,
+    weekday: 'long',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).formatToParts(now);
+  const weekday = parts.find((p) => p.type === 'weekday')?.value || 'today';
+  const rawHour = Number(parts.find((p) => p.type === 'hour')?.value ?? '12');
+  const hour = rawHour === 24 ? 0 : rawHour;
+  const minute = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
+  const hhmm = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+  const mins = hour * 60 + minute;
+
+  let slotZh = '';
+  let slotEn = '';
+  let ruleZh = '';
+  let ruleEn = '';
+
+  if (mins < 360) {
+    slotZh = '凌晨深夜（睡觉时间）';
+    slotEn = 'late night / past midnight (sleeping hours)';
+    ruleZh =
+      '现在是凌晨睡觉时间！绝对严禁提到“刚下班”“去喝咖啡”“出去散步”“下午茶”“吃午饭”“逛街”“看展”等白天/傍晚话题。只聊符合深夜逻辑的事：刚醒一下睡不着、窝被窝里刷手机、屋里很安静、喝口温水、劝对方早点睡。';
+    ruleEn =
+      'It is past midnight (sleeping hours). STRICTLY FORBIDDEN to mention getting off work, grabbing coffee, going for a walk, brunch, afternoon tea, or gallery visits. Only talk about late-night things: winding down in bed, quiet room, trouble sleeping, sipping warm water, or telling them to get rest.';
+  } else if (mins < 570) {
+    slotZh = '清晨（刚起床/早餐时段）';
+    slotEn = 'early morning (waking up / breakfast)';
+    ruleZh =
+      '现在是清晨！严禁说“刚下班”“晚上好”“吃晚饭”“晚安”。只聊刚起床洗漱、准备吃早饭、刚醒有点迷糊、今天天气和一天的开始。';
+    ruleEn =
+      'It is early morning. FORBIDDEN to say good evening, just got off work, dinner, or goodnight. Stick to waking up, breakfast, morning routine, or starting the day.';
+  } else if (mins < 690) {
+    slotZh = '上午（工作与日常时段）';
+    slotEn = 'mid-morning (work & errands)';
+    ruleZh =
+      '现在是上午！严禁说“刚下班”“吃晚饭”“夜里”“准备睡觉”。可以聊上午工作间隙、喝杯晨间茶或咖啡、今天安排。';
+    ruleEn =
+      'It is mid-morning. FORBIDDEN to mention getting off work, dinner, or bedtime. Stick to morning work, morning coffee/tea, or daytime plans.';
+  } else if (mins < 840) {
+    slotZh = '中午（午餐时段）';
+    slotEn = 'midday / lunch time';
+    ruleZh =
+      '现在是中午！严禁说“刚下班”“深夜”“晚安”“早安”。可以聊午饭吃了什么、午休歇口气、中午光线不错。';
+    ruleEn =
+      'It is midday/lunchtime. FORBIDDEN to say just got off work, late night, or good morning. Stick to lunch, a midday break, or afternoon plans.';
+  } else if (mins < 1050) {
+    slotZh = '下午（午后时段）';
+    slotEn = 'afternoon';
+    ruleZh =
+      '现在是下午！严禁说“刚起床”“深夜睡觉”“晚安”。可以聊下午茶、手头工作间隙、看展、喝咖啡、顺便问晚上打算。';
+    ruleEn =
+      'It is afternoon. FORBIDDEN to say just woke up or bedtime. Afternoon tea, coffee, gallery/work breaks, or evening plans fit naturally.';
+  } else if (mins < 1230) {
+    slotZh = '傍晚（下班与晚餐时段）';
+    slotEn = 'early evening / dinner time';
+    ruleZh =
+      '现在是傍晚晚餐时间！严禁说“早上好”“吃午饭”。可以聊刚忙完/下班、晚霞、准备吃晚饭、回家路上或傍晚微风。';
+    ruleEn =
+      'It is early evening/dinner time. FORBIDDEN to say good morning or lunch. Wrapping up work, sunset, dinner, or heading home fit naturally.';
+  } else if (mins < 1350) {
+    slotZh = '晚上（居家放松时段）';
+    slotEn = 'nighttime (relaxing at home)';
+    ruleZh =
+      '现在是晚上居家放松时间！严禁说“喝咖啡”“刚下班”“早安”“吃午饭”“出去逛画廊”。只能聊晚饭后在家歇着、看剧听歌、泡热茶/小酌、洗漱放松。';
+    ruleEn =
+      'It is nighttime at home. FORBIDDEN to mention drinking coffee, just getting off work, going to galleries, or morning/lunch. Stick to relaxing at home after dinner, watching a show, warm tea, or unwinding.';
+  } else {
+    slotZh = '深夜睡前（22:30以后）';
+    slotEn = 'late night / bedtime (after 10:30 PM)';
+    ruleZh =
+      '现在已经是深夜睡前时间！绝对严禁说“出去散步”“喝咖啡”“刚下班”“吃晚饭”“逛街”“下午茶”！只能聊符合睡前逻辑的事：刚洗完澡躺床上、敷面膜、有点犯困、外面夜深很安静、聊两句准备睡了。';
+    ruleEn =
+      'It is late-night bedtime (after 10:30 PM). STRICTLY FORBIDDEN to mention going out for a walk, drinking coffee, just getting off work, dinner, shopping, or afternoon tea! Only talk about bedtime things: winding down in bed, after a shower, feeling sleepy, quiet late night.';
+  }
+
+  return {
+    timeZone,
+    zoneLabelZh,
+    zoneLabelEn,
+    weekday,
+    hour,
+    hhmm,
+    slotZh,
+    slotEn,
+    promptRuleZh: `【严格美国实时时间逻辑】你所在城市(${cityOrState})当前真实的${zoneLabelZh}是 ${hhmm}（${weekday}，${slotZh}）。${ruleZh}`,
+    promptRuleEn: `[STRICT REAL-TIME U.S. CLOCK] Your current real local time in ${cityOrState} (${zoneLabelEn}) is ${hhmm} (${weekday}, ${slotEn}). ${ruleEn}`,
+  };
+}
 
 type CompanionVoiceName =
   | 'Sulafat'
@@ -935,7 +1052,7 @@ function parseModelJson(raw: string): {
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '10mb' }));
+  app.use(express.json({ limit: '18mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.status(200).json({ ok: true, uptime: Math.round(process.uptime()) });
@@ -1295,6 +1412,18 @@ async function startServer() {
     userMeta?: StoredThreadUserMeta;
   }
 
+  interface StoredCompanionChatSession {
+    sessionKey: string;
+    profileId: string;
+    userId: string;
+    messages: StoredChatMessage[];
+    userCount: number;
+    firstMessageAt: number;
+    updatedAt: number;
+    lastUserMessageAt?: number;
+    userMeta?: StoredThreadUserMeta;
+  }
+
   interface StoredUserRecord {
     userId: string;
     name: string;
@@ -1314,6 +1443,10 @@ async function startServer() {
     telegramSubmittedAt?: number;
     city?: string;
     lang?: string;
+    lastIp?: string;
+    deviceLabel?: string;
+    chattedProfiles?: string[];
+    lastChatAt?: number;
     isPhotoVerified: boolean;
     isCertifiedMember: boolean;
     messagesSent: number;
@@ -1323,6 +1456,11 @@ async function startServer() {
     lastActiveAt: number;
     createdAt: number;
     isValidUser: boolean;
+    customerQuality?: 'high' | 'normal' | 'useless';
+    isBlocked?: boolean;
+    blockedAt?: number;
+    blockedReason?: string;
+    blockIp?: boolean;
     notes?: string;
   }
 
@@ -1341,9 +1479,45 @@ async function startServer() {
     updatedAt: number;
   }
 
+  interface StoredVoicePackClip {
+    id: string;
+    label: string;
+    url: string;
+    mimeType: string;
+    durationSec: number;
+    tags?: string[];
+    createdAt: number;
+  }
+
+  interface StoredVoicePack {
+    id: string;
+    name: string;
+    description?: string;
+    mode: 'clips' | 'clone_api' | 'gemini';
+    geminiVoice?: CompanionVoiceName;
+    voiceStyleZh?: string;
+    externalVoiceId?: string;
+    clips: StoredVoicePackClip[];
+    createdAt: number;
+    updatedAt: number;
+  }
+
+  interface StoredVoiceCloneConfig {
+    enabled: boolean;
+    provider: 'fish_audio' | 'elevenlabs' | 'openai_compat' | 'custom_http';
+    apiUrl: string;
+    apiKey: string;
+    model: string;
+  }
+
   interface CompanionOverrideRecord {
     avatarUrl?: string;
     galleryUrls?: string[];
+    voiceMode?: 'default' | 'voice_pack' | 'gemini' | 'clone_api';
+    voicePackId?: string;
+    geminiVoice?: CompanionVoiceName;
+    voiceStyleZh?: string;
+    externalVoiceId?: string;
     updatedAt: number;
   }
 
@@ -1362,10 +1536,15 @@ async function startServer() {
     adminSessionSecret: string | null;
     orders: StoredOrderRecord[];
     threads: Record<string, StoredChatThread>;
+    userThreads: Record<string, StoredCompanionChatSession>;
     clearedThreads?: Record<string, number>;
+    clearedUserThreads?: Record<string, number>;
     users: Record<string, StoredUserRecord>;
+    blockedIps: string[];
     telegramSubmissions: TelegramSubmissionRecord[];
     companionOverrides: Record<string, CompanionOverrideRecord>;
+    voicePacks: Record<string, StoredVoicePack>;
+    voiceCloneConfig: StoredVoiceCloneConfig;
     botConfig: StoredBotConfig;
   }
 
@@ -1397,6 +1576,7 @@ async function startServer() {
   ]);
 
   function computeIsValidUser(u: StoredUserRecord): boolean {
+    if (u.isBlocked || u.customerQuality === 'useless') return false;
     return Boolean(
       u.telegramHandle ||
         u.email ||
@@ -1405,6 +1585,77 @@ async function startServer() {
         u.ordersCount > 0 ||
         u.messagesSent >= 2
     );
+  }
+
+  function isUselessCustomer(u: StoredUserRecord): boolean {
+    if (u.customerQuality === 'useless') return true;
+    if (u.customerQuality === 'high' || u.isCertifiedMember || u.isPhotoVerified || u.ordersCount > 0) {
+      return false;
+    }
+    return !u.telegramHandle && !u.email && u.messagesSent <= 1;
+  }
+
+  function makeSessionKey(profileId: string, userId: string): string {
+    return `${profileId}::${userId}`;
+  }
+
+  function getClientIp(req: express.Request): string {
+    const xff = req.headers['x-forwarded-for'];
+    const raw =
+      typeof xff === 'string' && xff.trim()
+        ? xff.split(',')[0].trim()
+        : req.ip || req.socket?.remoteAddress || '';
+    return raw.replace(/^::ffff:/, '').slice(0, 64);
+  }
+
+  function parseDeviceLabel(uaRaw: unknown): string {
+    const ua = typeof uaRaw === 'string' ? uaRaw : '';
+    if (!ua) return 'Unknown';
+    const os = /iPhone/i.test(ua)
+      ? 'iPhone'
+      : /iPad/i.test(ua)
+        ? 'iPad'
+        : /Android/i.test(ua)
+          ? 'Android'
+          : /Macintosh|Mac OS X/i.test(ua)
+            ? 'Mac'
+            : /Windows/i.test(ua)
+              ? 'Windows'
+              : /Linux/i.test(ua)
+                ? 'Linux'
+                : 'Web';
+    const browser = /MicroMessenger/i.test(ua)
+      ? 'WeChat'
+      : /Edg\//i.test(ua)
+        ? 'Edge'
+        : /Chrome\//i.test(ua) && !/Chromium/i.test(ua)
+          ? 'Chrome'
+          : /Safari\//i.test(ua) && !/Chrome/i.test(ua)
+            ? 'Safari'
+            : /Firefox\//i.test(ua)
+              ? 'Firefox'
+              : 'Browser';
+    return `${os} · ${browser}`;
+  }
+
+  function getUsTodayStartMs(): number {
+    // Operational day boundary in America/New_York (ET)
+    const now = new Date();
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/New_York',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).formatToParts(now);
+    const getNum = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? '0');
+    const h = getNum('hour') % 24;
+    const m = getNum('minute');
+    const s = getNum('second');
+    return Date.now() - (h * 3600 + m * 60 + s) * 1000;
   }
 
   function defaultBotConfig(): StoredBotConfig {
@@ -1421,26 +1672,78 @@ async function startServer() {
     };
   }
 
+  function defaultVoiceCloneConfig(): StoredVoiceCloneConfig {
+    return {
+      enabled: false,
+      provider: 'fish_audio',
+      apiUrl: '',
+      apiKey: '',
+      model: '',
+    };
+  }
+
   function loadStore(): ConciergeStore {
     const fallbackBot = defaultBotConfig();
+    const fallbackVoiceClone = defaultVoiceCloneConfig();
     try {
       if (fs.existsSync(STORE_PATH)) {
         const raw = fs.readFileSync(STORE_PATH, 'utf8');
         const parsed = JSON.parse(raw) as Partial<ConciergeStore>;
         const rawBot =
           parsed.botConfig && typeof parsed.botConfig === 'object' ? parsed.botConfig : undefined;
+        const rawVoiceClone =
+          parsed.voiceCloneConfig && typeof parsed.voiceCloneConfig === 'object'
+            ? parsed.voiceCloneConfig
+            : undefined;
+        const legacyThreads =
+          parsed.threads && typeof parsed.threads === 'object' ? parsed.threads : {};
+        const loadedUserThreads: Record<string, StoredCompanionChatSession> =
+          parsed.userThreads && typeof parsed.userThreads === 'object'
+            ? { ...parsed.userThreads }
+            : {};
+
+        // Seamless migration: populate userThreads from legacy per-profile threads if not already present
+        for (const [pid, th] of Object.entries(legacyThreads)) {
+          if (!th || !Array.isArray(th.messages) || th.messages.length === 0) continue;
+          const uid = th.userMeta?.userId || `legacy-${pid}`;
+          const key = makeSessionKey(pid, uid);
+          if (!loadedUserThreads[key]) {
+            const firstTs = th.messages[0]?.ts || th.updatedAt || Date.now();
+            const lastUserMsg = [...th.messages].reverse().find((m) => m.sender === 'user');
+            loadedUserThreads[key] = {
+              sessionKey: key,
+              profileId: pid,
+              userId: uid,
+              messages: th.messages,
+              userCount: th.userCount || 0,
+              firstMessageAt: firstTs,
+              updatedAt: th.updatedAt || Date.now(),
+              lastUserMessageAt: lastUserMsg?.ts,
+              userMeta: th.userMeta,
+            };
+          }
+        }
+
         return {
           adminPasscodeHash:
             typeof parsed.adminPasscodeHash === 'string' ? parsed.adminPasscodeHash : null,
           adminSessionSecret:
             typeof parsed.adminSessionSecret === 'string' ? parsed.adminSessionSecret : null,
           orders: Array.isArray(parsed.orders) ? parsed.orders : [],
-          threads: parsed.threads && typeof parsed.threads === 'object' ? parsed.threads : {},
+          threads: legacyThreads,
+          userThreads: loadedUserThreads,
           clearedThreads:
             parsed.clearedThreads && typeof parsed.clearedThreads === 'object'
               ? parsed.clearedThreads
               : {},
+          clearedUserThreads:
+            parsed.clearedUserThreads && typeof parsed.clearedUserThreads === 'object'
+              ? parsed.clearedUserThreads
+              : {},
           users: parsed.users && typeof parsed.users === 'object' ? parsed.users : {},
+          blockedIps: Array.isArray(parsed.blockedIps)
+            ? parsed.blockedIps.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+            : [],
           telegramSubmissions: Array.isArray(parsed.telegramSubmissions)
             ? parsed.telegramSubmissions
             : [],
@@ -1448,6 +1751,22 @@ async function startServer() {
             parsed.companionOverrides && typeof parsed.companionOverrides === 'object'
               ? parsed.companionOverrides
               : {},
+          voicePacks:
+            parsed.voicePacks && typeof parsed.voicePacks === 'object' ? parsed.voicePacks : {},
+          voiceCloneConfig: rawVoiceClone
+            ? {
+                enabled: Boolean(rawVoiceClone.enabled),
+                provider:
+                  rawVoiceClone.provider === 'elevenlabs' ||
+                  rawVoiceClone.provider === 'openai_compat' ||
+                  rawVoiceClone.provider === 'custom_http'
+                    ? rawVoiceClone.provider
+                    : 'fish_audio',
+                apiUrl: typeof rawVoiceClone.apiUrl === 'string' ? rawVoiceClone.apiUrl : '',
+                apiKey: typeof rawVoiceClone.apiKey === 'string' ? rawVoiceClone.apiKey : '',
+                model: typeof rawVoiceClone.model === 'string' ? rawVoiceClone.model : '',
+              }
+            : fallbackVoiceClone,
           botConfig: rawBot
             ? {
                 enabled: typeof rawBot.enabled === 'boolean' ? rawBot.enabled : fallbackBot.enabled,
@@ -1470,15 +1789,39 @@ async function startServer() {
       adminSessionSecret: null,
       orders: [],
       threads: {},
+      userThreads: {},
       clearedThreads: {},
+      clearedUserThreads: {},
       users: {},
+      blockedIps: [],
       telegramSubmissions: [],
       companionOverrides: {},
+      voicePacks: {},
+      voiceCloneConfig: fallbackVoiceClone,
       botConfig: fallbackBot,
     };
   }
 
   let store: ConciergeStore = loadStore();
+
+  function isClientBlocked(
+    userId?: string,
+    clientIp?: string
+  ): { blocked: boolean; reason?: string } {
+    if (userId && store.users[userId]?.isBlocked) {
+      return {
+        blocked: true,
+        reason: store.users[userId].blockedReason || '您的访问权限已被管理员关闭。',
+      };
+    }
+    if (clientIp && store.blockedIps.includes(clientIp)) {
+      return {
+        blocked: true,
+        reason: '当前网络访问权限已被平台关闭。',
+      };
+    }
+    return { blocked: false };
+  }
 
   function persistStore() {
     try {
@@ -1667,6 +2010,10 @@ async function startServer() {
       telegramSubmittedAt?: number;
       city?: string;
       lang?: string;
+      lastIp?: string;
+      deviceLabel?: string;
+      chattedProfileId?: string;
+      lastChatAt?: number;
       isPhotoVerified?: boolean;
       isCertifiedMember?: boolean;
       messagesSent?: number;
@@ -1701,6 +2048,9 @@ async function startServer() {
       patch.name && patch.name !== 'Guest Member'
         ? cleanStr(patch.name, 80)
         : nextTg || (nextEmail ? nextEmail.split('@')[0] : existing.name);
+    const nextChattedProfiles = patch.chattedProfileId
+      ? Array.from(new Set([...(existing.chattedProfiles ?? []), patch.chattedProfileId])).slice(0, 20)
+      : existing.chattedProfiles;
 
     const updated: StoredUserRecord = {
       ...existing,
@@ -1723,6 +2073,10 @@ async function startServer() {
       telegramSubmittedAt: patch.telegramSubmittedAt ?? existing.telegramSubmittedAt,
       city: patch.city ? cleanStr(patch.city, 80) : existing.city,
       lang: patch.lang ? cleanStr(patch.lang, 12) : existing.lang,
+      lastIp: patch.lastIp ? cleanStr(patch.lastIp, 64) : existing.lastIp,
+      deviceLabel: patch.deviceLabel ? cleanStr(patch.deviceLabel, 64) : existing.deviceLabel,
+      chattedProfiles: nextChattedProfiles,
+      lastChatAt: patch.lastChatAt ?? existing.lastChatAt,
       isPhotoVerified:
         typeof patch.isPhotoVerified === 'boolean'
           ? patch.isPhotoVerified || existing.isPhotoVerified
@@ -1798,10 +2152,11 @@ async function startServer() {
     res.json({ token });
   });
 
-  // Sync user chat thread to server store so the Admin Backend Chat Window sees real conversations
+  // Sync user chat thread to server store — isolated per (profileId, userId) so every companion has independent customer windows
   app.post('/api/chat-sync', (req, res) => {
     const body = (req.body ?? {}) as {
       profileId?: unknown;
+      userId?: unknown;
       thread?: StoredChatThread;
     };
     const profileId = cleanStr(body.profileId, 32);
@@ -1809,6 +2164,16 @@ async function startServer() {
       res.status(400).json({ error: 'Invalid profileId.' });
       return;
     }
+    const rawUserId = cleanStr(body.userId || body.thread?.userMeta?.userId, 64);
+    const userId =
+      rawUserId && /^[a-zA-Z0-9_-]+$/.test(rawUserId) ? rawUserId : `anon-${profileId}`;
+    const clientIp = getClientIp(req);
+    const blockCheck = isClientBlocked(userId, clientIp);
+    if (blockCheck.blocked) {
+      res.status(403).json({ blocked: true, blockedReason: blockCheck.reason });
+      return;
+    }
+
     const rawMsgs = Array.isArray(body.thread?.messages) ? body.thread.messages.slice(-80) : [];
     const safeMessages: StoredChatMessage[] = rawMsgs.map((m) => {
       let safeOrder: StoredChatMessage['orderShare'] = undefined;
@@ -1880,47 +2245,120 @@ async function startServer() {
         activityInvite: safeActivity,
       };
     });
-    const rawMeta = body.thread?.userMeta;
-    const prevMeta = store.threads[profileId]?.userMeta;
-    const nextUserMeta: StoredThreadUserMeta | undefined =
-      rawMeta && typeof rawMeta === 'object'
-        ? {
-            userId: cleanStr(rawMeta.userId, 64) || prevMeta?.userId,
-            name: cleanStr(rawMeta.name, 80) || prevMeta?.name,
-            telegramHandle: cleanStr(rawMeta.telegramHandle, 64) || prevMeta?.telegramHandle,
-            avatarUrl: cleanSafeImageUrl(rawMeta.avatarUrl) || prevMeta?.avatarUrl,
-            isPhotoVerified:
-              typeof rawMeta.isPhotoVerified === 'boolean'
-                ? rawMeta.isPhotoVerified
-                : prevMeta?.isPhotoVerified,
-            isCertifiedMember:
-              typeof rawMeta.isCertifiedMember === 'boolean'
-                ? rawMeta.isCertifiedMember
-                : prevMeta?.isCertifiedMember,
-            verificationStatus: rawMeta.verificationStatus ?? prevMeta?.verificationStatus,
-          }
-        : prevMeta;
 
-    store.threads[profileId] = {
+    const sessionKey = makeSessionKey(profileId, userId);
+    const prevSession = store.userThreads[sessionKey];
+    const rawMeta = body.thread?.userMeta;
+    const prevMeta = prevSession?.userMeta ?? store.threads[profileId]?.userMeta;
+    const nextUserMeta: StoredThreadUserMeta = {
+      userId,
+      name: cleanStr(rawMeta?.name, 80) || prevMeta?.name || store.users[userId]?.name,
+      telegramHandle:
+        cleanStr(rawMeta?.telegramHandle, 64) ||
+        prevMeta?.telegramHandle ||
+        store.users[userId]?.telegramHandle,
+      avatarUrl:
+        cleanSafeImageUrl(rawMeta?.avatarUrl) ||
+        prevMeta?.avatarUrl ||
+        store.users[userId]?.avatarUrl,
+      isPhotoVerified:
+        typeof rawMeta?.isPhotoVerified === 'boolean'
+          ? rawMeta.isPhotoVerified
+          : prevMeta?.isPhotoVerified ?? store.users[userId]?.isPhotoVerified,
+      isCertifiedMember:
+        typeof rawMeta?.isCertifiedMember === 'boolean'
+          ? rawMeta.isCertifiedMember
+          : prevMeta?.isCertifiedMember ?? store.users[userId]?.isCertifiedMember,
+      verificationStatus:
+        rawMeta?.verificationStatus ??
+        prevMeta?.verificationStatus ??
+        store.users[userId]?.verificationStatus,
+    };
+
+    const now = Date.now();
+    const userMsgCount = Math.max(
+      0,
+      Math.min(200, Number(body.thread?.userCount) || safeMessages.filter((m) => m.sender === 'user').length)
+    );
+    const lastUserMsg = [...safeMessages].reverse().find((m) => m.sender === 'user');
+
+    store.userThreads[sessionKey] = {
+      sessionKey,
+      profileId,
+      userId,
       messages: safeMessages,
-      userCount: Math.max(0, Math.min(50, Number(body.thread?.userCount) || 0)),
-      updatedAt: Date.now(),
+      userCount: userMsgCount,
+      firstMessageAt: prevSession?.firstMessageAt || safeMessages[0]?.ts || now,
+      updatedAt: now,
+      lastUserMessageAt: lastUserMsg?.ts ?? prevSession?.lastUserMessageAt,
       userMeta: nextUserMeta,
     };
+
+    // Keep legacy threads[profileId] updated with latest active thread for backward compatibility
+    store.threads[profileId] = {
+      messages: safeMessages,
+      userCount: userMsgCount,
+      updatedAt: now,
+      userMeta: nextUserMeta,
+    };
+
+    // Keep user profile synced with chatted companions & device info
+    if (!userId.startsWith('anon-')) {
+      upsertUserRecord(userId, {
+        name: nextUserMeta.name,
+        telegramHandle: nextUserMeta.telegramHandle,
+        avatarUrl: nextUserMeta.avatarUrl,
+        lastIp: clientIp,
+        deviceLabel: parseDeviceLabel(req.headers['user-agent']),
+        chattedProfileId: profileId,
+        lastChatAt: lastUserMsg ? now : undefined,
+        messagesSent: userMsgCount,
+      });
+    }
+
+    if (safeMessages.length > 0 && store.clearedUserThreads?.[sessionKey]) {
+      delete store.clearedUserThreads[sessionKey];
+    }
     if (safeMessages.length > 0 && store.clearedThreads?.[profileId]) {
       delete store.clearedThreads[profileId];
     }
     persistStore();
-    res.json({ ok: true });
+    res.json({ ok: true, sessionKey });
   });
 
-  // Allow public frontend to poll updates pushed from the standalone /admin backend
+  // Allow public frontend to poll updates pushed from the standalone /admin backend (strictly isolated by userId)
   app.get('/api/chat-sync/:profileId', (req, res) => {
     const profileId = cleanStr(req.params.profileId, 32);
     if (!profileId || !/^[a-zA-Z0-9_-]+$/.test(profileId)) {
       res.status(400).json({ error: 'Invalid profileId.' });
       return;
     }
+    const userId = cleanStr(req.query.userId, 64);
+    const clientIp = getClientIp(req);
+    const blockCheck = isClientBlocked(userId || undefined, clientIp);
+    if (blockCheck.blocked) {
+      res.status(403).json({ blocked: true, blockedReason: blockCheck.reason });
+      return;
+    }
+
+    if (userId && /^[a-zA-Z0-9_-]+$/.test(userId)) {
+      const sessionKey = makeSessionKey(profileId, userId);
+      const session = store.userThreads[sessionKey];
+      res.json({
+        thread: session
+          ? {
+              messages: session.messages,
+              userCount: session.userCount,
+              updatedAt: session.updatedAt,
+              userMeta: session.userMeta,
+            }
+          : null,
+        clearedAt:
+          store.clearedUserThreads?.[sessionKey] ?? store.clearedThreads?.[profileId] ?? 0,
+      });
+      return;
+    }
+
     res.json({
       thread: store.threads[profileId] ?? null,
       clearedAt: store.clearedThreads?.[profileId] ?? 0,
@@ -1959,6 +2397,15 @@ async function startServer() {
       `UC-${category.slice(0, 2).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
     const userId = cleanStr(b.userId, 64) || undefined;
     const userTelegram = cleanStr(b.userTelegram, 64) || undefined;
+    const blockState = isClientBlocked(userId, getClientIp(req));
+    if (blockState.blocked) {
+      res.status(403).json({
+        error: 'Access suspended by platform administrator.',
+        blocked: true,
+        blockedReason: blockState.reason,
+      });
+      return;
+    }
 
     const record: StoredOrderRecord = {
       orderId,
@@ -2029,6 +2476,15 @@ async function startServer() {
     const orderId = `ord-${now}-${crypto.randomBytes(2).toString('hex')}`;
     const userId = cleanStr(b.userId, 64) || undefined;
     const userTelegram = cleanStr(b.userTelegram, 64) || undefined;
+    const blockState = isClientBlocked(userId, getClientIp(req));
+    if (blockState.blocked) {
+      res.status(403).json({
+        error: 'Access suspended by platform administrator.',
+        blocked: true,
+        blockedReason: blockState.reason,
+      });
+      return;
+    }
     const userName = cleanStr(b.userName, 80) || undefined;
     const city = cleanStr(b.city, 120, 'New York, NY');
 
@@ -2219,6 +2675,15 @@ async function startServer() {
   app.post('/api/telegram-applications', (req, res) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
     const userId = cleanStr(b.userId, 64) || `u-${Date.now().toString(36)}`;
+    const blockState = isClientBlocked(userId, getClientIp(req));
+    if (blockState.blocked) {
+      res.status(403).json({
+        error: '您的平台访问权限已被管理员关闭。',
+        blocked: true,
+        blockedReason: blockState.reason,
+      });
+      return;
+    }
     const normalizedTg = normalizeServerTelegram(cleanStr(b.userTelegram, 64));
 
     if (!isValidServerTelegram(normalizedTg)) {
@@ -2356,6 +2821,16 @@ async function startServer() {
       res.status(400).json({ error: 'Valid userId is required.' });
       return;
     }
+    const clientIp = getClientIp(req);
+    const blockCheck = isClientBlocked(userId, clientIp);
+    if (blockCheck.blocked) {
+      res.status(403).json({
+        blocked: true,
+        blockedReason: blockCheck.reason,
+        user: { isBlocked: true, blockedReason: blockCheck.reason },
+      });
+      return;
+    }
 
     const updated = upsertUserRecord(userId, {
       name: typeof b.name === 'string' ? b.name : undefined,
@@ -2372,6 +2847,8 @@ async function startServer() {
         typeof b.telegramSupportMessage === 'string' ? b.telegramSupportMessage : undefined,
       city: typeof b.city === 'string' ? b.city : undefined,
       lang: typeof b.lang === 'string' ? b.lang : undefined,
+      lastIp: clientIp,
+      deviceLabel: parseDeviceLabel(req.headers['user-agent']),
       isPhotoVerified:
         typeof b.isPhotoVerified === 'boolean' ? b.isPhotoVerified : undefined,
       isCertifiedMember:
@@ -2389,6 +2866,15 @@ async function startServer() {
     const userId = cleanStr(b.userId, 64) || `u-${Date.now().toString(36)}`;
     if (!/^[a-zA-Z0-9_-]+$/.test(userId)) {
       res.status(400).json({ error: 'Invalid userId.' });
+      return;
+    }
+    const blockState = isClientBlocked(userId, getClientIp(req));
+    if (blockState.blocked) {
+      res.status(403).json({
+        error: '您的平台访问权限已被管理员关闭。',
+        blocked: true,
+        blockedReason: blockState.reason,
+      });
       return;
     }
 
@@ -2437,11 +2923,25 @@ async function startServer() {
     res.status(201).json({ ok: true, user: updated });
   });
 
-  // Poll live user profile & admin verification status back to frontend
+  // Poll live user profile, block status & admin verification status back to frontend
   app.get('/api/users/me', (req, res) => {
     const userId = cleanStr(req.query.userId, 64);
     if (!userId || !/^[a-zA-Z0-9_-]+$/.test(userId)) {
       res.status(400).json({ error: 'Valid userId is required.' });
+      return;
+    }
+    const clientIp = getClientIp(req);
+    const blockCheck = isClientBlocked(userId, clientIp);
+    if (blockCheck.blocked) {
+      res.status(403).json({
+        blocked: true,
+        blockedReason: blockCheck.reason,
+        user: {
+          userId,
+          isBlocked: true,
+          blockedReason: blockCheck.reason,
+        },
+      });
       return;
     }
     const u = store.users[userId];
@@ -2461,6 +2961,7 @@ async function startServer() {
         verificationNote: u.verificationNote,
         verificationPhotoUrl: u.verificationPhotoUrl,
         telegramVerifiedByAdmin: u.telegramVerifiedByAdmin,
+        isBlocked: false,
       },
     });
   });
@@ -2489,20 +2990,116 @@ async function startServer() {
     res.json({ ok: true, orderId, status: action });
   });
 
-  // Admin Backend: Get overview (orders, live chat threads, tracked user profiles, submitted telegrams, companion photo overrides, analytics)
+  // Admin Backend: Get overview (orders, isolated per-companion user chat threads, per-companion daily stats, users, analytics)
   app.get('/api/admin/overview', requireAdminAuth, (_req, res) => {
     const usersList = Object.values(store.users).sort((a, b) => b.lastActiveAt - a.lastActiveAt);
     const submissionsList = [...store.telegramSubmissions].sort((a, b) => b.updatedAt - a.updatedAt);
+    const allSessions = Object.values(store.userThreads).sort((a, b) => b.updatedAt - a.updatedAt);
     const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+    const todayStartMs = getUsTodayStartMs();
+
+    // Compute per-companion daily & cumulative chat statistics
+    const KNOWN_PROFILE_IDS = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p9', 'p10', 'p11'];
+    const statMap = new Map<
+      string,
+      {
+        profileId: string;
+        todayUsers: Set<string>;
+        todayCertUsers: Set<string>;
+        todayMessages: number;
+        totalUsers: Set<string>;
+        totalCertUsers: Set<string>;
+        totalMessages: number;
+        lastActiveAt: number;
+      }
+    >();
+    const ensureStat = (pid: string) => {
+      let entry = statMap.get(pid);
+      if (!entry) {
+        entry = {
+          profileId: pid,
+          todayUsers: new Set<string>(),
+          todayCertUsers: new Set<string>(),
+          todayMessages: 0,
+          totalUsers: new Set<string>(),
+          totalCertUsers: new Set<string>(),
+          totalMessages: 0,
+          lastActiveAt: 0,
+        };
+        statMap.set(pid, entry);
+      }
+      return entry;
+    };
+    KNOWN_PROFILE_IDS.forEach(ensureStat);
+
+    const todayAllChatUserIds = new Set<string>();
+    const todayCertifiedChatUserIds = new Set<string>();
+    let todayChatSessions = 0;
+
+    for (const sess of allSessions) {
+      const userMsgs = sess.messages.filter((m) => m.sender === 'user');
+      if (userMsgs.length === 0 && sess.userCount === 0) continue;
+
+      const uRec = store.users[sess.userId];
+      const isCert = Boolean(
+        uRec?.isCertifiedMember ||
+          uRec?.verificationStatus === 'approved' ||
+          sess.userMeta?.isCertifiedMember
+      );
+      const st = ensureStat(sess.profileId);
+      st.totalUsers.add(sess.userId);
+      if (isCert) st.totalCertUsers.add(sess.userId);
+      st.totalMessages += userMsgs.length || sess.userCount;
+      if (sess.updatedAt > st.lastActiveAt) st.lastActiveAt = sess.updatedAt;
+
+      const todayUserMsgs = userMsgs.filter((m) => m.ts >= todayStartMs);
+      const chattedToday =
+        todayUserMsgs.length > 0 || (sess.lastUserMessageAt ?? 0) >= todayStartMs;
+      if (chattedToday) {
+        todayChatSessions += 1;
+        todayAllChatUserIds.add(sess.userId);
+        if (isCert) todayCertifiedChatUserIds.add(sess.userId);
+        st.todayUsers.add(sess.userId);
+        if (isCert) st.todayCertUsers.add(sess.userId);
+        st.todayMessages += todayUserMsgs.length || 1;
+      }
+    }
+
+    const companionStats = Array.from(statMap.values()).map((st) => ({
+      profileId: st.profileId,
+      todayChatUsers: st.todayUsers.size,
+      todayCertifiedUsers: st.todayCertUsers.size,
+      todayMessages: st.todayMessages,
+      totalChatUsers: st.totalUsers.size,
+      totalCertifiedUsers: st.totalCertUsers.size,
+      totalMessages: st.totalMessages,
+      lastActiveAt: st.lastActiveAt,
+    }));
+
     const analytics = {
       totalUsers: usersList.length,
       validUsers: usersList.filter((u) => computeIsValidUser(u)).length,
       activeTodayUsers: usersList.filter((u) => u.lastActiveAt >= dayAgo).length,
+      todayNewUsers: usersList.filter((u) => u.createdAt >= todayStartMs).length,
+      todayChatUsers: todayAllChatUserIds.size,
+      todayChatSessions,
+      todayCertifiedChatUsers: todayCertifiedChatUserIds.size,
+      todayCertifiedUsers: usersList.filter(
+        (u) =>
+          u.isCertifiedMember &&
+          ((u.verificationReviewedAt ?? u.createdAt) >= todayStartMs || u.lastActiveAt >= todayStartMs)
+      ).length,
       certifiedUsers: usersList.filter((u) => u.isCertifiedMember).length,
       verifiedPhotoUsers: usersList.filter((u) => u.isPhotoVerified).length,
       pendingIdentityReviews: usersList.filter(
-        (u) => u.verificationStatus === 'pending_review' || (u.isPhotoVerified && u.verificationStatus !== 'approved' && u.verificationStatus !== 'rejected')
+        (u) =>
+          u.verificationStatus === 'pending_review' ||
+          (u.isPhotoVerified &&
+            u.verificationStatus !== 'approved' &&
+            u.verificationStatus !== 'rejected')
       ).length,
+      blockedUsersCount: usersList.filter((u) => Boolean(u.isBlocked)).length,
+      uselessUsersCount: usersList.filter((u) => !u.isBlocked && isUselessCustomer(u)).length,
       totalPurchases: store.orders.length,
       totalRevenue: store.orders.reduce((sum, o) => sum + (o.discountedPrice || 0), 0),
       pendingVerificationOrders: store.orders.filter(
@@ -2510,11 +3107,32 @@ async function startServer() {
       ).length,
       submittedTelegramsCount: submissionsList.length,
       verifiedTelegramsCount: submissionsList.filter((s) => s.verifiedByAdmin).length,
+      companionStats,
     };
+
+    // Hydrate each session's userMeta with latest user record fields so admin chat always shows up-to-date info
+    const hydratedSessions = allSessions.map((sess) => {
+      const u = store.users[sess.userId];
+      return {
+        ...sess,
+        userMeta: u
+          ? {
+              userId: u.userId,
+              name: u.verifiedRealName || u.name,
+              telegramHandle: u.telegramHandle,
+              avatarUrl: u.avatarUrl,
+              isPhotoVerified: u.isPhotoVerified,
+              isCertifiedMember: u.isCertifiedMember,
+              verificationStatus: u.verificationStatus,
+            }
+          : sess.userMeta,
+      };
+    });
 
     res.json({
       orders: store.orders,
       threads: store.threads,
+      userThreads: hydratedSessions,
       users: usersList,
       telegramSubmissions: submissionsList,
       companionOverrides: store.companionOverrides,
@@ -2616,19 +3234,129 @@ async function startServer() {
     if (typeof b.name === 'string' && b.name.trim()) {
       existing.name = cleanStr(b.name, 80);
     }
+    if (
+      b.customerQuality === 'high' ||
+      b.customerQuality === 'normal' ||
+      b.customerQuality === 'useless'
+    ) {
+      existing.customerQuality = b.customerQuality;
+    }
+    if (typeof b.isBlocked === 'boolean') {
+      existing.isBlocked = b.isBlocked;
+      if (b.isBlocked) {
+        existing.blockedAt = Date.now();
+        existing.blockedReason =
+          typeof b.blockedReason === 'string' && b.blockedReason.trim()
+            ? cleanStr(b.blockedReason, 240)
+            : '您的访问权限已被平台管理员关闭。';
+        if (b.blockIp === true && existing.lastIp) {
+          existing.blockIp = true;
+          if (!store.blockedIps.includes(existing.lastIp)) {
+            store.blockedIps.push(existing.lastIp);
+          }
+        }
+      } else {
+        existing.blockedAt = undefined;
+        existing.blockedReason = undefined;
+        if (existing.blockIp && existing.lastIp) {
+          store.blockedIps = store.blockedIps.filter((ip) => ip !== existing.lastIp);
+        }
+        existing.blockIp = false;
+      }
+    }
     existing.isValidUser = computeIsValidUser(existing);
     persistStore();
     res.json({ user: existing });
   });
 
+  // Admin Backend: Batch filter / block / prune useless customers
+  app.post('/api/admin/users/batch-action', requireAdminAuth, (req, res) => {
+    const b = (req.body ?? {}) as {
+      action?: unknown;
+      userIds?: unknown;
+      reason?: unknown;
+    };
+    const action = typeof b.action === 'string' ? b.action : '';
+    const reason =
+      typeof b.reason === 'string' && b.reason.trim()
+        ? cleanStr(b.reason, 240)
+        : '经平台筛选，当前账号访问权限已关闭。';
+    const explicitIds = Array.isArray(b.userIds)
+      ? b.userIds.filter((id): id is string => typeof id === 'string' && Boolean(store.users[id]))
+      : [];
+
+    let affected = 0;
+    const now = Date.now();
+
+    if (action === 'block_useless') {
+      const targets =
+        explicitIds.length > 0
+          ? explicitIds.map((id) => store.users[id])
+          : Object.values(store.users).filter((u) => !u.isBlocked && isUselessCustomer(u));
+      for (const u of targets) {
+        u.isBlocked = true;
+        u.blockedAt = now;
+        u.blockedReason = reason;
+        u.customerQuality = 'useless';
+        u.isValidUser = false;
+        affected += 1;
+      }
+    } else if (action === 'delete_useless') {
+      const targets =
+        explicitIds.length > 0
+          ? explicitIds
+          : Object.values(store.users)
+              .filter((u) => isUselessCustomer(u))
+              .map((u) => u.userId);
+      for (const uid of targets) {
+        if (store.users[uid]) {
+          delete store.users[uid];
+          affected += 1;
+        }
+        for (const key of Object.keys(store.userThreads)) {
+          if (store.userThreads[key]?.userId === uid) {
+            delete store.userThreads[key];
+          }
+        }
+      }
+    } else if (action === 'unblock_all') {
+      for (const u of Object.values(store.users)) {
+        if (u.isBlocked) {
+          u.isBlocked = false;
+          u.blockedAt = undefined;
+          u.blockedReason = undefined;
+          u.blockIp = false;
+          u.isValidUser = computeIsValidUser(u);
+          affected += 1;
+        }
+      }
+      store.blockedIps = [];
+    } else {
+      res.status(400).json({ error: 'Invalid batch action.' });
+      return;
+    }
+
+    persistStore();
+    res.json({ ok: true, affected });
+  });
+
   // Admin Backend: Remove a user profile record
   app.delete('/api/admin/users/:userId', requireAdminAuth, (req, res) => {
     const userId = cleanStr(req.params.userId, 64);
-    if (!store.users[userId]) {
+    const existing = store.users[userId];
+    if (!existing) {
       res.status(404).json({ error: 'User not found.' });
       return;
     }
+    if (existing.blockIp && existing.lastIp) {
+      store.blockedIps = store.blockedIps.filter((ip) => ip !== existing.lastIp);
+    }
     delete store.users[userId];
+    for (const key of Object.keys(store.userThreads)) {
+      if (store.userThreads[key]?.userId === userId) {
+        delete store.userThreads[key];
+      }
+    }
     persistStore();
     res.json({ ok: true, userId });
   });
@@ -2694,12 +3422,352 @@ async function startServer() {
         delete current.avatarUrl;
       }
       current.updatedAt = Date.now();
-      if (!current.avatarUrl && (!current.galleryUrls || current.galleryUrls.length === 0)) {
+      const hasVoiceOverride = Boolean(
+        current.voiceMode && current.voiceMode !== 'default'
+      ) || Boolean(current.voicePackId || current.geminiVoice || current.externalVoiceId);
+      if (!current.avatarUrl && (!current.galleryUrls || current.galleryUrls.length === 0) && !hasVoiceOverride) {
         delete store.companionOverrides[profileId];
       }
       persistStore();
     }
     res.json({ overrides: store.companionOverrides });
+  });
+
+  const ALLOWED_GEMINI_VOICES = new Set<CompanionVoiceName>([
+    'Sulafat',
+    'Aoede',
+    'Vindemiatrix',
+    'Despina',
+    'Leda',
+    'Kore',
+    'Zephyr',
+  ]);
+  const lastClipIndexByProfile = new Map<string, number>();
+
+  function clearTtsCacheForProfile(profileId: string) {
+    voiceBillingPausedUntil = 0;
+    for (const key of ttsAudioCache.keys()) {
+      if (key.includes(`:${profileId}:`)) {
+        ttsAudioCache.delete(key);
+      }
+    }
+  }
+
+  function sanitizeVoiceCloneConfigForClient(cfg: StoredVoiceCloneConfig) {
+    return {
+      enabled: cfg.enabled,
+      provider: cfg.provider,
+      apiUrl: cfg.apiUrl,
+      hasApiKey: Boolean(cfg.apiKey),
+      model: cfg.model,
+    };
+  }
+
+  // Admin Backend: Fetch all voice packs, clone API config, and companion voice overrides
+  app.get('/api/admin/voice-packs', requireAdminAuth, (_req, res) => {
+    const packsList = Object.values(store.voicePacks).sort((a, b) => b.updatedAt - a.updatedAt);
+    res.json({
+      voicePacks: packsList,
+      voiceCloneConfig: sanitizeVoiceCloneConfigForClient(store.voiceCloneConfig),
+      overrides: store.companionOverrides,
+      builtinVoices: [
+        { id: 'Sulafat', labelZh: 'Sulafat · 温润低缓微哑 (默认Vivian)', labelEn: 'Sulafat · Warm Slightly Husky' },
+        { id: 'Aoede', labelZh: 'Aoede · 爽朗轻熟自然 (默认Serena)', labelEn: 'Aoede · Bright Breezy Mature' },
+        { id: 'Vindemiatrix', labelZh: 'Vindemiatrix · 低柔沉稳御姐 (默认Diana)', labelEn: 'Vindemiatrix · Velvety Calm' },
+        { id: 'Despina', labelZh: 'Despina · 干脆灵动都会 (默认Michelle)', labelEn: 'Despina · Crisp Expressive' },
+        { id: 'Leda', labelZh: 'Leda · 居家柔和松弛 (默认Grace)', labelEn: 'Leda · Soft Relaxed' },
+        { id: 'Kore', labelZh: 'Kore · 饱满磁性大方 (默认Sophia)', labelEn: 'Kore · Rich Magnetic' },
+        { id: 'Zephyr', labelZh: 'Zephyr · 慵懒轻软娇嗔 (默认Natalie)', labelEn: 'Zephyr · Soft Playful' },
+      ],
+    });
+  });
+
+  // Admin Backend: Create or update a named Voice Pack
+  app.post('/api/admin/voice-packs', requireAdminAuth, (req, res) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const existingId = typeof b.id === 'string' && /^[a-zA-Z0-9_-]{3,40}$/.test(b.id) ? b.id : '';
+    const name = cleanStr(b.name, 60);
+    if (!name) {
+      res.status(400).json({ error: 'Voice pack name is required.' });
+      return;
+    }
+    const modeRaw = b.mode;
+    const mode: 'clips' | 'clone_api' | 'gemini' =
+      modeRaw === 'clone_api' || modeRaw === 'gemini' ? modeRaw : 'clips';
+    const description = cleanStr(b.description, 160);
+    const geminiVoiceRaw = typeof b.geminiVoice === 'string' ? b.geminiVoice.trim() : '';
+    const geminiVoice = ALLOWED_GEMINI_VOICES.has(geminiVoiceRaw as CompanionVoiceName)
+      ? (geminiVoiceRaw as CompanionVoiceName)
+      : undefined;
+    const voiceStyleZh = cleanStr(b.voiceStyleZh, 220);
+    const externalVoiceId = cleanStr(b.externalVoiceId, 120);
+
+    const now = Date.now();
+    const id = existingId && store.voicePacks[existingId] ? existingId : `vp-${crypto.randomBytes(4).toString('hex')}`;
+    const prev = store.voicePacks[id];
+    const nextPack: StoredVoicePack = {
+      id,
+      name,
+      description: description || undefined,
+      mode,
+      geminiVoice,
+      voiceStyleZh: voiceStyleZh || undefined,
+      externalVoiceId: externalVoiceId || undefined,
+      clips: prev?.clips ?? [],
+      createdAt: prev?.createdAt ?? now,
+      updatedAt: now,
+    };
+    store.voicePacks[id] = nextPack;
+    persistStore();
+    ttsAudioCache.clear();
+    res.status(prev ? 200 : 201).json({
+      voicePack: nextPack,
+      voicePacks: Object.values(store.voicePacks).sort((a, b2) => b2.updatedAt - a.updatedAt),
+    });
+  });
+
+  // Admin Backend: Delete a Voice Pack (and unbind any companions using it)
+  app.delete('/api/admin/voice-packs/:packId', requireAdminAuth, (req, res) => {
+    const packId = cleanStr(req.params.packId, 48);
+    const existing = store.voicePacks[packId];
+    if (existing) {
+      for (const clip of existing.clips) {
+        const fname = path.basename(clip.url);
+        const fpath = path.resolve(UPLOADS_DIR, fname);
+        if (fpath.startsWith(UPLOADS_DIR) && fs.existsSync(fpath)) {
+          try {
+            fs.unlinkSync(fpath);
+          } catch {
+            // ignore unlink errors
+          }
+        }
+      }
+      delete store.voicePacks[packId];
+      for (const [pid, ov] of Object.entries(store.companionOverrides)) {
+        if (ov.voicePackId === packId) {
+          delete ov.voicePackId;
+          if (ov.voiceMode === 'voice_pack') {
+            ov.voiceMode = 'default';
+          }
+          ov.updatedAt = Date.now();
+          clearTtsCacheForProfile(pid);
+        }
+      }
+      persistStore();
+    }
+    res.json({
+      voicePacks: Object.values(store.voicePacks).sort((a, b) => b.updatedAt - a.updatedAt),
+      overrides: store.companionOverrides,
+    });
+  });
+
+  // Admin Backend: Upload an audio clip (.mp3 / .wav / .m4a / .ogg / .webm / .aac) into a Voice Pack
+  app.post('/api/admin/voice-packs/:packId/clips', requireAdminAuth, (req, res) => {
+    const packId = cleanStr(req.params.packId, 48);
+    const pack = store.voicePacks[packId];
+    if (!pack) {
+      res.status(404).json({ error: 'Voice pack not found.' });
+      return;
+    }
+    const b = (req.body ?? {}) as {
+      dataUrl?: unknown;
+      label?: unknown;
+      tags?: unknown;
+      durationSec?: unknown;
+    };
+    const dataUrl = typeof b.dataUrl === 'string' ? b.dataUrl.trim() : '';
+    const match =
+      /^data:(audio\/[a-zA-Z0-9.+-]+)(?:;[^,]*)?;base64,([A-Za-z0-9+/=\s]+)$/i.exec(dataUrl);
+    if (!match) {
+      res.status(400).json({
+        error: 'Invalid audio format. Please upload MP3, WAV, M4A, OGG, or WEBM audio.',
+      });
+      return;
+    }
+    const mimeType = match[1].toLowerCase();
+    const extMap: Record<string, string> = {
+      'audio/mpeg': 'mp3',
+      'audio/mp3': 'mp3',
+      'audio/wav': 'wav',
+      'audio/x-wav': 'wav',
+      'audio/wave': 'wav',
+      'audio/ogg': 'ogg',
+      'audio/webm': 'webm',
+      'audio/mp4': 'm4a',
+      'audio/x-m4a': 'm4a',
+      'audio/m4a': 'm4a',
+      'audio/aac': 'aac',
+    };
+    const ext = extMap[mimeType] || 'mp3';
+    const buf = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
+    if (buf.length === 0 || buf.length > 12 * 1024 * 1024) {
+      res.status(400).json({ error: 'Audio clip must be under 12 MB.' });
+      return;
+    }
+
+    const clipId = `vc-${crypto.randomBytes(4).toString('hex')}`;
+    const filename = `voice-${packId}-${clipId}.${ext}`;
+    const filePath = path.resolve(UPLOADS_DIR, filename);
+    fs.writeFileSync(filePath, buf);
+
+    const label = cleanStr(b.label, 80) || `语音片段 ${pack.clips.length + 1}`;
+    const tags = Array.isArray(b.tags)
+      ? b.tags.map((t) => cleanStr(t, 24)).filter(Boolean).slice(0, 8)
+      : typeof b.tags === 'string'
+        ? b.tags
+            .split(/[,，\s]+/)
+            .map((t) => t.trim())
+            .filter(Boolean)
+            .slice(0, 8)
+        : [];
+    const rawDuration = Number(b.durationSec);
+    const durationSec =
+      Number.isFinite(rawDuration) && rawDuration >= 1 && rawDuration <= 180
+        ? Math.round(rawDuration)
+        : Math.max(2, Math.min(60, Math.round(buf.length / 16000)));
+
+    const clip: StoredVoicePackClip = {
+      id: clipId,
+      label,
+      url: `/uploads/${filename}`,
+      mimeType,
+      durationSec,
+      tags: tags.length > 0 ? tags : undefined,
+      createdAt: Date.now(),
+    };
+    pack.clips = [clip, ...pack.clips].slice(0, 40);
+    pack.updatedAt = Date.now();
+    persistStore();
+    ttsAudioCache.clear();
+
+    res.status(201).json({
+      clip,
+      voicePack: pack,
+      voicePacks: Object.values(store.voicePacks).sort((a, b2) => b2.updatedAt - a.updatedAt),
+    });
+  });
+
+  // Admin Backend: Delete a single clip from a Voice Pack
+  app.delete('/api/admin/voice-packs/:packId/clips/:clipId', requireAdminAuth, (req, res) => {
+    const packId = cleanStr(req.params.packId, 48);
+    const clipId = cleanStr(req.params.clipId, 48);
+    const pack = store.voicePacks[packId];
+    if (!pack) {
+      res.status(404).json({ error: 'Voice pack not found.' });
+      return;
+    }
+    const target = pack.clips.find((c) => c.id === clipId);
+    if (target) {
+      const fname = path.basename(target.url);
+      const fpath = path.resolve(UPLOADS_DIR, fname);
+      if (fpath.startsWith(UPLOADS_DIR) && fs.existsSync(fpath)) {
+        try {
+          fs.unlinkSync(fpath);
+        } catch {
+          // ignore
+        }
+      }
+      pack.clips = pack.clips.filter((c) => c.id !== clipId);
+      pack.updatedAt = Date.now();
+      persistStore();
+      ttsAudioCache.clear();
+    }
+    res.json({
+      voicePack: pack,
+      voicePacks: Object.values(store.voicePacks).sort((a, b2) => b2.updatedAt - a.updatedAt),
+    });
+  });
+
+  // Admin Backend: Bind or switch any companion's voice (Voice Pack, Cloned Voice ID, or Gemini Timbre)
+  app.put('/api/admin/companions/:profileId/voice', requireAdminAuth, (req, res) => {
+    const profileId = cleanStr(req.params.profileId, 32);
+    if (!profileId || !/^[a-zA-Z0-9_-]+$/.test(profileId)) {
+      res.status(400).json({ error: 'Invalid profileId.' });
+      return;
+    }
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const modeRaw = b.voiceMode;
+    const voiceMode: 'default' | 'voice_pack' | 'gemini' | 'clone_api' =
+      modeRaw === 'voice_pack' || modeRaw === 'gemini' || modeRaw === 'clone_api'
+        ? modeRaw
+        : 'default';
+    const voicePackId = cleanStr(b.voicePackId, 48);
+    const geminiVoiceRaw = typeof b.geminiVoice === 'string' ? b.geminiVoice.trim() : '';
+    const geminiVoice = ALLOWED_GEMINI_VOICES.has(geminiVoiceRaw as CompanionVoiceName)
+      ? (geminiVoiceRaw as CompanionVoiceName)
+      : undefined;
+    const voiceStyleZh = cleanStr(b.voiceStyleZh, 220);
+    const externalVoiceId = cleanStr(b.externalVoiceId, 120);
+
+    const current: CompanionOverrideRecord = store.companionOverrides[profileId] ?? {
+      updatedAt: Date.now(),
+    };
+
+    if (voiceMode === 'default') {
+      delete current.voiceMode;
+      delete current.voicePackId;
+      delete current.geminiVoice;
+      delete current.voiceStyleZh;
+      delete current.externalVoiceId;
+    } else {
+      current.voiceMode = voiceMode;
+      if (voicePackId && store.voicePacks[voicePackId]) {
+        current.voicePackId = voicePackId;
+      } else {
+        delete current.voicePackId;
+      }
+      if (geminiVoice) current.geminiVoice = geminiVoice;
+      else delete current.geminiVoice;
+      if (voiceStyleZh) current.voiceStyleZh = voiceStyleZh;
+      else delete current.voiceStyleZh;
+      if (externalVoiceId) current.externalVoiceId = externalVoiceId;
+      else delete current.externalVoiceId;
+    }
+
+    current.updatedAt = Date.now();
+    const hasPhoto = Boolean(current.avatarUrl || (current.galleryUrls && current.galleryUrls.length > 0));
+    if (voiceMode === 'default' && !hasPhoto) {
+      delete store.companionOverrides[profileId];
+    } else {
+      store.companionOverrides[profileId] = current;
+    }
+
+    persistStore();
+    clearTtsCacheForProfile(profileId);
+    res.json({
+      override: store.companionOverrides[profileId] ?? null,
+      overrides: store.companionOverrides,
+    });
+  });
+
+  // Admin Backend: Configure optional external cloned-voice TTS provider (Fish Audio / ElevenLabs / OpenAI-compatible)
+  app.put('/api/admin/voice-clone-config', requireAdminAuth, (req, res) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const providerRaw = b.provider;
+    const provider: StoredVoiceCloneConfig['provider'] =
+      providerRaw === 'elevenlabs' ||
+      providerRaw === 'openai_compat' ||
+      providerRaw === 'custom_http'
+        ? providerRaw
+        : 'fish_audio';
+    const apiUrl = cleanStr(b.apiUrl, 300);
+    const model = cleanStr(b.model, 80);
+    const enabled = Boolean(b.enabled);
+
+    store.voiceCloneConfig.enabled = enabled;
+    store.voiceCloneConfig.provider = provider;
+    store.voiceCloneConfig.apiUrl = apiUrl;
+    store.voiceCloneConfig.model = model;
+    if (typeof b.apiKey === 'string' && b.apiKey.trim()) {
+      store.voiceCloneConfig.apiKey = b.apiKey.trim().slice(0, 300);
+    } else if (b.clearApiKey === true) {
+      store.voiceCloneConfig.apiKey = '';
+    }
+    persistStore();
+    ttsAudioCache.clear();
+    res.json({
+      voiceCloneConfig: sanitizeVoiceCloneConfigForClient(store.voiceCloneConfig),
+    });
   });
 
   // Admin Backend: Update order status (confirmed / paid / pending)
@@ -2744,22 +3812,40 @@ async function startServer() {
     res.json({ ok: true, orderId });
   });
 
-  // Admin Backend: Clear a companion's chat thread
+  // Admin Backend: Clear a companion's chat thread (for a specific userId or legacy profileId)
   app.delete('/api/admin/threads/:profileId', requireAdminAuth, (req, res) => {
     const profileId = cleanStr(req.params.profileId, 32);
+    const userId = cleanStr(req.query.userId, 64);
+    const now = Date.now();
+    if (userId) {
+      const sessionKey = makeSessionKey(profileId, userId);
+      if (store.userThreads[sessionKey]) {
+        delete store.userThreads[sessionKey];
+      }
+      store.clearedUserThreads = store.clearedUserThreads ?? {};
+      store.clearedUserThreads[sessionKey] = now;
+      if (store.threads[profileId]?.userMeta?.userId === userId) {
+        delete store.threads[profileId];
+      }
+      persistStore();
+      res.json({ ok: true, profileId, userId, sessionKey, clearedAt: now });
+      return;
+    }
+
     if (store.threads[profileId]) {
       delete store.threads[profileId];
     }
     store.clearedThreads = store.clearedThreads ?? {};
-    store.clearedThreads[profileId] = Date.now();
+    store.clearedThreads[profileId] = now;
     persistStore();
-    res.json({ ok: true, profileId, clearedAt: store.clearedThreads[profileId] });
+    res.json({ ok: true, profileId, clearedAt: now });
   });
 
-  // Admin Backend: Send message and/or companion-initiated shared-bill/gift order card into chat
+  // Admin Backend: Send message and/or companion-initiated shared-bill/gift order card into a specific (profileId, userId) chat window
   app.post('/api/admin/reply', requireAdminAuth, (req, res) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
     const profileId = cleanStr(b.profileId, 32);
+    const targetUserId = cleanStr(b.userId, 64);
     const profileName = cleanStr(b.profileName, 80, 'Companion');
     const text = cleanStr(b.text, 1000);
     const orderPayload =
@@ -2791,6 +3877,7 @@ async function startServer() {
       const perPersonPrice = splitBill ? Math.round(discountedPrice / 2) : discountedPrice;
       const orderId = `ord-${now}-${crypto.randomBytes(2).toString('hex')}`;
       const orderNo = `UC-${category.slice(0, 2).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
+      const linkedUser = targetUserId ? store.users[targetUserId] : undefined;
 
       createdOrder = {
         orderId,
@@ -2815,6 +3902,8 @@ async function startServer() {
         image: cleanSafeImageUrl(orderPayload.image),
         note: cleanStr(orderPayload.note, 280) || text || undefined,
         telegramHandle: '@Wendy990031',
+        userTelegram: linkedUser?.telegramHandle,
+        userId: targetUserId || undefined,
         source: 'chat',
         itemCount: 1,
         createdAt: now,
@@ -2852,15 +3941,48 @@ async function startServer() {
       };
     }
 
-    const existingThread = store.threads[profileId] ?? {
-      messages: [],
-      userCount: 0,
+    // Resolve target userId for isolated per-companion session
+    const resolvedUserId =
+      targetUserId ||
+      store.threads[profileId]?.userMeta?.userId ||
+      Object.values(store.userThreads)
+        .filter((s) => s.profileId === profileId)
+        .sort((a, b2) => b2.updatedAt - a.updatedAt)[0]?.userId ||
+      `direct-${profileId}`;
+
+    const sessionKey = makeSessionKey(profileId, resolvedUserId);
+    const prevSession = store.userThreads[sessionKey];
+    const linkedUserRec = store.users[resolvedUserId];
+    const nextMeta: StoredThreadUserMeta | undefined = linkedUserRec
+      ? {
+          userId: linkedUserRec.userId,
+          name: linkedUserRec.verifiedRealName || linkedUserRec.name,
+          telegramHandle: linkedUserRec.telegramHandle,
+          avatarUrl: linkedUserRec.avatarUrl,
+          isPhotoVerified: linkedUserRec.isPhotoVerified,
+          isCertifiedMember: linkedUserRec.isCertifiedMember,
+          verificationStatus: linkedUserRec.verificationStatus,
+        }
+      : prevSession?.userMeta;
+
+    const nextSession: StoredCompanionChatSession = {
+      sessionKey,
+      profileId,
+      userId: resolvedUserId,
+      messages: [...(prevSession?.messages ?? []), message],
+      userCount: prevSession?.userCount ?? 0,
+      firstMessageAt: prevSession?.firstMessageAt ?? now,
       updatedAt: now,
+      lastUserMessageAt: prevSession?.lastUserMessageAt,
+      userMeta: nextMeta,
     };
+    store.userThreads[sessionKey] = nextSession;
+
     const nextThread: StoredChatThread = {
-      messages: [...existingThread.messages, message],
-      userCount: existingThread.userCount,
+      messages: nextSession.messages,
+      userCount: nextSession.userCount,
       updatedAt: now,
+      userMeta: nextMeta,
     };
     store.threads[profileId] = nextThread;
     persistStore();
@@ -2869,6 +3991,7 @@ async function startServer() {
       message,
       order: createdOrder,
       thread: nextThread,
+      session: nextSession,
     });
   });
 
@@ -2901,13 +4024,14 @@ async function startServer() {
     }
 
     const isOpenAiFormat = /\/chat\/completions\/?$/i.test(url) || Boolean(params.model?.trim());
+    const extTimeCtx = getUsCityTimeContext(params.city || 'New York, NY');
     const payload = isOpenAiFormat
       ? {
           model: params.model?.trim() || 'gpt-4o-mini',
           messages: [
             {
               role: 'system',
-              content: `You are ${params.profileName} (${params.job || 'Lifestyle companion'} in ${params.city || 'the city'}). Reply naturally, warmly, and concisely in ${params.lang === 'zh' ? 'Chinese' : params.lang}.`,
+              content: `You are ${params.profileName} (${params.job || 'Lifestyle companion'} in ${params.city || 'the city'}). Reply naturally, warmly, and concisely in ${params.lang === 'zh' ? 'Chinese' : params.lang}. ${params.lang === 'zh' ? extTimeCtx.promptRuleZh : extTimeCtx.promptRuleEn}`,
             },
             ...params.history.slice(-8).map((h) => ({
               role: h.sender === 'user' ? 'user' : 'assistant',
@@ -2927,6 +4051,7 @@ async function startServer() {
           prompt: params.message,
           lang: params.lang,
           city: params.city,
+          local_time: `${extTimeCtx.hhmm} (${extTimeCtx.timeZone})`,
           job: params.job,
           history: params.history.slice(-8),
           ts: Date.now(),
@@ -3114,6 +4239,7 @@ async function startServer() {
   // 1) Optional audio transcription -> 2) Connected external auto-chat website -> 3) Persona-grounded Gemini chat
   app.post('/api/chat-reply', async (req, res) => {
     const body = (req.body ?? {}) as {
+      userId?: string;
       profileId?: string;
       profileName?: string;
       profileAge?: number;
@@ -3132,6 +4258,13 @@ async function startServer() {
       customEndpoint?: string;
       customKey?: string;
     };
+
+    const reqUserId = cleanStr(body.userId, 64);
+    const blockCheck = isClientBlocked(reqUserId || undefined, getClientIp(req));
+    if (blockCheck.blocked) {
+      res.status(403).json({ blocked: true, blockedReason: blockCheck.reason });
+      return;
+    }
 
     const profileId = cleanStr(body.profileId, 32, 'p1');
     const profileName = cleanStr(body.profileName, 60, 'Serena');
@@ -3296,13 +4429,16 @@ async function startServer() {
           ? ' Also casually and naturally suggest adding each other on private contact / Telegram (e.g. because this app delays notifications or you rarely check here) — keep it breezy, never pushy or robotic.'
           : '';
 
+        const usTime = getUsCityTimeContext(profileCity);
+
         const systemInstruction = [
           `You are ${profileName}, a ${persona.ageLabel} (${profileAge}) overseas Chinese woman working as ${profileJobTitle} in ${profileCity}.`,
           `Personality & vibe: ${personaDesc}`,
           profileTagList.length ? `Interests: ${profileTagList.join(', ')}.` : '',
           profileBio ? `About you: ${profileBio}` : '',
+          lang === 'zh' ? usTime.promptRuleZh : usTime.promptRuleEn,
           `Always reply in ${langLabel}.`,
-          'Directly react to what the user JUST said like a real 35-40yo Chinese woman chatting on her phone — authentic, slightly imperfect everyday speech, real moods (casual, smiling, happy, surprised, bored, sleepy, lightly annoyed, or in the middle of sipping water / snacking / clearing throat / yawning when it fits the conversation naturally).',
+          'Directly react to what the user JUST said like a real 35-40yo Chinese woman chatting on her phone — authentic, slightly imperfect everyday speech, real moods (casual, smiling, happy, surprised, bored, sleepy, lightly annoyed, or in the middle of sipping water / snacking / clearing throat / yawning when it fits BOTH the conversation AND the current real U.S. local time of day).',
           recentBotLines.length
             ? `Avoid repeating these recent openings/patterns: ${recentBotLines.join(' | ')}.`
             : '',
@@ -3393,6 +4529,7 @@ async function startServer() {
   // Authentic 35-40yo mature Chinese woman conversational voice synthesis with dynamic real-life mouth & emotion cues
   app.post('/api/companion-tts', async (req, res) => {
     const body = (req.body ?? {}) as {
+      userId?: string;
       text?: string;
       lang?: string;
       profileId?: string;
@@ -3400,6 +4537,12 @@ async function startServer() {
       mood?: string;
       mouthCue?: string;
     };
+    const reqUserId = cleanStr(body.userId, 64);
+    const blockCheck = isClientBlocked(reqUserId || undefined, getClientIp(req));
+    if (blockCheck.blocked) {
+      res.status(403).json({ blocked: true, voiceDisabled: true, blockedReason: blockCheck.reason });
+      return;
+    }
     const rawText = typeof body.text === 'string' ? body.text.trim().slice(0, 320) : '';
     const lang = typeof body.lang === 'string' ? body.lang : 'zh';
     const profileId = typeof body.profileId === 'string' ? body.profileId : 'default';
@@ -3411,26 +4554,215 @@ async function startServer() {
       return;
     }
 
-    if (!audioAi) {
-      res.status(503).json({ error: 'Gemini TTS service is not configured on this server.' });
+    const override = store.companionOverrides[profileId];
+    const boundPack =
+      override?.voicePackId && store.voicePacks[override.voicePackId]
+        ? store.voicePacks[override.voicePackId]
+        : undefined;
+
+    // 1. PRIORITY 1: Bound Cloned Audio Voice Pack Clips (plays user's own uploaded cloned/real audio files)
+    const shouldUseVoicePackClips =
+      (override?.voiceMode === 'voice_pack' || (!override?.voiceMode && Boolean(boundPack))) &&
+      boundPack &&
+      boundPack.mode === 'clips' &&
+      boundPack.clips.length > 0;
+
+    if (shouldUseVoicePackClips && boundPack) {
+      const lowerText = rawText.toLowerCase();
+      let chosenIdx = -1;
+      let bestScore = 0;
+      boundPack.clips.forEach((clip, idx) => {
+        let score = 0;
+        const keywords = [clip.label, ...(clip.tags ?? [])]
+          .join(' ')
+          .toLowerCase()
+          .split(/[\s,，、/]+/)
+          .filter((w) => w.length >= 2);
+        for (const kw of keywords) {
+          if (lowerText.includes(kw)) score += 3;
+        }
+        if (mood && clip.label.toLowerCase().includes(mood.toLowerCase())) {
+          score += 2;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          chosenIdx = idx;
+        }
+      });
+
+      if (chosenIdx < 0) {
+        const prevIdx = lastClipIndexByProfile.get(profileId) ?? -1;
+        chosenIdx = (prevIdx + 1) % boundPack.clips.length;
+      }
+      lastClipIndexByProfile.set(profileId, chosenIdx);
+      const chosenClip = boundPack.clips[chosenIdx];
+      const clipFilePath = path.resolve(UPLOADS_DIR, path.basename(chosenClip.url));
+      if (clipFilePath.startsWith(UPLOADS_DIR) && fs.existsSync(clipFilePath)) {
+        try {
+          const clipBuf = fs.readFileSync(clipFilePath);
+          res.json({
+            audioBase64: clipBuf.toString('base64'),
+            mimeType: chosenClip.mimeType || 'audio/mpeg',
+            durationSec: chosenClip.durationSec || 4,
+            audioUrl: chosenClip.url,
+            source: 'voice_pack',
+            clipLabel: chosenClip.label,
+          });
+          return;
+        } catch (clipErr) {
+          console.warn('[companion-tts] Failed reading voice pack clip:', clipErr);
+        }
+      }
+    }
+
+    // If companion is explicitly bound to a voice_pack with zero clips or missing audio, NEVER fall back to generic AI voice
+    if (override?.voiceMode === 'voice_pack' && boundPack && boundPack.mode === 'clips') {
+      res.json({
+        voiceDisabled: true,
+        reason: 'voice_pack_empty',
+      });
       return;
     }
 
-    const cacheKey = `v3:${profileId}:${lang}:${mouthCue}:${mood}:${rawText}`;
+    // 2. PRIORITY 2: External Cloned-Voice TTS API (Fish Audio / ElevenLabs / OpenAI-compatible / Custom HTTP)
+    const effectiveExternalVoiceId =
+      (override?.voiceMode === 'clone_api' ? override.externalVoiceId : undefined) ||
+      (boundPack?.mode === 'clone_api' ? boundPack.externalVoiceId : undefined);
+    const cloneCfg = store.voiceCloneConfig;
+
+    if (cloneCfg.enabled && effectiveExternalVoiceId && cloneCfg.apiKey) {
+      if (Date.now() < voiceBillingPausedUntil) {
+        res.json({ voiceDisabled: true, reason: 'billing_or_quota' });
+        return;
+      }
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 16000);
+        let upstreamRes: globalThis.Response | null = null;
+        if (cloneCfg.provider === 'fish_audio') {
+          const url = cloneCfg.apiUrl.trim() || 'https://api.fish.audio/v1/tts';
+          upstreamRes = await fetch(url, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${cloneCfg.apiKey}`,
+              'Content-Type': 'application/json',
+              ...(cloneCfg.model ? { model: cloneCfg.model } : {}),
+            },
+            body: JSON.stringify({
+              text: rawText,
+              reference_id: effectiveExternalVoiceId,
+              format: 'mp3',
+            }),
+            signal: controller.signal,
+          });
+        } else if (cloneCfg.provider === 'elevenlabs') {
+          const base = (cloneCfg.apiUrl.trim() || 'https://api.elevenlabs.io').replace(/\/+$/, '');
+          upstreamRes = await fetch(
+            `${base}/v1/text-to-speech/${encodeURIComponent(effectiveExternalVoiceId)}`,
+            {
+              method: 'POST',
+              headers: {
+                'xi-api-key': cloneCfg.apiKey,
+                'Content-Type': 'application/json',
+                Accept: 'audio/mpeg',
+              },
+              body: JSON.stringify({
+                text: rawText,
+                model_id: cloneCfg.model || 'eleven_multilingual_v2',
+              }),
+              signal: controller.signal,
+            }
+          );
+        } else {
+          const url = cloneCfg.apiUrl.trim();
+          if (url && /^https?:\/\//i.test(url)) {
+            upstreamRes = await fetch(url, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${cloneCfg.apiKey}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                model: cloneCfg.model || 'tts-1',
+                voice: effectiveExternalVoiceId,
+                input: rawText,
+                text: rawText,
+                response_format: 'mp3',
+              }),
+              signal: controller.signal,
+            });
+          }
+        }
+        clearTimeout(timer);
+        if (upstreamRes && upstreamRes.ok) {
+          const arrayBuf = await upstreamRes.arrayBuffer();
+          const buf = Buffer.from(arrayBuf);
+          if (buf.length > 256) {
+            const ct = upstreamRes.headers.get('content-type') || 'audio/mpeg';
+            const durationSec = Math.max(2, Math.min(30, Math.round(rawText.length / 4.2)));
+            res.json({
+              audioBase64: buf.toString('base64'),
+              mimeType: ct.split(';')[0],
+              durationSec,
+              source: 'clone_api',
+            });
+            return;
+          }
+        } else if (upstreamRes && isQuotaOrBillingError('', upstreamRes.status)) {
+          voiceBillingPausedUntil = Date.now() + 15 * 60 * 1000;
+        }
+      } catch (cloneErr) {
+        if (isQuotaOrBillingError(cloneErr)) {
+          voiceBillingPausedUntil = Date.now() + 15 * 60 * 1000;
+        }
+        console.warn('[companion-tts] External cloned voice API unavailable; silencing voice to avoid AI fallback:', cloneErr);
+      }
+      // CRITICAL: Never switch a cloned-voice companion suddenly to Gemini AI voice — silence voice so chat uses pure text!
+      res.json({ voiceDisabled: true, reason: 'billing_or_quota' });
+      return;
+    }
+
+    if (Date.now() < voiceBillingPausedUntil) {
+      res.json({ voiceDisabled: true, reason: 'billing_or_quota' });
+      return;
+    }
+
+    if (!audioAi) {
+      res.json({ voiceDisabled: true, reason: 'tts_not_configured' });
+      return;
+    }
+
+    const persona = getCompanionVoicePersona(profileId);
+    const overriddenGeminiVoice =
+      (override?.voiceMode === 'gemini' && override.geminiVoice) ||
+      (boundPack?.mode === 'gemini' && boundPack.geminiVoice) ||
+      override?.geminiVoice;
+    const voice: CompanionVoiceName =
+      overriddenGeminiVoice && ALLOWED_GEMINI_VOICES.has(overriddenGeminiVoice)
+        ? overriddenGeminiVoice
+        : persona.voice;
+    const customVoiceStyleZh =
+      (override?.voiceMode === 'gemini' && override.voiceStyleZh) ||
+      (boundPack?.mode === 'gemini' && boundPack.voiceStyleZh) ||
+      override?.voiceStyleZh ||
+      '';
+
+    const cacheKey = `v4:${profileId}:${voice}:${customVoiceStyleZh.slice(0, 30)}:${lang}:${mouthCue}:${mood}:${rawText}`;
     const cached = ttsAudioCache.get(cacheKey);
     if (cached) {
       res.json(cached);
       return;
     }
 
-    const persona = getCompanionVoicePersona(profileId);
-    const voice = persona.voice;
     const locale = langToTtsLocale(lang);
     const expressiveScript = buildExpressiveVoiceScript(rawText, lang, mouthCue);
     const liteScript = buildLitePausedText(rawText);
     const cueDirection =
       lang === 'zh' ? VOICE_CUE_DIRECTIONS_ZH[mouthCue] : VOICE_CUE_DIRECTIONS_EN[mouthCue];
-    const baseStyle = lang === 'zh' ? persona.voiceStyleZh : persona.voiceStyleEn;
+    const baseStyle =
+      lang === 'zh'
+        ? customVoiceStyleZh || persona.voiceStyleZh
+        : customVoiceStyleZh || persona.voiceStyleEn;
     const styleDirective =
       lang === 'zh'
         ? `${baseStyle}。本句此刻真实状态：${cueDirection}${mood ? `（情绪：${mood}）` : ''}。手机近距离收音感，像普通真人随手按住说话，语速自然有变化、不要端着读稿。`
@@ -3438,6 +4770,7 @@ async function startServer() {
 
     let audioBase64 = '';
     let mimeType = 'audio/wav';
+    let quotaHit = false;
 
     try {
       const interaction = await audioAi.interactions.create({
@@ -3472,10 +4805,14 @@ async function startServer() {
         mimeType = out.mime_type || 'audio/wav';
       }
     } catch (primaryErr) {
-      console.warn('[companion-tts] gemini-3.8-flash-tts failed, trying lite tts:', primaryErr);
+      if (isQuotaOrBillingError(primaryErr)) {
+        quotaHit = true;
+        voiceBillingPausedUntil = Date.now() + 15 * 60 * 1000;
+      }
+      console.warn('[companion-tts] gemini-3.8-flash-tts failed:', primaryErr);
     }
 
-    if (!audioBase64) {
+    if (!audioBase64 && !quotaHit) {
       try {
         const fallbackInteraction = await audioAi.interactions.create({
           model: 'gemini-3.8-flash-lite-tts',
@@ -3509,12 +4846,19 @@ async function startServer() {
           mimeType = out.mime_type || 'audio/wav';
         }
       } catch (fallbackErr) {
+        if (isQuotaOrBillingError(fallbackErr)) {
+          quotaHit = true;
+          voiceBillingPausedUntil = Date.now() + 15 * 60 * 1000;
+        }
         console.warn('[companion-tts] gemini-3.8-flash-lite-tts failed:', fallbackErr);
       }
     }
 
     if (!audioBase64) {
-      res.status(502).json({ error: 'Unable to synthesize companion voice right now.' });
+      res.json({
+        voiceDisabled: true,
+        reason: quotaHit ? 'billing_or_quota' : 'tts_unavailable',
+      });
       return;
     }
 
