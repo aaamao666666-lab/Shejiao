@@ -167,6 +167,8 @@ export interface VoicePackRecord {
   mode: 'clips' | 'clone_api' | 'gemini';
   geminiVoice?: string;
   voiceStyleZh?: string;
+  voiceStyleEn?: string;
+  referenceTranscript?: string;
   externalVoiceId?: string;
   clips: VoicePackClip[];
   createdAt: number;
@@ -179,6 +181,16 @@ export interface VoiceCloneApiConfig {
   apiUrl: string;
   hasApiKey?: boolean;
   model?: string;
+}
+
+export interface AutoReplySettings {
+  autoReplyEnabled: boolean;
+  minDelaySec: number;
+  maxDelaySec: number;
+  maxRepliesPerMinute: number;
+  maxRepliesPerSession: number;
+  restModeNote?: string;
+  updatedAt: number;
 }
 
 export interface CompanionPhotoOverride {

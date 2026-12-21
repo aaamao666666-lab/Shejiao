@@ -173,18 +173,49 @@ function getUsCityLocalHour(cityOrState: string): number {
   }
 }
 
+function detectReplyLang(text: string, fallbackLang: Lang): Lang {
+  if (/[\u4e00-\u9fa5]/.test(text)) return 'zh';
+  if (!/[\u4e00-\u9fa5\u3040-\u30ff\uac00-\ud7af]/.test(text) && /[A-Za-z]{2,}/.test(text)) {
+    return 'en';
+  }
+  return fallbackLang;
+}
+
 function generateLocalReply(
   text: string,
   profile: CompanionProfile,
   lang: Lang
 ): string {
+  const replyLang = detectReplyLang(text, lang);
   const t = (k: string, vars?: Record<string, string | number>) =>
-    translate(lang, k, vars);
+    translate(replyLang, k, vars);
   const lower = text.toLowerCase();
   const has = (word: string) => lower.includes(word);
   const localHour = getUsCityLocalHour(`${profile.city} ${profile.state}`);
   const isLateNight = localHour >= 22 || localHour < 6;
   const isMorning = localHour >= 6 && localHour < 12;
+
+  if (
+    has('她是谁') ||
+    has('怎么说她') ||
+    has('说她') ||
+    has('who is she') ||
+    has('third person')
+  ) {
+    return replyLang === 'zh'
+      ? `哎呀不好意思，刚才系统卡了一下发错了，我就是 ${profile.firstName} 本人呀，现在在认真陪你聊呢。`
+      : `Haha oops, sorry about that weird glitch earlier — it's really just me, ${profile.firstName}, chatting with you right here!`;
+  }
+
+  if (
+    (has('声音') && (has('小') || has('年轻') || has('嫩') || has('像') || has('年龄'))) ||
+    has('sound young') ||
+    has('voice sounds')
+  ) {
+    return replyLang === 'zh'
+      ? `哈哈好多人第一次听我语音都这么说，其实我已经 ${profile.age} 岁啦，可能说话口吻偏轻一点才显小。`
+      : `Haha people tell me that a lot — my voice just sounds a bit softer on mic, I'm actually ${profile.age} now.`;
+  }
 
   if (
     has('晚上好') ||
@@ -198,12 +229,12 @@ function generateLocalReply(
     has('evening')
   ) {
     if (isLateNight) {
-      return lang === 'zh'
+      return replyLang === 'zh'
         ? `哈喽，我这儿都夜深准备睡了，你怎么也还没休息呀？`
         : `Hey, it's getting pretty late over here in ${profile.city} — you're still up too?`;
     }
     if (isMorning) {
-      return lang === 'zh'
+      return replyLang === 'zh'
         ? `早呀，刚睡醒没多久，正准备吃点早饭呢。`
         : `Morning! Just got up not long ago and getting ready for breakfast.`;
     }
@@ -212,53 +243,55 @@ function generateLocalReply(
       `嗨，才看到消息，今天忙不忙呀？`,
     ];
     const pick = zhOpts[(profile.id.charCodeAt(1) || 0) % zhOpts.length];
-    return lang === 'zh'
+    return replyLang === 'zh'
       ? pick
       : `Hey, just caught your message — how's your day going?`;
   }
   if (has('name') || has('who') || has('名字') || has('你是') || has('是谁')) {
     return t('kb.name', { name: profile.firstName });
   }
-  if (has('age') || has('old') || has('年龄') || has('几岁')) {
-    return t('kb.age');
+  if (has('age') || has('old') || has('年龄') || has('几岁') || has('多大')) {
+    return t('kb.age', { age: profile.age });
   }
   if (has('job') || has('work') || has('职业') || has('工作') || has('做什么')) {
-    return t('kb.job', { job: profileJob(profile, lang) });
+    return t('kb.job', { job: profileJob(profile, replyLang) });
   }
   if (has('city') || has('where') || has('live') || has('城市') || has('在哪') || has('哪里')) {
     return t('kb.city', { city: profile.city, state: profile.state });
   }
   if (has('hobby') || has('interest') || has('like') || has('爱好') || has('喜欢') || has('兴趣')) {
-    return t('kb.hobby', { tags: profileTags(profile, lang).slice(0, 3).join(' · ') });
+    return t('kb.hobby', { tags: profileTags(profile, replyLang).slice(0, 3).join(' · ') });
   }
   if (has('about') || has('yourself') || has('介绍') || has('你自己')) {
-    return t('kb.about', { about: profileAbout(profile, lang) });
+    return replyLang === 'zh'
+      ? `我叫 ${profile.firstName}，今年 ${profile.age} 岁，平时在 ${profile.city} 做${profileJob(profile, 'zh')}，闲下来就喜欢${profileTags(profile, 'zh').slice(0, 3).join('、')}，性格比较慢热但也挺好聊的。`
+      : `I'm ${profile.firstName}, ${profile.age}, working as a ${profileJob(profile, 'en')} here in ${profile.city}. Off work I'm mostly into ${profileTags(profile, 'en').slice(0, 3).join(', ')} — pretty easygoing once we click.`;
   }
   if (has('trip') || has('travel') || has('旅行') || has('旅游') || has('去哪')) {
     return t('kb.travel');
   }
   if (has('吃') || has('饭') || has('饿') || has('餐') || has('咖啡') || has('茶') || has('food') || has('eat') || has('dinner') || has('coffee')) {
-    return lang === 'zh'
+    return replyLang === 'zh'
       ? `别提吃的，我刚啃完两口小点心还觉得饿呢，你今晚吃啥了？`
       : `Don't get me started on food, I'm literally snacking right now — what did you have?`;
   }
   if (has('天气') || has('冷') || has('热') || has('雨') || has('雪') || has('圣诞') || has('weather') || has('snow') || has('rain') || has('christmas')) {
-    return lang === 'zh'
+    return replyLang === 'zh'
       ? `这天气冷得我都不想出门，窝屋里喝热水最实在。`
       : `This weather makes me want to stay indoors all day with something warm.`;
   }
   if (has('在干嘛') || has('在做什么') || has('忙吗') || has('干嘛呢') || has('doing') || has('busy')) {
-    return lang === 'zh'
+    return replyLang === 'zh'
       ? `没干嘛，赖沙发上发呆呢，有点无聊正好刷到你。`
       : `Nothing much, just lounging on the couch feeling a little bored when you texted.`;
   }
   if (has('累') || has('烦') || has('难过') || has('开心') || has('睡') || has('困') || has('tired') || has('sleep') || has('happy')) {
-    return lang === 'zh'
+    return replyLang === 'zh'
       ? `哎呀我今天也困得直打哈欠，别硬扛了，快歇着吧。`
       : `Honestly I'm yawning already too — take a break and don't push yourself tonight.`;
   }
 
-  return lang === 'zh'
+  return replyLang === 'zh'
     ? `真的假的？你刚才说「${text.slice(0, 12)}${text.length > 12 ? '…' : ''}」我有点好奇，展开说说呗。`
     : `Wait really? What you said about "${text.slice(0, 18)}${text.length > 18 ? '...' : ''}" caught my attention — tell me more.`;
 }
@@ -522,6 +555,56 @@ export function ChatModal({
   const replySessionRef = useRef<number>(0);
   const synthesizedVoiceUrlsRef = useRef<Map<string, string>>(new Map());
   const voiceQuotaPausedMapRef = useRef<Record<string, number>>({});
+  const autoReplySettingsRef = useRef<{
+    autoReplyEnabled: boolean;
+    minDelaySec: number;
+    maxDelaySec: number;
+    maxRepliesPerMinute: number;
+    maxRepliesPerSession: number;
+  }>({
+    autoReplyEnabled: true,
+    minDelaySec: 30,
+    maxDelaySec: 55,
+    maxRepliesPerMinute: 2,
+    maxRepliesPerSession: 8,
+  });
+  const recentAutoReplyTsRef = useRef<Record<string, number[]>>({});
+
+  const fetchLiveChatSettings = async () => {
+    try {
+      const res = await fetch('/api/chat-settings');
+      if (!res.ok) return autoReplySettingsRef.current;
+      const d = (await res.json()) as {
+        autoReplyEnabled?: boolean;
+        minDelaySec?: number;
+        maxDelaySec?: number;
+        maxRepliesPerMinute?: number;
+        maxRepliesPerSession?: number;
+      };
+      const minD = Math.max(5, Math.min(600, Math.round(Number(d.minDelaySec) || 30)));
+      const maxD = Math.max(minD, Math.min(900, Math.round(Number(d.maxDelaySec) || 55)));
+      const next = {
+        autoReplyEnabled: typeof d.autoReplyEnabled === 'boolean' ? d.autoReplyEnabled : true,
+        minDelaySec: minD,
+        maxDelaySec: maxD,
+        maxRepliesPerMinute: Math.max(1, Math.min(30, Math.round(Number(d.maxRepliesPerMinute) || 2))),
+        maxRepliesPerSession: Math.max(0, Math.min(200, Math.round(Number(d.maxRepliesPerSession) || 0))),
+      };
+      autoReplySettingsRef.current = next;
+      return next;
+    } catch {
+      return autoReplySettingsRef.current;
+    }
+  };
+
+  useEffect(() => {
+    if (!profile) return;
+    void fetchLiveChatSettings();
+    const timer = window.setInterval(() => {
+      void fetchLiveChatSettings();
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [profile?.id]);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const { sheetStyle, handleProps } = useBottomSheetDrag({ onDismiss: onClose });
@@ -733,27 +816,47 @@ export function ChatModal({
     }
   };
 
-  // Realistic human response pacing: pause to read first, then show typing/recording naturally (never instant)
+  // Realistic human response pacing controlled by Admin settings (default 30s–55s, never instant).
+  // Keeps input unlocked during the natural unseen wait so the user can send follow-up messages freely.
   const waitHumanReplyPace = async (
     mode: 'typing' | 'recording',
     replyLength: number,
     sessionId: number,
-    parallelTask?: Promise<unknown>
+    parallelTask?: Promise<unknown>,
+    customDelayRangeSec?: { min: number; max: number }
   ): Promise<boolean> => {
-    // Phase 1: Natural reading / thinking pause before indicator appears (1.4s - 2.6s)
-    setReplyActivity('reading');
-    const readPauseMs = 1400 + Math.floor(Math.random() * 1200);
-    await new Promise((resolve) => window.setTimeout(resolve, readPauseMs));
-    if (replySessionRef.current !== sessionId) return false;
+    const cfg = autoReplySettingsRef.current;
+    const minSec = Math.max(5, customDelayRangeSec?.min ?? cfg.minDelaySec ?? 30);
+    const maxSec = Math.max(minSec, customDelayRangeSec?.max ?? cfg.maxDelaySec ?? 55);
+    const totalTargetMs =
+      minSec * 1000 + Math.floor(Math.random() * Math.max(1000, (maxSec - minSec) * 1000 + 1));
 
-    // Phase 2: Natural typing or voice-recording duration scaled by message length (2.6s - 4.8s)
+    const readPauseMs = 1500 + Math.floor(Math.random() * 900);
+    const baseComposeMs = mode === 'recording' ? 2800 : 2400;
+    const lengthBonusMs = Math.min(1800, Math.round(replyLength * (mode === 'recording' ? 35 : 30)));
+    const composeMs = baseComposeMs + lengthBonusMs + Math.floor(Math.random() * 700);
+    const unseenWaitMs = Math.max(0, totalTargetMs - readPauseMs - composeMs);
+
+    // Phase 0: Realistic unseen life delay (she is busy / hasn't picked up her phone yet)
+    if (unseenWaitMs > 0) {
+      await new Promise((resolve) => window.setTimeout(resolve, unseenWaitMs));
+      if (replySessionRef.current !== sessionId) return false;
+      // Re-check live rest-mode switch right before starting to type/record
+      const fresh = await fetchLiveChatSettings();
+      if (!fresh.autoReplyEnabled || replySessionRef.current !== sessionId) return false;
+    }
+
+    // Phase 1: Brief reading pause right as she opens the chat
+    setReplyActivity('reading');
+    await new Promise((resolve) => window.setTimeout(resolve, readPauseMs));
+    if (replySessionRef.current !== sessionId) {
+      setReplyActivity('idle');
+      return false;
+    }
+
+    // Phase 2: Natural typing or voice-recording indicator right before delivery
     setReplyActivity(mode);
-    const baseMs = mode === 'recording' ? 2800 : 2500;
-    const lengthBonusMs = Math.min(2000, Math.round(replyLength * (mode === 'recording' ? 38 : 34)));
-    const jitterMs = Math.floor(Math.random() * 800);
-    const composeWait = new Promise<void>((resolve) =>
-      window.setTimeout(resolve, baseMs + lengthBonusMs + jitterMs)
-    );
+    const composeWait = new Promise<void>((resolve) => window.setTimeout(resolve, composeMs));
 
     if (parallelTask) {
       await Promise.all([composeWait, parallelTask.catch(() => undefined)]);
@@ -761,7 +864,10 @@ export function ChatModal({
       await composeWait;
     }
 
-    if (replySessionRef.current !== sessionId) return false;
+    if (replySessionRef.current !== sessionId) {
+      setReplyActivity('idle');
+      return false;
+    }
     setReplyActivity('idle');
     return true;
   };
@@ -833,7 +939,14 @@ export function ChatModal({
     shouldInviteContact?: boolean;
     audioBase64?: string;
     audioMimeType?: string;
-  }): Promise<{ reply: string; userTranscript?: string; mood?: string; mouthCue?: string }> => {
+  }): Promise<{
+    reply: string;
+    userTranscript?: string;
+    mood?: string;
+    mouthCue?: string;
+    autoReplyPaused?: boolean;
+    pauseReason?: string;
+  }> => {
     try {
       const endpoint = (localStorage.getItem('uc_bot_endpoint') || '').trim();
       const key = (localStorage.getItem('uc_bot_key') || '').trim();
@@ -878,12 +991,16 @@ export function ChatModal({
           userTranscript?: string;
           mood?: string;
           mouthCue?: string;
+          autoReplyPaused?: boolean;
+          pauseReason?: string;
         };
         return {
           reply: (data.reply || '').trim(),
           userTranscript: (data.userTranscript || '').trim() || undefined,
           mood: data.mood,
           mouthCue: data.mouthCue,
+          autoReplyPaused: Boolean(data.autoReplyPaused),
+          pauseReason: data.pauseReason,
         };
       }
     } catch {
@@ -907,6 +1024,23 @@ export function ChatModal({
     const sessionId = ++replySessionRef.current;
     const currentBotVoices = countBotVoiceMessages(baseMessages);
     const currentBotCount = countBotMessages(baseMessages);
+
+    // Check live admin rest-mode switch & per-minute / per-session caps before scheduling any auto-reply
+    const liveCfg = await fetchLiveChatSettings();
+    if (replySessionRef.current !== sessionId) return;
+    if (!liveCfg.autoReplyEnabled) return;
+    if (liveCfg.maxRepliesPerSession > 0 && currentBotCount >= liveCfg.maxRepliesPerSession) {
+      return;
+    }
+    const nowTs = Date.now();
+    const recentList = (recentAutoReplyTsRef.current[profile.id] ?? []).filter(
+      (ts) => nowTs - ts < 60_000
+    );
+    if (recentList.length >= liveCfg.maxRepliesPerMinute) {
+      recentAutoReplyTsRef.current[profile.id] = recentList;
+      return;
+    }
+
     const voiceAvailable = voiceReplyEnabled && !isVoicePausedForProfile(profile.id);
     const shouldSpeakVoice = opts?.forceVoice
       ? voiceAvailable && currentBotVoices < MAX_COMPANION_VOICE_REPLIES
@@ -926,6 +1060,7 @@ export function ChatModal({
     let userTranscript: string | undefined;
     let replyMood: string | undefined;
     let replyMouthCue: string | undefined;
+    let autoReplyPaused = false;
     let synthResult: { audioUrl?: string; durationSec?: number; voiceDisabled?: boolean } = {};
 
     const prepareTask = (async () => {
@@ -938,6 +1073,10 @@ export function ChatModal({
         audioBase64: opts?.audioBase64,
         audioMimeType: opts?.audioMimeType,
       });
+      if (smart.autoReplyPaused) {
+        autoReplyPaused = true;
+        return;
+      }
       userTranscript = smart.userTranscript;
       replyText = smart.reply;
       replyMood = smart.mood;
@@ -963,7 +1102,8 @@ export function ChatModal({
       sessionId,
       prepareTask
     );
-    if (!ok) return;
+    if (!ok || autoReplyPaused || !replyText) return;
+    recentAutoReplyTsRef.current[profile.id] = [...recentList, Date.now()];
 
     // Update user voice bubble with transcribed speech if we transcribed an audio recording
     const syncedBase =
@@ -1242,10 +1382,27 @@ export function ChatModal({
     });
     setInput('');
 
-    // Fetch external auto-chat site / persona-grounded AI reply via backend during natural reading pause
+    // Honor admin Rest-Mode switch & per-minute / per-session auto-reply limits (zero instant reply or local fallback when paused)
+    const liveCfg = await fetchLiveChatSettings();
+    if (replySessionRef.current !== sessionId) return;
+    if (!liveCfg.autoReplyEnabled) return;
+    if (liveCfg.maxRepliesPerSession > 0 && currentBotCount >= liveCfg.maxRepliesPerSession) {
+      return;
+    }
+    const nowTs = Date.now();
+    const recentList = (recentAutoReplyTsRef.current[profile.id] ?? []).filter(
+      (ts) => nowTs - ts < 60_000
+    );
+    if (recentList.length >= liveCfg.maxRepliesPerMinute) {
+      recentAutoReplyTsRef.current[profile.id] = recentList;
+      return;
+    }
+
+    // Fetch external auto-chat site / persona-grounded AI reply via backend during realistic 30s+ life delay
     let replyText = '';
     let replyMood: string | undefined;
     let replyMouthCue: string | undefined;
+    let autoReplyPaused = false;
     let synthResult: { audioUrl?: string; durationSec?: number; voiceDisabled?: boolean } = {};
     const prepareTask = (async () => {
       const smart = await requestSmartChatReply({
@@ -1255,6 +1412,10 @@ export function ChatModal({
         isFinalVoice,
         shouldInviteContact,
       });
+      if (smart.autoReplyPaused) {
+        autoReplyPaused = true;
+        return;
+      }
       replyText = smart.reply;
       replyMood = smart.mood;
       replyMouthCue = smart.mouthCue;
@@ -1283,7 +1444,8 @@ export function ChatModal({
       sessionId,
       prepareTask
     );
-    if (!ok) return;
+    if (!ok || autoReplyPaused || !replyText) return;
+    recentAutoReplyTsRef.current[profile.id] = [...recentList, Date.now()];
 
     const botMsgId = `b-${Date.now()}`;
     const deliverRealVoice =

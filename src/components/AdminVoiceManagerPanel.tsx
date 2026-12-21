@@ -22,6 +22,13 @@ export interface BuiltinVoiceOption {
   labelEn: string;
 }
 
+export interface CloneAccountVoiceOption {
+  id: string;
+  name: string;
+  category?: string;
+  accent?: string;
+}
+
 export const DEFAULT_BUILTIN_VOICES: BuiltinVoiceOption[] = [
   { id: 'Sulafat', labelZh: 'Sulafat · 温润微哑 (Vivian)', labelEn: 'Sulafat · Warm Slightly Husky' },
   { id: 'Aoede', labelZh: 'Aoede · 爽朗轻熟 (Serena)', labelEn: 'Aoede · Bright Breezy Mature' },
@@ -62,6 +69,7 @@ interface AdminVoiceManagerPanelProps {
   token: string;
   lang: Lang;
   voicePacks: VoicePackRecord[];
+  cloneAccountVoices?: CloneAccountVoiceOption[];
   onVoicePacksChanged: (packs: VoicePackRecord[], overrides?: CompanionOverridesMap) => void;
   onAuthExpired: () => void;
 }
@@ -70,6 +78,7 @@ export function AdminVoiceManagerPanel({
   token,
   lang,
   voicePacks,
+  cloneAccountVoices = [],
   onVoicePacksChanged,
   onAuthExpired,
 }: AdminVoiceManagerPanelProps) {
@@ -81,14 +90,42 @@ export function AdminVoiceManagerPanel({
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
   const [feedback, setFeedback] = useState('');
   const [playingClipUrl, setPlayingClipUrl] = useState<string | null>(null);
+  const [cloneStatus, setCloneStatus] = useState<{
+    active: boolean;
+    provider: string | null;
+    envConfigured: boolean;
+  } | null>(null);
+  const [cloneVoicesError, setCloneVoicesError] = useState<string>('');
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
+    let active = true;
+    fetch('/api/admin/voice-packs', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (active && data?.cloneEngineStatus) {
+          setCloneStatus(data.cloneEngineStatus);
+        }
+      })
+      .catch(() => undefined);
+    fetch('/api/admin/clone-voices', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (active && data?.error) {
+          setCloneVoicesError(String(data.error));
+        }
+      })
+      .catch(() => undefined);
     return () => {
+      active = false;
       audioRef.current?.pause();
       audioRef.current = null;
     };
-  }, []);
+  }, [token]);
 
   const togglePlayClip = useCallback((url: string) => {
     if (playingClipUrl === url) {
@@ -273,6 +310,53 @@ export function AdminVoiceManagerPanel({
         )}
       </div>
 
+      {/* Live Voice Cloning Engine Status */}
+      <div
+        className={`px-3.5 py-2.5 rounded-xl border text-[12px] leading-relaxed ${
+          cloneStatus?.active
+            ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
+            : 'bg-[#FAF7F0] border-[#E6DDC8] text-[#5C5346]'
+        }`}
+      >
+        {cloneStatus?.active ? (
+          <span>
+            <strong>
+              {isZh
+                ? `1:1 真实声纹克隆已激活（${
+                    cloneStatus.provider === 'fish_audio'
+                      ? 'Fish Audio'
+                      : cloneStatus.provider === 'elevenlabs'
+                        ? 'ElevenLabs'
+                        : cloneStatus.provider
+                  }${cloneAccountVoices.length > 0 ? ` · 已同步账号内 ${cloneAccountVoices.length} 个声音` : ''}）`
+                : `1:1 Voice Cloning Active (${cloneStatus.provider}${
+                    cloneAccountVoices.length > 0 ? ` · ${cloneAccountVoices.length} account voices synced` : ''
+                  })`}
+            </strong>
+            {cloneVoicesError ? (
+              <span className="block mt-1 text-[#B91C1C] font-medium">
+                {isZh ? `账号连接提示：${cloneVoicesError}` : `Account notice: ${cloneVoicesError}`}
+              </span>
+            ) : isZh ? (
+              ' — 系统会自动克隆上传的两段参考母带，并在下方每张人物卡下拉框直接同步您账号里的所有声音（若欠费或额度耗尽会自动静默转纯文字，绝不突兀切回 AI 声）。'
+            ) : (
+              ' — Reference masters auto-clone and all your paid account voices appear in each companion dropdown below.'
+            )}
+          </span>
+        ) : (
+          <span>
+            <strong>
+              {isZh
+                ? '当前为动态声线高仿真模式（已保留两段英语女声母带供一键克隆）'
+                : 'Dynamic Acoustic-Match Mode (Reference Masters Ready for 1:1 Cloning)'}
+            </strong>
+            {isZh
+              ? ' — 谷歌 Gemini 接口本身不支持直接读取音频做 1:1 声纹克隆，因此当前会按这两段参考音频的音色、气声与微口音动态朗读每条回复。如需 100% 真人 1:1 声纹克隆，只需在 Railway 环境变量中添加 FISH_API_KEY（推荐）或 ELEVENLABS_API_KEY，重启后即自动克隆这两段音频母带。'
+              : ' — Add FISH_API_KEY (recommended) or ELEVENLABS_API_KEY in your server environment variables to automatically activate 1:1 waveform voice cloning using the uploaded reference masters.'}
+          </span>
+        )}
+      </div>
+
       {/* Create New Voice Pack Form */}
       <form onSubmit={handleCreatePack} className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
         <input
@@ -417,6 +501,7 @@ interface CompanionVoiceSelectorProps {
   override?: CompanionPhotoOverride;
   voicePacks: VoicePackRecord[];
   builtinVoices: BuiltinVoiceOption[];
+  cloneAccountVoices?: CloneAccountVoiceOption[];
   onOverridesUpdated: (next: CompanionOverridesMap) => void;
   onAuthExpired: () => void;
 }
@@ -429,6 +514,7 @@ export function CompanionVoiceSelector({
   override,
   voicePacks,
   builtinVoices,
+  cloneAccountVoices = [],
   onOverridesUpdated,
   onAuthExpired,
 }: CompanionVoiceSelectorProps) {
@@ -436,6 +522,7 @@ export function CompanionVoiceSelector({
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [playing, setPlaying] = useState(false);
+  const [previewPreset, setPreviewPreset] = useState<string>('smiling');
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
@@ -446,17 +533,21 @@ export function CompanionVoiceSelector({
   }, []);
 
   const currentSelectValue =
-    override?.voiceMode === 'voice_pack' && override.voicePackId
-      ? `pack:${override.voicePackId}`
-      : override?.voiceMode === 'gemini' && override.geminiVoice
-        ? `gemini:${override.geminiVoice}`
-        : 'default';
+    override?.voiceMode === 'clone_api' && override.externalVoiceId
+      ? `clone:${override.externalVoiceId}`
+      : override?.voiceMode === 'voice_pack' && override.voicePackId
+        ? `pack:${override.voicePackId}`
+        : override?.voiceMode === 'gemini' && override.geminiVoice
+          ? `gemini:${override.geminiVoice}`
+          : 'default';
 
   const handleVoiceChange = async (value: string) => {
     setSaving(true);
     try {
       let body: Record<string, unknown> = { voiceMode: 'default' };
-      if (value.startsWith('pack:')) {
+      if (value.startsWith('clone:')) {
+        body = { voiceMode: 'clone_api', externalVoiceId: value.slice(6) };
+      } else if (value.startsWith('pack:')) {
         body = { voiceMode: 'voice_pack', voicePackId: value.slice(5) };
       } else if (value.startsWith('gemini:')) {
         body = { voiceMode: 'gemini', geminiVoice: value.slice(7) };
@@ -490,18 +581,92 @@ export function CompanionVoiceSelector({
     }
     setTesting(true);
     try {
-      const sampleText = isZh
-        ? `你好呀，我是${profileName}，刚才正泡着茶呢，你今晚有空聊会儿吗？`
-        : `Hi there, it's ${profileName}. Just having a quiet cup of tea—how is your evening going?`;
+      const presetSamples: Record<
+        string,
+        { lang: string; mouthCue: string; mood: string; text: string }
+      > = {
+        smiling: {
+          lang: isZh ? 'zh' : 'en',
+          mouthCue: 'smiling',
+          mood: 'warm',
+          text: isZh
+            ? `嗨，我是${profileName}……刚才正泡着茶呢，你今晚有空聊会儿吗？`
+            : `Hi... I'm ${profileName}, just making some tea, you know... how is your day?`,
+        },
+        exhale: {
+          lang: isZh ? 'zh' : 'en',
+          mouthCue: 'exhale',
+          mood: 'relaxed',
+          text: isZh
+            ? `呼……今天终于忙完坐下来了，不过说真的，还是有点想找人随便聊聊。`
+            : `Finally finished work... actually, I'm just sitting on the sofa now, feels so nice.`,
+        },
+        happy: {
+          lang: isZh ? 'zh' : 'en',
+          mouthCue: 'happy',
+          mood: 'happy',
+          text: isZh
+            ? `哈哈你太会说话了吧，听你这么一讲，我心情一下就好起来了。`
+            : `Haha, you are so funny... honestly, that really made my day, you know?`,
+        },
+        speechless_laugh: {
+          lang: isZh ? 'zh' : 'en',
+          mouthCue: 'speechless_laugh',
+          mood: 'amused',
+          text: isZh
+            ? `行吧……你这话说的，我都不知道该怎么接你了，真服了你。`
+            : `Wait... really? Haha, I don't even know how to say... you are too much.`,
+        },
+        enthusiastic: {
+          lang: isZh ? 'zh' : 'en',
+          mouthCue: 'enthusiastic',
+          mood: 'excited',
+          text: isZh
+            ? `真的吗？那太巧了！我最近正好也在找那家店，回头你一定得带我去试试。`
+            : `Oh really? That's so nice! Wait... I actually want to go there too, maybe we can go together?`,
+        },
+        bored: {
+          lang: isZh ? 'zh' : 'en',
+          mouthCue: 'bored',
+          mood: 'bored',
+          text: isZh
+            ? `哎，今天外面也没啥好逛的……窝在家里刷手机，感觉挺无聊的。`
+            : `So bored today... I just stay at home, scrolling my phone... nothing much to do.`,
+        },
+        sleepy: {
+          lang: isZh ? 'zh' : 'en',
+          mouthCue: 'sleepy',
+          mood: 'sleepy',
+          text: isZh
+            ? `唔……有点犯困了，刚靠在床头闭了会儿眼，你还没睡呀？`
+            : `Mm... a little bit sleepy now... just lying in bed, why are you still awake?`,
+        },
+        lip_smack: {
+          lang: isZh ? 'zh' : 'en',
+          mouthCue: 'lip_smack',
+          mood: 'casual',
+          text: isZh
+            ? `怎么说呢……其实我也刚吃完点心，对了，你平时周末都喜欢去哪儿？`
+            : `Well... how to say, I just had some snack, actually... what do you usually do on weekend?`,
+        },
+        en_accent: {
+          lang: 'en',
+          mouthCue: 'smiling',
+          mood: 'casual',
+          text: `Hi... I'm ${profileName}, um... my English is not so good, you know... but I'm very happy to talk with you.`,
+        },
+      };
+      const chosen = presetSamples[previewPreset] || presetSamples.smiling;
       const res = await fetch('/api/companion-tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          text: sampleText,
-          lang: isZh ? 'zh' : 'en',
+          text: chosen.text,
+          lang: chosen.lang,
           profileId,
           profileName,
-          mood: 'warm',
+          mood: chosen.mood,
+          mouthCue: chosen.mouthCue,
         }),
       });
       if (!res.ok) return;
@@ -535,6 +700,10 @@ export function CompanionVoiceSelector({
           <span className="px-1.5 py-0.5 rounded bg-[#D1FAE5] text-[#065F46] text-[10px] font-semibold truncate max-w-[140px]">
             {boundPack.name}
           </span>
+        ) : override?.voiceMode === 'clone_api' && override.externalVoiceId ? (
+          <span className="px-1.5 py-0.5 rounded bg-[#DBEAFE] text-[#1E40AF] text-[10px] font-semibold truncate max-w-[140px]">
+            {cloneAccountVoices.find((v) => v.id === override.externalVoiceId)?.name || override.externalVoiceId}
+          </span>
         ) : override?.voiceMode === 'gemini' && override.geminiVoice ? (
           <span className="px-1.5 py-0.5 rounded bg-[#FEF3C7] text-[#92400E] text-[10px] font-semibold">
             {override.geminiVoice}
@@ -553,10 +722,19 @@ export function CompanionVoiceSelector({
             {isZh ? '默认专属熟女声线' : 'Default Mature Persona'}
           </option>
           {voicePacks.length > 0 && (
-            <optgroup label={isZh ? '── 自定义克隆语音包 ──' : '── Custom Voice Packs ──'}>
+            <optgroup label={isZh ? '── 上传参考母带（自动1:1克隆）──' : '── Cloned Reference Voice Packs ──'}>
               {voicePacks.map((vp) => (
                 <option key={vp.id} value={`pack:${vp.id}`}>
                   🎙️ {vp.name} ({vp.clips.length} {isZh ? '条' : 'clips'})
+                </option>
+              ))}
+            </optgroup>
+          )}
+          {cloneAccountVoices.length > 0 && (
+            <optgroup label={isZh ? '── 您 ElevenLabs / 克隆账号内已有声音 ──' : '── Account Cloned / Saved Voices ──'}>
+              {cloneAccountVoices.map((cv) => (
+                <option key={cv.id} value={`clone:${cv.id}`}>
+                  ⭐ {cv.name}{cv.category ? ` (${cv.category})` : ''}
                 </option>
               ))}
             </optgroup>
@@ -569,12 +747,32 @@ export function CompanionVoiceSelector({
             ))}
           </optgroup>
         </select>
+      </div>
+
+      <div className="flex items-center gap-1.5">
+        <select
+          value={previewPreset}
+          disabled={testing || saving}
+          onChange={(e) => setPreviewPreset(e.target.value)}
+          aria-label={isZh ? '试听情绪与口吻' : 'Preview vocal mood'}
+          className="flex-1 min-w-0 h-8 px-2 rounded-lg bg-white border border-[#E6E1D8] text-[11.5px] font-medium text-[#4D4943] focus:outline-none focus:border-[#8A7452] cursor-pointer"
+        >
+          <option value="smiling">{isZh ? '情绪试听：微笑着说' : 'Mood: Smiling'}</option>
+          <option value="exhale">{isZh ? '情绪试听：轻呼气停顿' : 'Mood: Soft Exhale'}</option>
+          <option value="happy">{isZh ? '情绪试听：开心的笑' : 'Mood: Happy Laugh'}</option>
+          <option value="speechless_laugh">{isZh ? '情绪试听：无语的笑' : 'Mood: Speechless Chuckle'}</option>
+          <option value="enthusiastic">{isZh ? '情绪试听：热情地' : 'Mood: Enthusiastic'}</option>
+          <option value="bored">{isZh ? '情绪试听：无聊懒散' : 'Mood: Bored'}</option>
+          <option value="sleepy">{isZh ? '情绪试听：犯困低声' : 'Mood: Sleepy'}</option>
+          <option value="lip_smack">{isZh ? '情绪试听：抿嘴思考停顿' : 'Mood: Mouth Cue & Pause'}</option>
+          <option value="en_accent">{isZh ? '口音试听：英文(带华人微口音)' : 'Accent: Chinese-Accented English'}</option>
+        </select>
 
         <button
           type="button"
           disabled={testing || saving}
           onClick={() => void handleTestVoice()}
-          title={isZh ? '试听当前声音' : 'Test active voice'}
+          title={isZh ? '试听当前声音与情绪' : 'Test active voice and mood'}
           className={`h-8 px-2.5 rounded-lg border text-[11.5px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer transition-colors ${
             playing
               ? 'bg-[#059669] border-[#059669] text-white'

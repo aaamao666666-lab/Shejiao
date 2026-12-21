@@ -381,62 +381,74 @@ type CompanionVoiceName =
   | 'Zephyr';
 
 type DynamicVoiceCue =
-  | 'lip_smack'
+  | 'exhale'
   | 'smiling'
   | 'happy'
-  | 'casual'
-  | 'surprised'
+  | 'speechless_laugh'
+  | 'enthusiastic'
   | 'bored'
   | 'sleepy'
-  | 'annoyed'
-  | 'cough'
+  | 'lip_smack'
   | 'sip_water'
   | 'eating'
-  | 'yawn';
+  | 'cough'
+  | 'yawn'
+  | 'surprised'
+  | 'annoyed'
+  | 'casual';
 
 const VALID_VOICE_CUES = new Set<DynamicVoiceCue>([
-  'lip_smack',
+  'exhale',
   'smiling',
   'happy',
-  'casual',
-  'surprised',
+  'speechless_laugh',
+  'enthusiastic',
   'bored',
   'sleepy',
-  'annoyed',
-  'cough',
+  'lip_smack',
   'sip_water',
   'eating',
+  'cough',
   'yawn',
+  'surprised',
+  'annoyed',
+  'casual',
 ]);
 
 const VOICE_CUE_DIRECTIONS_ZH: Record<DynamicVoiceCue, string> = {
-  lip_smack: '开口前带一点真实的轻微吧唧嘴、抿嘴咂嘴感，像刚想好怎么说随口录的语音，咬字随意松弛',
-  smiling: '嘴角挂着自然淡笑随口聊，不刻意卖萌，声带放松带笑意',
-  happy: '真的挺开心，语调自然轻快上扬，顺带一声真实不造作的轻笑',
-  casual: '完全随和放松的熟人闲聊口吻，带日常轻度吞音和连读，发音不用标准',
-  surprised: '有点意外惊讶，开头轻微倒吸一口气或尾音自然挑高，像真没想到',
-  bored: '有点无聊百无聊赖，语速偏懒、尾音微微拖长，带一点轻轻叹气感',
-  sleepy: '明显有点犯困，嗓音压低发懒、略带鼻音与松软气声，像靠在沙发或床头录的',
-  annoyed: '带点真实的小生气或嗔怪吐槽，语调微硬略带轻哼，有小脾气但不浮夸',
-  cough: '开头或停顿处轻轻清一下嗓子、低声轻咳一下再接着自然往下说，声音带一点沙哑',
-  sip_water: '像刚喝完一口水、轻微吞咽停顿半秒后再开口，喉咙湿润放松、语速不急',
-  eating: '像嘴里刚咽下一口零食或边吃饭边随口回语音，咬字略微含糊不标准、充满真实生活感',
-  yawn: '边忍不住轻打哈欠边含糊说话，带着真实的倦意气声和拉长语调，完全日常随性',
+  exhale: '开口前先轻轻呼出一口气、像刚放松下来或微微叹气般把气息吐出，带着真实贴近话筒的呼气声和自然停顿再慢半拍开口',
+  smiling: '嘴角明显带着自然微笑说话，脸颊微扬、声线温暖柔亮带笑意，停顿舒缓，绝不刻意卖萌或端着',
+  happy: '真的非常开心，忍不住自然轻快地笑出声，语调明亮上扬，话里带着藏不住的笑意和轻快节奏',
+  speechless_laugh: '有点无语又哭笑不得，先从鼻腔轻轻嗤笑或气笑一声、带半声无奈呼气再开口，口吻既好笑又带点小吐槽',
+  enthusiastic: '明显热情主动、兴致很高，语速略微轻快有起伏，语气真诚亲近、像见到喜欢的人那样有温度，但绝不是客服推销腔',
+  bored: '明显有点无聊百无聊赖，语调平懒、语速偏慢、句尾微微拖长，中间夹着一点轻轻叹气和懒散停顿',
+  sleepy: '明显犯困倦怠，嗓音压低发懒、带柔和鼻音与松软气声，说话断续缓慢、像靠在沙发或枕头边迷糊录的语音',
+  lip_smack: '开口前或停顿处带一点真实的轻微抿嘴、吧唧嘴或舌尖轻咂声，像刚想好措辞随口按住说话，咬字松弛随意',
+  sip_water: '像刚喝完一小口水、轻轻吞咽并停顿半拍润了润嗓子后再开口，喉咙湿润放松、语速不急',
+  eating: '像嘴里刚咽下一口零食或边吃东西边随口回语音，咬字略微含糊放松、夹着轻微口部动作感，充满真实生活烟火气',
+  cough: '开口或句中停顿处轻轻清一下嗓子、低声轻咳一下再接着自然往下说，声音带一点真实微哑',
+  yawn: '边忍不住轻打哈欠边含糊拉长着说话，带着真实的倦意气声和断续停顿，完全居家随性',
+  surprised: '真的有点意外惊讶，开头轻微倒吸一口气、停半拍后尾音自然挑高，像完全没想到',
+  annoyed: '带点真实的小脾气、嗔怪或轻哼吐槽，语调微硬带短促呼气，有情绪起伏但不夸张',
+  casual: '完全随和松弛的熟人闲聊口吻，讲话有真人思考时的轻微停顿与日常吞音连读，绝不字正腔圆',
 };
 
 const VOICE_CUE_DIRECTIONS_EN: Record<DynamicVoiceCue, string> = {
-  lip_smack: 'subtle natural lip smack / mouth click right before speaking, casual unpolished private voice note',
-  smiling: 'soft natural smile in her voice while speaking casually, never forced or overly sweet',
-  happy: 'genuinely upbeat and amused with a light natural chuckle',
-  casual: 'completely relaxed everyday conversational tone, casual unpolished articulation and slight slurring',
-  surprised: 'genuinely surprised with a quick soft gasp or lifted inflection',
-  bored: 'mildly bored, lazy drawl with a tiny casual sigh',
-  sleepy: 'drowsy, low soft vocal fry and sleepy relaxed breath like lying on the couch',
-  annoyed: 'mildly annoyed or playfully exasperated, slightly sharper candid tone with a soft huff',
-  cough: 'brief gentle throat-clear or soft dry cough before continuing casually, slightly husky',
-  sip_water: 'sounds like she just took a sip of water and swallowed briefly before speaking casually',
-  eating: 'casual slightly muffled articulation as if finishing a bite of food/snack while talking',
-  yawn: 'soft stifled yawn mid-phrase with drowsy airy voice, completely candid',
+  exhale: 'starts with a soft audible warm exhale / sighing out air close to the phone mic, then speaks unhurriedly with gentle breathy pauses',
+  smiling: 'audible warm smile curving her lips as she speaks, gentle friendly lift in her voice with relaxed pauses, never overly sweet or rehearsed',
+  happy: 'genuinely delighted and amused, rolling a light natural happy laugh right into her words with lively warmth',
+  speechless_laugh: 'amused yet mildly speechless — a short dry half-sigh scoff-chuckle before speaking, playfully exasperated like "really?"',
+  enthusiastic: 'genuinely warm, upbeat, and welcoming with bright forward energy and natural lively cadence, never sounding like customer service',
+  bored: 'mildly bored and listless, slower flat lazy drawl with trailing endings, a tiny sigh, and unhurried gaps',
+  sleepy: 'clearly drowsy and tired, low soft breathy voice with gentle vocal fry, slower hesitant pauses like texting from bed or the couch',
+  lip_smack: 'subtle real-life mouth click / lip parting sound right before speaking, totally unguarded private phone voice note',
+  sip_water: 'sounds like she just took a quick sip of water, paused half a second to swallow, then speaks casually with a relaxed throat',
+  eating: 'slightly muffled casual articulation as if finishing a small bite of a snack while recording a voice note, candid and lived-in',
+  cough: 'brief gentle throat-clear or soft dry cough at the start or pause before continuing naturally, slightly husky',
+  yawn: 'soft stifled yawn blending into drowsy airy speech with drawn-out sleepy pauses',
+  surprised: 'genuinely surprised with a quick soft intake of breath, tiny beat of hesitation, and lifted ending inflection',
+  annoyed: 'playfully exasperated or mildly annoyed, slightly sharper candid tone with a soft huff of air',
+  casual: 'completely relaxed everyday private voice note with authentic mid-sentence thinking pauses and unpolished pronunciation',
 };
 
 interface CompanionVoicePersona {
@@ -453,89 +465,89 @@ const COMPANION_VOICE_PERSONAS: Record<string, CompanionVoicePersona> = {
     voice: 'Sulafat',
     ageLabel: '38岁',
     personalityZh: '38岁在美华人熟女，随和松弛、带点慵懒烟火气，说话直接自然不端着，有时犯懒、有时爱开玩笑，绝不客服腔。',
-    personalityEn: '38-year-old overseas Chinese woman — easygoing, slightly lazy warmth, candid everyday humor, never stiff or customer-service-like.',
-    voiceStyleZh: '38岁成熟华人女性用手机发私聊微信语音，中低声线温润带一点自然生活沙哑感，普通话带轻微海外日常随性感、发音不用太标准，拒绝播音腔与朗读感',
-    voiceStyleEn: '38-year-old mature Chinese woman recording a candid WeChat-style phone voice note — warm slightly lower mature timbre, natural everyday conversational cadence, unpolished pronunciation, never announcer-like',
+    personalityEn: '38-year-old overseas Chinese woman — easygoing, slightly lazy warmth, candid everyday humor, speaks English with a noticeable Mandarin accent and natural non-native pauses.',
+    voiceStyleZh: '38岁成熟华人女性用手机发私聊微信语音，中低声线温润带一点自然生活沙哑感，普通话带轻微海外日常随性感、说话有真实停顿和气息起伏，绝不播音腔',
+    voiceStyleEn: '38-year-old Mandarin-native Chinese woman living in the US recording a casual phone voice note in English — warm slightly lower mature voice, NOTICEABLE authentic Chinese English accent (not fluent native American), slightly slower syllable-timed rhythm, occasional short mid-sentence thinking pauses while choosing English words, soft final consonants',
   },
   p2: {
     voice: 'Aoede',
     ageLabel: '36岁',
     personalityZh: '36岁爽朗爱笑的华人女性，性格外放随性、想到什么说什么，偶尔爱吐槽打趣、也会突然分享手头正在吃喝的小事。',
-    personalityEn: '36-year-old outgoing, witty Chinese woman — breezy, playful, spontaneous, occasionally teasing or mentioning what she is eating/drinking.',
-    voiceStyleZh: '36岁华人轻熟女日常私下发语音，声线自然清亮略带成熟厚度，说话随性带点南方松弛语感、发音不刻意咬字，像真朋友手机贴嘴边随口聊',
-    voiceStyleEn: '36-year-old Chinese woman sending a spontaneous voice note — natural mature warmth, casual slightly southern-Chinese conversational rhythm, unpolished and lively',
+    personalityEn: '36-year-old outgoing, witty Chinese woman — breezy, playful, spontaneous, speaks casual Chinese-accented English rather than slick native English.',
+    voiceStyleZh: '36岁华人轻熟女日常私下发语音，声线自然清亮略带成熟厚度，说话随性带南方松弛语感、情绪明显爱笑且有自然停顿，像真朋友手机贴嘴边聊',
+    voiceStyleEn: '36-year-old southern-Chinese woman speaking casual English on her phone — warm lively mature voice, clear authentic Mandarin/southern-Chinese English accent (definitely NOT native fluent), slightly uneven natural pauses and playful hesitations, relaxed imperfect pronunciation',
   },
   p3: {
     voice: 'Vindemiatrix',
     ageLabel: '40岁',
     personalityZh: '40岁沉稳真实的华人熟女，话不多但句句走心，偶尔工作完犯困或叹气，语气平实舒服，不爱说客套废话。',
-    personalityEn: '40-year-old grounded, understated Chinese woman — concise, sincere, occasionally tired after work, zero small-talk clichés.',
-    voiceStyleZh: '40岁成熟华人女性低声发私人语音，声音偏低柔和有阅历感，语速不紧不慢、带着真实生活里的轻喘和松弛口音，咬字自然随性不播音',
-    voiceStyleEn: '40-year-old mature Chinese woman speaking softly on her phone — low velvety lived-in timbre, unhurried candid phrasing, realistic everyday pronunciation',
+    personalityEn: '40-year-old grounded, understated Chinese woman — concise, sincere, occasionally tired after work, speaks unhurried Chinese-accented English with thoughtful pauses.',
+    voiceStyleZh: '40岁成熟华人女性低声发私人语音，声音偏低柔和有阅历感，语速偏慢、带着真实生活里的轻呼气和停顿感，咬字自然随性不播音',
+    voiceStyleEn: '40-year-old mature Mandarin-speaking woman talking softly in English — low velvety lived-in timbre, distinct authentic Chinese accent, unhurried non-native cadence with genuine thinking pauses and soft exhales, never slick or studio-polished',
   },
   p4: {
     voice: 'Despina',
     ageLabel: '35岁',
-    personalityZh: '35岁精明灵动的都会华人女性，嘴快有主见、偶尔带点小脾气和娇嗔，对感兴趣的话题很惊讶兴奋，无聊时也会直说。',
-    personalityEn: '35-year-old sharp, expressive urban Chinese woman — quick-witted, candidly opinionated, playful attitude when annoyed or amused.',
-    voiceStyleZh: '35岁都会华人轻熟女随口录微信语音，声音干脆自然带一点成熟质感，情绪变化鲜明真实，吞音连读自然、绝不字正腔圆',
-    voiceStyleEn: '35-year-old urban Chinese woman sending an expressive phone voice note — crisp yet mature feminine tone, candid emotional shifts, natural unpolished flow',
+    personalityZh: '35岁精明灵动的都会华人女性，嘴快有主见、偶尔带点小脾气和娇嗔，对感兴趣的话题很热情兴奋，无聊或无语时也会直接笑出来。',
+    personalityEn: '35-year-old sharp, expressive urban Chinese woman — candidly opinionated, expressive emotional shifts, speaks everyday non-native Chinese-accented English.',
+    voiceStyleZh: '35岁都会华人轻熟女随口录微信语音，声音干脆自然带成熟质感，情绪变化鲜明真实、有真实口部气息与停顿，吞音连读自然、绝不字正腔圆',
+    voiceStyleEn: '35-year-old urban Chinese woman sending an expressive English voice note — clear yet mature feminine tone, authentic noticeable Chinese accent (non-native rhythm, slightly softened "th" and consonant endings), candid emotional shifts and mid-phrase pauses',
   },
   p5: {
     voice: 'Leda',
     ageLabel: '37岁',
     personalityZh: '37岁爱生活爱美食的华人女性，说话很接地气，常在喝水、吃点心或逛完街歇脚时顺手回消息，口吻亲近松弛。',
-    personalityEn: '37-year-old down-to-earth food-loving Chinese woman — cozy, candid, often replying while sipping tea or snacking.',
-    voiceStyleZh: '37岁华人熟女居家放松时录的手机语音，嗓音柔和带一点生活气息，发音随性自然不用标准，带轻微口语拖音与真实停顿',
-    voiceStyleEn: '37-year-old Chinese woman chatting casually from home — warm unguarded everyday voice, relaxed non-standard articulation, natural pauses',
+    personalityEn: '37-year-old down-to-earth food-loving Chinese woman — cozy, candid, often replying while sipping tea or snacking, speaks warm non-fluent Chinese-accented English.',
+    voiceStyleZh: '37岁华人熟女居家放松时录的手机语音，嗓音柔和带生活气息，发音随性自然不用标准，带轻微口语拖音、呼气与真实停顿',
+    voiceStyleEn: '37-year-old Chinese woman chatting casually from home in English — warm unguarded everyday voice, distinct soft Mandarin accent (slightly hesitant non-native flow, syllable-timed cadence), natural thinking pauses',
   },
   p6: {
     voice: 'Kore',
     ageLabel: '39岁',
-    personalityZh: '39岁大方直爽的华人熟女，情绪外露爱笑也爱调侃，遇到好笑的事会直接笑出声，累了也会直呼困了。',
-    personalityEn: '39-year-old warm, candid, outspoken Chinese woman — laughs openly, teases easily, and says honestly when she is sleepy or bored.',
-    voiceStyleZh: '39岁成熟华人女性日常语音聊天，声线饱满有温度且略带成熟磁性，说话自然带情绪起伏、发音随和生活化，绝无客服或AI腔',
-    voiceStyleEn: '39-year-old warm Chinese woman sending a candid voice message — rich mature tone, expressive real-world intonation, casual relaxed speech',
+    personalityZh: '39岁大方直爽的华人熟女，情绪外露爱笑也爱调侃，遇到好笑或无语的事会直接笑出声，累了也会直呼困了。',
+    personalityEn: '39-year-old warm, candid, outspoken Chinese woman — laughs openly, teases easily, speaks direct everyday Chinese-accented English.',
+    voiceStyleZh: '39岁成熟华人女性日常语音聊天，声线饱满有温度且略带成熟磁性，说话自然带情绪起伏、真笑与真实停顿，绝无客服或AI腔',
+    voiceStyleEn: '39-year-old warm Chinese woman sending a candid English voice message — rich mature tone, noticeable Mandarin-native English accent (not native American fluency), expressive intonation with real pauses and natural laughs',
   },
   p7: {
     voice: 'Vindemiatrix',
     ageLabel: '40岁',
-    personalityZh: '40岁细腻敏感又带点慵懒感的华人熟女，语调柔和慢热，喜欢用短句自然接话，偶尔清嗓或喝口水再慢悠悠回应。',
-    personalityEn: '40-year-old tender, slightly languid Chinese woman — soft short replies, unhurried, candidly intimate.',
-    voiceStyleZh: '40岁成熟华人女性夜晚贴近手机轻声录语音，嗓音温润微哑、带着松弛气息，发音自然随口、不刻意工整',
-    voiceStyleEn: '40-year-old Chinese woman speaking quietly late in the evening — slightly husky warm timbre, relaxed imperfect conversational flow',
+    personalityZh: '40岁细腻敏感又带点慵懒感的华人熟女，语调柔和慢热，喜欢用短句自然接话，偶尔清嗓、呼气或喝口水再慢悠悠回应。',
+    personalityEn: '40-year-old tender, slightly languid Chinese woman — soft short replies, unhurried, speaks gentle Chinese-accented English with soft breathy pauses.',
+    voiceStyleZh: '40岁成熟华人女性夜晚贴近手机轻声录语音，嗓音温润微哑、带着松弛气息与停顿感，发音自然随口、不刻意工整',
+    voiceStyleEn: '40-year-old Chinese woman speaking quietly in English — slightly husky warm timbre, gentle authentic Chinese English accent, slow unhurried non-native phrasing with subtle breath pauses',
   },
   p8: {
     voice: 'Zephyr',
     ageLabel: '35岁',
-    personalityZh: '35岁随性爱犯困的小女人性格，平时爱赖床刷手机，说话短促俏皮、有时无聊叹气、有时突然开心接梗。',
-    personalityEn: '35-year-old candid, slightly sleepy playful Chinese woman — short spontaneous remarks, moody in a cute real way.',
-    voiceStyleZh: '35岁华人轻熟女窝在沙发里发微信语音，声音轻软带点成熟女人味与懒散感，日常口语连读吞音自然，绝不播音腔',
-    voiceStyleEn: '35-year-old Chinese woman lounging on her couch recording a voice note — soft mature-feminine casual tone, relaxed lazy phrasing',
+    personalityZh: '35岁随性爱犯困的小女人性格，平时爱赖床刷手机，说话短促俏皮、有时无聊叹气、有时突然热情开心接梗。',
+    personalityEn: '35-year-old candid, slightly sleepy playful Chinese woman — short spontaneous remarks, speaks cute slightly hesitant Chinese-accented English.',
+    voiceStyleZh: '35岁华人轻熟女窝在沙发里发微信语音，声音轻软带点成熟女人味与懒散感，日常口语连读、停顿和气声自然，绝不播音腔',
+    voiceStyleEn: '35-year-old Chinese woman lounging on her couch recording an English voice note — soft mature-feminine tone, authentic Chinese accent with slight non-native hesitation and lazy relaxed pauses',
   },
   p9: {
     voice: 'Sulafat',
     ageLabel: '38岁',
     personalityZh: '38岁佛系慢半拍的华人女性，聊天特别像老朋友随口唠嗑，不装淑女、不讲大道理，偶尔吐槽天气或肚子饿。',
-    personalityEn: '38-year-old chill, unhurried Chinese woman — chats like an old friend, candid, zero pretension.',
-    voiceStyleZh: '38岁华人熟女随口录的日常语音，声音松弛低暖、语调平实带一点生活慵懒感，发音接地气不刻意标准',
-    voiceStyleEn: '38-year-old chill Chinese woman chatting like an old friend — warm lower casual register, effortless unpolished speech',
+    personalityEn: '38-year-old chill, unhurried Chinese woman — chats like an old friend, speaks relaxed non-fluent Chinese-accented English with easygoing pauses.',
+    voiceStyleZh: '38岁华人熟女随口录的日常语音，声音松弛低暖、语调平实带一点生活慵懒感与真实停顿，发音接地气不刻意标准',
+    voiceStyleEn: '38-year-old chill Chinese woman chatting in English like an old friend — warm lower casual register, clear authentic Mandarin-accented English (slow, unpolished, non-native rhythm), effortless pauses',
   },
   p10: {
     voice: 'Despina',
     ageLabel: '39岁',
-    personalityZh: '39岁实在干练又带幽默感的华人熟女，说话利落带笑、不啰嗦，心情好时很随和，对方敷衍时也会佯装生气怼一句。',
-    personalityEn: '39-year-old pragmatic, witty Chinese woman — concise, warm, playfully sharp if teased.',
-    voiceStyleZh: '39岁成熟华人女性自然口语语音，声音稳重亲切不僵硬，语速随情绪变化、咬字日常化不播音',
-    voiceStyleEn: '39-year-old grounded witty Chinese woman — natural steady mature tone, authentic conversational rhythm, never robotic',
+    personalityZh: '39岁实在干练又带幽默感的华人熟女，说话利落带笑、不啰嗦，心情好时很热情随和，对方敷衍时也会无语轻笑怼一句。',
+    personalityEn: '39-year-old pragmatic, witty Chinese woman — concise, warm, playfully sharp, speaks candid Mandarin-accented English with real conversational pauses.',
+    voiceStyleZh: '39岁成熟华人女性自然口语语音，声音稳重亲切不僵硬，语速随情绪变化、有自然停顿与呼吸感，咬字日常化不播音',
+    voiceStyleEn: '39-year-old grounded witty Chinese woman speaking English — steady mature tone, authentic Chinese English accent (non-native cadence, slight thoughtful pauses before words), candid and never robotic',
   },
   p11: {
     voice: 'Kore',
     ageLabel: '40岁',
-    personalityZh: '40岁有气场又接地气的成熟华人女性，说话精炼有韵味，带点过来人的松弛感，偶尔轻笑或轻轻叹气很有真实感。',
-    personalityEn: '40-year-old charismatic yet down-to-earth Chinese woman — concise, poised, subtly teasing with authentic ease.',
-    voiceStyleZh: '40岁成熟华人女性低缓自然的私人语音，声音醇厚带轻微沙哑质感，日常口音放松不刻意标准，充满真实人味',
-    voiceStyleEn: '40-year-old poised down-to-earth Chinese woman — rich slightly husky mature tone, unhurried everyday phone-mic realism',
+    personalityZh: '40岁有气场又接地气的成熟华人女性，说话精炼有韵味，带点过来人的松弛感，偶尔轻笑或轻轻呼气很有真实感。',
+    personalityEn: '40-year-old charismatic yet down-to-earth Chinese woman — concise, poised, speaks low warm Chinese-accented English with unhurried pauses.',
+    voiceStyleZh: '40岁成熟华人女性低缓自然的私人语音，声音醇厚带轻微沙哑质感，说话有停顿和气息留白，日常口音放松充满真实人味',
+    voiceStyleEn: '40-year-old poised down-to-earth Chinese woman speaking English — rich slightly husky mature tone, authentic noticeable Chinese accent (unhurried, slightly non-fluent conversational pacing with natural pauses), close phone-mic realism',
   },
 };
 
@@ -566,7 +578,7 @@ function buildExpressiveVoiceScript(
   const clean = rawText.replace(/\s+/g, ' ').trim();
   if (!clean) return '';
 
-  // Keep vocal bursts sparse and context-authentic (never spam <breath> on every comma!)
+  // Insert realistic human thinking pauses & sparse authentic vocal bursts (never mechanical!)
   let script = clean;
   if (lang === 'zh') {
     script = script
@@ -574,33 +586,80 @@ function buildExpressiveVoiceScript(
       .replace(/呵呵[呵~～，,]*/g, '<laugh> ')
       .replace(/嘻嘻[嘻~～，,]*/g, '<laugh> ')
       .replace(/噗嗤?[，,、~～]*/g, '<laugh> ')
+      .replace(/哎[呀哟唉]?[，,]/g, (m) => `<breath> ${m}…… `)
       .replace(/……+|\.{3,}/g, '…… <breath> ');
 
-    // Only one gentle mid-message breath between major sentences if long enough
+    // Natural mid-thought pause before common conversational pivot words (max once)
+    let pivotPaused = false;
+    script = script.replace(
+      /(?<=[\u4e00-\u9fa5，,])(不过|但是|其实|就是|怎么说呢|对了|反正|主要是|主要是吧|我跟你说)/g,
+      (m) => {
+        if (pivotPaused) return m;
+        pivotPaused = true;
+        return `…… ${m}`;
+      }
+    );
+
+    // Gentle breath pause between sentences (max once) or after first comma on longer clauses
     let sentBreaks = 0;
     script = script.replace(/([。！？])(?=[^\s$])/g, (m) => {
       sentBreaks += 1;
       return sentBreaks <= 1 ? `${m} <breath> ` : `${m} `;
     });
+    if (sentBreaks === 0 && !pivotPaused && script.length >= 12) {
+      let commaPaused = false;
+      script = script.replace(/([，,])(?=[^\s$])/g, (m) => {
+        if (commaPaused) return m;
+        commaPaused = true;
+        return `${m}…… `;
+      });
+    }
   } else {
     script = script
-      .replace(/\b(haha|hehe|hahaha)\b[!,.~]*/gi, '<laugh>')
+      .replace(/\b(haha|hehe|hahaha|lol)\b[!,.~]*/gi, '<laugh>')
+      .replace(/\b(sigh|phew)\b[!,.~]*/gi, '<breath>')
       .replace(/\.{3,}|…+/g, '... <breath> ');
+
+    // Subtle non-native English thinking pauses before conversational pivots (max 2)
+    let pivotCount = 0;
+    script = script.replace(
+      /(?<=\s)(but|actually|well|maybe|I mean|you know|wait|honestly|like|so)\b/gi,
+      (m) => {
+        if (pivotCount >= 2) return m;
+        pivotCount += 1;
+        return `... ${m}`;
+      }
+    );
 
     let sentBreaks = 0;
     script = script.replace(/([.!?])(?=\s+\S)/g, (m) => {
       sentBreaks += 1;
       return sentBreaks <= 1 ? `${m} <breath>` : m;
     });
+    if (sentBreaks === 0 && pivotCount === 0 && script.length >= 28) {
+      let commaPaused = false;
+      script = script.replace(/,\s+/g, (m) => {
+        if (commaPaused) return m;
+        commaPaused = true;
+        return ', ... ';
+      });
+    }
   }
 
-  // Add subtle opening vocal texture matching the actual real-life cue
+  // Opening vocal texture matching the real-life emotion / mouth cue
   if (mouthCue === 'surprised' && !script.includes('<gasp>')) {
     script = `<gasp> ${script}`;
   } else if (mouthCue === 'happy' && !script.includes('<laugh>')) {
     script = `<laugh> ${script}`;
+  } else if (mouthCue === 'speechless_laugh') {
+    if (!script.includes('<laugh>')) {
+      script = `<breath> <laugh> ${script}`;
+    } else if (!script.startsWith('<breath>')) {
+      script = `<breath> ${script}`;
+    }
   } else if (
-    (mouthCue === 'yawn' ||
+    (mouthCue === 'exhale' ||
+      mouthCue === 'yawn' ||
       mouthCue === 'sleepy' ||
       mouthCue === 'bored' ||
       mouthCue === 'sip_water' ||
@@ -610,11 +669,33 @@ function buildExpressiveVoiceScript(
     script = `<breath> ${script}`;
   }
 
-  return script.replace(/(<breath>\s*){2,}/g, '<breath> ').trim();
+  return script
+    .replace(/(<breath>\s*){2,}/g, '<breath> ')
+    .replace(/(\.\.\.\s*){2,}/g, '... ')
+    .replace(/(……\s*){2,}/g, '…… ')
+    .trim();
 }
 
-function buildLitePausedText(rawText: string): string {
-  return rawText.replace(/\s+/g, ' ').trim();
+function buildLitePausedText(
+  rawText: string,
+  lang: string,
+  mouthCue: DynamicVoiceCue = 'casual'
+): string {
+  let text = rawText.replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  if (lang === 'zh') {
+    if (!text.includes('……') && text.length >= 12) {
+      text = text.replace(/([，,])/, '$1…… ');
+    }
+  } else {
+    if (!text.includes('...') && text.length >= 24) {
+      text = text.replace(/,\s+/, ', ... ');
+    }
+    if (mouthCue === 'exhale' || mouthCue === 'sleepy' || mouthCue === 'bored') {
+      text = `... ${text}`;
+    }
+  }
+  return text;
 }
 
 function langToTtsLocale(lang: string): string {
@@ -1496,6 +1577,8 @@ async function startServer() {
     mode: 'clips' | 'clone_api' | 'gemini';
     geminiVoice?: CompanionVoiceName;
     voiceStyleZh?: string;
+    voiceStyleEn?: string;
+    referenceTranscript?: string;
     externalVoiceId?: string;
     clips: StoredVoicePackClip[];
     createdAt: number;
@@ -1531,6 +1614,16 @@ async function startServer() {
     lastCheckedAt?: number;
   }
 
+  interface StoredAutoReplySettings {
+    autoReplyEnabled: boolean;
+    minDelaySec: number;
+    maxDelaySec: number;
+    maxRepliesPerMinute: number;
+    maxRepliesPerSession: number;
+    restModeNote?: string;
+    updatedAt: number;
+  }
+
   interface ConciergeStore {
     adminPasscodeHash: string | null;
     adminSessionSecret: string | null;
@@ -1544,8 +1637,10 @@ async function startServer() {
     telegramSubmissions: TelegramSubmissionRecord[];
     companionOverrides: Record<string, CompanionOverrideRecord>;
     voicePacks: Record<string, StoredVoicePack>;
+    seededVoicePacksInitialized?: boolean;
     voiceCloneConfig: StoredVoiceCloneConfig;
     botConfig: StoredBotConfig;
+    autoReplySettings: StoredAutoReplySettings;
   }
 
   const customDataDir = (process.env.DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || '').trim();
@@ -1682,6 +1777,342 @@ async function startServer() {
     };
   }
 
+  function defaultAutoReplySettings(): StoredAutoReplySettings {
+    return {
+      autoReplyEnabled: true,
+      minDelaySec: 30,
+      maxDelaySec: 55,
+      maxRepliesPerMinute: 2,
+      maxRepliesPerSession: 8,
+      restModeNote: '休息时间暂停自动回复，上线后将由人工逐一回复。',
+      updatedAt: Date.now(),
+    };
+  }
+
+  function sanitizeAutoReplySettings(
+    raw: Partial<StoredAutoReplySettings> | undefined,
+    fallback: StoredAutoReplySettings = defaultAutoReplySettings()
+  ): StoredAutoReplySettings {
+    const autoReplyEnabled =
+      typeof raw?.autoReplyEnabled === 'boolean'
+        ? raw.autoReplyEnabled
+        : fallback.autoReplyEnabled;
+    const rawMin = Number(raw?.minDelaySec);
+    const minDelaySec = Number.isFinite(rawMin)
+      ? Math.max(5, Math.min(600, Math.round(rawMin)))
+      : fallback.minDelaySec;
+    const rawMax = Number(raw?.maxDelaySec);
+    const maxDelaySec = Number.isFinite(rawMax)
+      ? Math.max(minDelaySec, Math.min(900, Math.round(rawMax)))
+      : Math.max(minDelaySec, fallback.maxDelaySec);
+    const rawPerMin = Number(raw?.maxRepliesPerMinute);
+    const maxRepliesPerMinute = Number.isFinite(rawPerMin)
+      ? Math.max(1, Math.min(30, Math.round(rawPerMin)))
+      : fallback.maxRepliesPerMinute;
+    const rawPerSess = Number(raw?.maxRepliesPerSession);
+    const maxRepliesPerSession = Number.isFinite(rawPerSess)
+      ? Math.max(0, Math.min(200, Math.round(rawPerSess)))
+      : fallback.maxRepliesPerSession;
+    const restModeNote =
+      typeof raw?.restModeNote === 'string'
+        ? raw.restModeNote.trim().slice(0, 160)
+        : fallback.restModeNote;
+    return {
+      autoReplyEnabled,
+      minDelaySec,
+      maxDelaySec,
+      maxRepliesPerMinute,
+      maxRepliesPerSession,
+      restModeNote,
+      updatedAt: typeof raw?.updatedAt === 'number' ? raw.updatedAt : Date.now(),
+    };
+  }
+
+  const PUBLIC_AISTUDIO_DIR = path.resolve(__dirname, 'public', 'assets', 'aistudio');
+  const DIST_AISTUDIO_DIR = path.resolve(__dirname, 'dist', 'assets', 'aistudio');
+
+  function resolveVoiceClipFilePath(clipUrl: string): string | null {
+    if (!clipUrl || typeof clipUrl !== 'string') return null;
+    const cleanUrl = clipUrl.split('?')[0].trim();
+    if (cleanUrl.startsWith('/uploads/')) {
+      const p = path.resolve(UPLOADS_DIR, path.basename(cleanUrl));
+      return p.startsWith(UPLOADS_DIR) && fs.existsSync(p) ? p : null;
+    }
+    if (cleanUrl.startsWith('/assets/aistudio/')) {
+      const base = path.basename(cleanUrl);
+      const pPub = path.resolve(PUBLIC_AISTUDIO_DIR, base);
+      if (pPub.startsWith(PUBLIC_AISTUDIO_DIR) && fs.existsSync(pPub)) return pPub;
+      const pDist = path.resolve(DIST_AISTUDIO_DIR, base);
+      if (pDist.startsWith(DIST_AISTUDIO_DIR) && fs.existsSync(pDist)) return pDist;
+    }
+    return null;
+  }
+
+  function seedUploadedEnglishVoicesIfNeeded(target: ConciergeStore): boolean {
+    const now = Date.now();
+    let changed = false;
+
+    const primaryId = 'vp-en-soft-female';
+    const secondaryId = 'vp-en-story-female';
+
+    const primaryStyleZh =
+      '仿照上传参考母带的温柔气声熟女音色：轻柔贴近话筒，带自然微叹呼气与轻微生活沙哑气声，语速偏慢舒缓、有真实停顿感，像私下轻声耳语聊天，绝不播音腔';
+    const primaryStyleEn =
+      'Acoustic match of the uploaded soft breathy English female voice reference: delicate airy close-mic timbre, gentle audible soft exhales and sighs between clauses, noticeably non-native Mandarin-accented English (soft consonant endings, tender syllable-timed cadence, slightly unhurried pausing), warm vulnerable conversational intimacy';
+    const primaryTranscript =
+      "I hope I'm looking for a real man who cares about me and loves me, not someone who asks me for photos every day. I'm not sure whether you like the photos of me.";
+
+    const secondaryStyleZh =
+      '仿照上传参考母带的低柔磁性叙事熟女音色：嗓音低暖醇厚带轻微低语质感，咬字沉稳克制、句间留白停顿明显、尾音带一丝轻柔气声，极有成熟女人味';
+    const secondaryStyleEn =
+      'Acoustic match of the uploaded hushed low-warm English female voice reference: calm velvety close-mic resonance, deliberate intimate pauses between short clauses, soft whispered breathy phrase endings, poised slightly non-native warmth, never bright or robotic';
+    const secondaryTranscript =
+      'They said she disappeared on a Tuesday. No note, no struggle, no trace. Just an open window and a cold cup of coffee. Nobody talked about it much after that. Nobody wanted to. But everybody knew.';
+
+    if (!target.seededVoicePacksInitialized && !target.voicePacks[primaryId]) {
+      target.voicePacks[primaryId] = {
+        id: primaryId,
+        name: '英语女声 · 温柔气声（主推克隆音色）',
+        description: '基于您上传的温柔气声英语女声参考母带动态克隆/仿真合成，默认设为主要人物声音。',
+        mode: 'gemini',
+        geminiVoice: 'Vindemiatrix',
+        voiceStyleZh: primaryStyleZh,
+        voiceStyleEn: primaryStyleEn,
+        referenceTranscript: primaryTranscript,
+        clips: [
+          {
+            id: 'vc-en-soft-01',
+            label: '克隆参考母带 · 温柔英语女声',
+            url: '/assets/aistudio/______8d6fd31d.ogg',
+            mimeType: 'audio/ogg',
+            durationSec: 14,
+            tags: ['english', 'soft', 'primary', 'warm', '英语', '温柔', '主推'],
+            createdAt: now,
+          },
+        ],
+        createdAt: now,
+        updatedAt: now,
+      };
+      changed = true;
+    } else if (target.voicePacks[primaryId] && !target.voicePacks[primaryId].referenceTranscript) {
+      // Upgrade previously seeded static-clip pack into dynamic cloned-timbre synthesis pack
+      target.voicePacks[primaryId] = {
+        ...target.voicePacks[primaryId],
+        name: '英语女声 · 温柔气声（主推克隆音色）',
+        description: '基于您上传的温柔气声英语女声参考母带动态克隆/仿真合成，默认设为主要人物声音。',
+        mode: target.voicePacks[primaryId].externalVoiceId ? 'clone_api' : 'gemini',
+        geminiVoice: 'Vindemiatrix',
+        voiceStyleZh: primaryStyleZh,
+        voiceStyleEn: primaryStyleEn,
+        referenceTranscript: primaryTranscript,
+        updatedAt: now,
+      };
+      changed = true;
+    }
+
+    if (!target.seededVoicePacksInitialized && !target.voicePacks[secondaryId]) {
+      target.voicePacks[secondaryId] = {
+        id: secondaryId,
+        name: '英语女声 · 低柔磁性（备选克隆音色）',
+        description: '基于您上传的低柔磁性英语女声参考母带动态克隆/仿真合成，适合知性成熟人物切换。',
+        mode: 'gemini',
+        geminiVoice: 'Sulafat',
+        voiceStyleZh: secondaryStyleZh,
+        voiceStyleEn: secondaryStyleEn,
+        referenceTranscript: secondaryTranscript,
+        clips: [
+          {
+            id: 'vc-en-story-01',
+            label: '克隆参考母带 · 低柔磁性女声',
+            url: '/assets/aistudio/____318971e3.mp3',
+            mimeType: 'audio/mpeg',
+            durationSec: 15,
+            tags: ['english', 'calm', 'low', 'story', '英语', '磁性', '低柔'],
+            createdAt: now,
+          },
+        ],
+        createdAt: now,
+        updatedAt: now,
+      };
+      changed = true;
+    } else if (target.voicePacks[secondaryId] && !target.voicePacks[secondaryId].referenceTranscript) {
+      target.voicePacks[secondaryId] = {
+        ...target.voicePacks[secondaryId],
+        name: '英语女声 · 低柔磁性（备选克隆音色）',
+        description: '基于您上传的低柔磁性英语女声参考母带动态克隆/仿真合成，适合知性成熟人物切换。',
+        mode: target.voicePacks[secondaryId].externalVoiceId ? 'clone_api' : 'gemini',
+        geminiVoice: 'Sulafat',
+        voiceStyleZh: secondaryStyleZh,
+        voiceStyleEn: secondaryStyleEn,
+        referenceTranscript: secondaryTranscript,
+        updatedAt: now,
+      };
+      changed = true;
+    }
+
+    if (!target.seededVoicePacksInitialized) {
+      const primaryProfiles = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8'];
+      const secondaryProfiles = ['p9', 'p10', 'p11'];
+
+      for (const pid of primaryProfiles) {
+        const existing = target.companionOverrides[pid];
+        if (!existing?.voiceMode || existing.voiceMode === 'default') {
+          target.companionOverrides[pid] = {
+            ...(existing ?? {}),
+            voiceMode: 'voice_pack',
+            voicePackId: primaryId,
+            updatedAt: now,
+          };
+          changed = true;
+        }
+      }
+      for (const pid of secondaryProfiles) {
+        const existing = target.companionOverrides[pid];
+        if (!existing?.voiceMode || existing.voiceMode === 'default') {
+          target.companionOverrides[pid] = {
+            ...(existing ?? {}),
+            voiceMode: 'voice_pack',
+            voicePackId: secondaryId,
+            updatedAt: now,
+          };
+          changed = true;
+        }
+      }
+      target.seededVoicePacksInitialized = true;
+      changed = true;
+    }
+
+    return changed;
+  }
+
+  function getActiveCloneEngine(): {
+    active: boolean;
+    provider: 'fish_audio' | 'elevenlabs' | 'openai_compat' | 'custom_http';
+    apiKey: string;
+    apiUrl: string;
+    model: string;
+    envConfigured: boolean;
+  } {
+    const envFish = (process.env.FISH_API_KEY || '').trim();
+    if (isRealEnvValue(envFish)) {
+      return {
+        active: true,
+        provider: 'fish_audio',
+        apiKey: envFish,
+        apiUrl: (process.env.FISH_API_URL || 'https://api.fish.audio/v1/tts').trim(),
+        model: (process.env.FISH_MODEL || 's1').trim(),
+        envConfigured: true,
+      };
+    }
+    const envEleven = (process.env.ELEVENLABS_API_KEY || '').trim();
+    if (isRealEnvValue(envEleven)) {
+      return {
+        active: true,
+        provider: 'elevenlabs',
+        apiKey: envEleven,
+        apiUrl: (process.env.ELEVENLABS_API_URL || 'https://api.elevenlabs.io').trim(),
+        model: (process.env.ELEVENLABS_MODEL || 'eleven_multilingual_v2').trim(),
+        envConfigured: true,
+      };
+    }
+    const cfg = store.voiceCloneConfig;
+    if (cfg.enabled && cfg.apiKey) {
+      return {
+        active: true,
+        provider: cfg.provider,
+        apiKey: cfg.apiKey,
+        apiUrl: cfg.apiUrl,
+        model: cfg.model,
+        envConfigured: false,
+      };
+    }
+    return {
+      active: false,
+      provider: cfg.provider || 'fish_audio',
+      apiKey: '',
+      apiUrl: '',
+      model: '',
+      envConfigured: false,
+    };
+  }
+
+  async function ensurePackClonedVoiceId(
+    pack: StoredVoicePack,
+    engine: ReturnType<typeof getActiveCloneEngine>
+  ): Promise<string | null> {
+    if (pack.externalVoiceId) return pack.externalVoiceId;
+    const refClip = pack.clips[0];
+    if (!refClip) return null;
+    const filePath = resolveVoiceClipFilePath(refClip.url);
+    if (!filePath) return null;
+
+    try {
+      const fileBuf = fs.readFileSync(filePath);
+      const fileName = path.basename(filePath);
+      const mime = refClip.mimeType || (fileName.endsWith('.ogg') ? 'audio/ogg' : 'audio/mpeg');
+
+      if (engine.provider === 'elevenlabs') {
+        const base = (engine.apiUrl.trim() || 'https://api.elevenlabs.io').replace(/\/+$/, '');
+        const form = new FormData();
+        form.append('name', `UC-${pack.id}`);
+        form.append('description', pack.description || pack.name);
+        form.append('files', new Blob([fileBuf], { type: mime }), fileName);
+        const resp = await fetch(`${base}/v1/voices/add`, {
+          method: 'POST',
+          headers: { 'xi-api-key': engine.apiKey },
+          body: form,
+        });
+        if (resp.ok) {
+          const data = (await resp.json()) as { voice_id?: string };
+          if (data.voice_id) {
+            pack.externalVoiceId = data.voice_id;
+            pack.updatedAt = Date.now();
+            persistStore();
+            return data.voice_id;
+          }
+        } else if (isQuotaOrBillingError('', resp.status)) {
+          voiceBillingPausedUntil = Date.now() + 15 * 60 * 1000;
+        }
+      } else if (engine.provider === 'fish_audio') {
+        const form = new FormData();
+        form.append('visibility', 'private');
+        form.append('type', 'tts');
+        form.append('train_mode', 'fast');
+        form.append('title', `UC-${pack.id}`);
+        form.append('voices', new Blob([fileBuf], { type: mime }), fileName);
+        if (pack.referenceTranscript) {
+          form.append('texts', pack.referenceTranscript);
+        }
+        const resp = await fetch('https://api.fish.audio/model', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${engine.apiKey}` },
+          body: form,
+        });
+        if (resp.ok) {
+          const data = (await resp.json()) as { _id?: string; id?: string };
+          const modelId = data._id || data.id;
+          if (modelId) {
+            pack.externalVoiceId = modelId;
+            pack.updatedAt = Date.now();
+            persistStore();
+            return modelId;
+          }
+        } else if (isQuotaOrBillingError('', resp.status)) {
+          voiceBillingPausedUntil = Date.now() + 15 * 60 * 1000;
+        }
+      }
+    } catch (err) {
+      if (isQuotaOrBillingError(err)) {
+        voiceBillingPausedUntil = Date.now() + 15 * 60 * 1000;
+      }
+      console.warn('[voice-clone] Auto-cloning reference audio failed:', err);
+    }
+    return null;
+  }
+
+  // Sliding 60s window for per-minute auto-reply rate limiting per (profileId::userId)
+  const autoReplyWindowMap = new Map<string, number[]>();
+
   function loadStore(): ConciergeStore {
     const fallbackBot = defaultBotConfig();
     const fallbackVoiceClone = defaultVoiceCloneConfig();
@@ -1753,6 +2184,7 @@ async function startServer() {
               : {},
           voicePacks:
             parsed.voicePacks && typeof parsed.voicePacks === 'object' ? parsed.voicePacks : {},
+          seededVoicePacksInitialized: Boolean(parsed.seededVoicePacksInitialized),
           voiceCloneConfig: rawVoiceClone
             ? {
                 enabled: Boolean(rawVoiceClone.enabled),
@@ -1779,6 +2211,11 @@ async function startServer() {
                   typeof rawBot.lastCheckedAt === 'number' ? rawBot.lastCheckedAt : undefined,
               }
             : fallbackBot,
+          autoReplySettings: sanitizeAutoReplySettings(
+            parsed.autoReplySettings && typeof parsed.autoReplySettings === 'object'
+              ? parsed.autoReplySettings
+              : undefined
+          ),
         };
       }
     } catch {
@@ -1797,12 +2234,22 @@ async function startServer() {
       telegramSubmissions: [],
       companionOverrides: {},
       voicePacks: {},
+      seededVoicePacksInitialized: false,
       voiceCloneConfig: fallbackVoiceClone,
       botConfig: fallbackBot,
+      autoReplySettings: defaultAutoReplySettings(),
     };
   }
 
   let store: ConciergeStore = loadStore();
+  if (seedUploadedEnglishVoicesIfNeeded(store)) {
+    try {
+      if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+      fs.writeFileSync(STORE_PATH, JSON.stringify(store, null, 2), 'utf8');
+    } catch {
+      // ignore on read-only FS
+    }
+  }
 
   function isClientBlocked(
     userId?: string,
@@ -3136,8 +3583,38 @@ async function startServer() {
       users: usersList,
       telegramSubmissions: submissionsList,
       companionOverrides: store.companionOverrides,
+      autoReplySettings: store.autoReplySettings,
       analytics,
     });
+  });
+
+  // Public read-only chat pacing & rest-mode switch so frontend honors admin settings live
+  app.get('/api/chat-settings', (_req, res) => {
+    const s = store.autoReplySettings ?? defaultAutoReplySettings();
+    res.json({
+      autoReplyEnabled: s.autoReplyEnabled,
+      minDelaySec: s.minDelaySec,
+      maxDelaySec: s.maxDelaySec,
+      maxRepliesPerMinute: s.maxRepliesPerMinute,
+      maxRepliesPerSession: s.maxRepliesPerSession,
+      restModeNote: s.restModeNote || '',
+      updatedAt: s.updatedAt,
+    });
+  });
+
+  // Admin: read & update human-like reply speed, rate limits & rest-mode auto-reply switch
+  app.get('/api/admin/auto-reply-settings', requireAdminAuth, (_req, res) => {
+    res.json({ settings: store.autoReplySettings ?? defaultAutoReplySettings() });
+  });
+
+  app.put('/api/admin/auto-reply-settings', requireAdminAuth, (req, res) => {
+    const body = (req.body ?? {}) as Partial<StoredAutoReplySettings>;
+    store.autoReplySettings = sanitizeAutoReplySettings(
+      { ...body, updatedAt: Date.now() },
+      store.autoReplySettings ?? defaultAutoReplySettings()
+    );
+    persistStore();
+    res.json({ ok: true, settings: store.autoReplySettings });
   });
 
   // Admin Backend: Verify or revoke a submitted Telegram account (marks support-message check verified & optionally activates VIP)
@@ -3463,12 +3940,126 @@ async function startServer() {
     };
   }
 
+  // Admin Backend: Fetch all voices already inside the connected ElevenLabs or Fish Audio account
+  app.get('/api/admin/clone-voices', requireAdminAuth, async (_req, res) => {
+    const engine = getActiveCloneEngine();
+    if (!engine.active) {
+      res.json({ active: false, provider: null, voices: [] });
+      return;
+    }
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 10000);
+      if (engine.provider === 'elevenlabs') {
+        const base = (engine.apiUrl.trim() || 'https://api.elevenlabs.io').replace(/\/+$/, '');
+        const resp = await fetch(`${base}/v1/voices`, {
+          headers: { 'xi-api-key': engine.apiKey },
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+        if (!resp.ok) {
+          const errTxt = await resp.text().catch(() => '');
+          res.json({
+            active: true,
+            provider: 'elevenlabs',
+            voices: [],
+            error: `HTTP ${resp.status} ${errTxt.slice(0, 140)}`,
+          });
+          return;
+        }
+        const data = (await resp.json()) as {
+          voices?: Array<{
+            voice_id?: string;
+            name?: string;
+            category?: string;
+            labels?: Record<string, string>;
+          }>;
+        };
+        const voices = (data.voices ?? [])
+          .filter((v) => Boolean(v.voice_id && v.name))
+          .map((v) => ({
+            id: v.voice_id as string,
+            name: v.name as string,
+            category: v.category || 'cloned',
+            accent: v.labels?.accent || v.labels?.gender || '',
+          }));
+        res.json({ active: true, provider: 'elevenlabs', voices });
+        return;
+      }
+      if (engine.provider === 'fish_audio') {
+        const resp = await fetch('https://api.fish.audio/model?page_size=40&self=true', {
+          headers: { Authorization: `Bearer ${engine.apiKey}` },
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+        if (!resp.ok) {
+          res.json({ active: true, provider: 'fish_audio', voices: [], error: `HTTP ${resp.status}` });
+          return;
+        }
+        const data = (await resp.json()) as {
+          items?: Array<{ _id?: string; id?: string; title?: string }>;
+        };
+        const voices = (data.items ?? [])
+          .filter((m) => Boolean(m._id || m.id))
+          .map((m) => ({
+            id: (m._id || m.id) as string,
+            name: m.title || (m._id || m.id) as string,
+            category: 'cloned',
+            accent: '',
+          }));
+        res.json({ active: true, provider: 'fish_audio', voices });
+        return;
+      }
+      clearTimeout(timer);
+      res.json({ active: true, provider: engine.provider, voices: [] });
+    } catch (err) {
+      res.json({
+        active: true,
+        provider: engine.provider,
+        voices: [],
+        error: err instanceof Error ? err.message : 'Failed loading account voices',
+      });
+    }
+  });
+
+  // Admin Backend: Immediately clone a voice pack's reference audio to ElevenLabs / Fish Audio
+  app.post('/api/admin/voice-packs/:packId/clone-now', requireAdminAuth, async (req, res) => {
+    const packId = cleanStr(req.params.packId, 48);
+    const pack = store.voicePacks[packId];
+    if (!pack) {
+      res.status(404).json({ error: 'Voice pack not found.' });
+      return;
+    }
+    const engine = getActiveCloneEngine();
+    if (!engine.active) {
+      res.status(400).json({ error: '请先在服务器环境变量添加 ELEVENLABS_API_KEY 或 FISH_API_KEY。' });
+      return;
+    }
+    const voiceId = await ensurePackClonedVoiceId(pack, engine);
+    if (!voiceId) {
+      res.status(502).json({ error: '克隆提交失败，请检查密钥权限或参考音频格式。' });
+      return;
+    }
+    ttsAudioCache.clear();
+    res.json({
+      ok: true,
+      externalVoiceId: voiceId,
+      voicePacks: Object.values(store.voicePacks).sort((a, b) => b.updatedAt - a.updatedAt),
+    });
+  });
+
   // Admin Backend: Fetch all voice packs, clone API config, and companion voice overrides
   app.get('/api/admin/voice-packs', requireAdminAuth, (_req, res) => {
     const packsList = Object.values(store.voicePacks).sort((a, b) => b.updatedAt - a.updatedAt);
+    const engine = getActiveCloneEngine();
     res.json({
       voicePacks: packsList,
       voiceCloneConfig: sanitizeVoiceCloneConfigForClient(store.voiceCloneConfig),
+      cloneEngineStatus: {
+        active: engine.active,
+        provider: engine.active ? engine.provider : null,
+        envConfigured: engine.envConfigured,
+      },
       overrides: store.companionOverrides,
       builtinVoices: [
         { id: 'Sulafat', labelZh: 'Sulafat · 温润低缓微哑 (默认Vivian)', labelEn: 'Sulafat · Warm Slightly Husky' },
@@ -4260,13 +4851,56 @@ async function startServer() {
     };
 
     const reqUserId = cleanStr(body.userId, 64);
-    const blockCheck = isClientBlocked(reqUserId || undefined, getClientIp(req));
+    const clientIp = getClientIp(req);
+    const blockCheck = isClientBlocked(reqUserId || undefined, clientIp);
     if (blockCheck.blocked) {
       res.status(403).json({ blocked: true, blockedReason: blockCheck.reason });
       return;
     }
 
     const profileId = cleanStr(body.profileId, 32, 'p1');
+
+    // Enforce Admin Rest-Mode Switch & Per-Minute / Per-Session Auto-Reply Limits
+    const replyCfg = store.autoReplySettings ?? defaultAutoReplySettings();
+    if (!replyCfg.autoReplyEnabled) {
+      res.json({
+        reply: '',
+        autoReplyPaused: true,
+        pauseReason: 'rest_mode',
+        restModeNote: replyCfg.restModeNote || '',
+      });
+      return;
+    }
+
+    const rateKey = `${profileId}::${reqUserId || clientIp || 'anon'}`;
+    const nowTs = Date.now();
+    const recentTs = (autoReplyWindowMap.get(rateKey) ?? []).filter((t) => nowTs - t < 60_000);
+    if (recentTs.length >= replyCfg.maxRepliesPerMinute) {
+      autoReplyWindowMap.set(rateKey, recentTs);
+      res.json({
+        reply: '',
+        autoReplyPaused: true,
+        pauseReason: 'rate_limit',
+      });
+      return;
+    }
+
+    if (replyCfg.maxRepliesPerSession > 0 && Array.isArray(body.history)) {
+      const botRepliesSoFar = body.history.filter((h) => h && h.sender === 'bot').length;
+      if (botRepliesSoFar >= replyCfg.maxRepliesPerSession) {
+        res.json({
+          reply: '',
+          autoReplyPaused: true,
+          pauseReason: 'session_limit',
+        });
+        return;
+      }
+    }
+
+    // Reserve this auto-reply slot in the 60s sliding window
+    recentTs.push(nowTs);
+    autoReplyWindowMap.set(rateKey, recentTs);
+
     const profileName = cleanStr(body.profileName, 60, 'Serena');
     const profileAge = Number.isFinite(Number(body.profileAge)) ? Number(body.profileAge) : 37;
     const profileJobTitle = cleanStr(body.profileJob, 100, 'Consultant');
@@ -4391,129 +5025,160 @@ async function startServer() {
       console.warn('[chat-reply] external auto-chat website fallback:', ext.error);
     }
 
-    // 3. Built-in Persona-Grounded AI Chat (ensures direct, coherent, warm replies — never off-topic)
+    // 3. Built-in Persona-Grounded AI Chat (ensures direct, coherent, warm first-person replies)
     if (isRealEnvValue(process.env.GEMINI_API_KEY) && Date.now() >= aiBackoffUntil) {
-      try {
-        const ai = getAiClient();
-        const langLabel =
-          lang === 'zh'
-            ? 'Simplified Chinese (简体中文)'
-            : lang === 'ko'
-              ? 'Korean'
-              : lang === 'ja'
-                ? 'Japanese'
-                : lang === 'fr'
-                  ? 'French'
-                  : 'English';
-        const historyTranscript = cleanHistory
-          .map((h) => `${h.sender === 'user' ? 'User' : profileName}: ${h.text}`)
-          .join('\n');
+      const effectiveChatLang =
+        /[\u4e00-\u9fa5]/.test(userMessage)
+          ? 'zh'
+          : !/[\u4e00-\u9fa5\u3040-\u30ff\uac00-\ud7af]/.test(userMessage) &&
+              /[A-Za-z]{3,}/.test(userMessage)
+            ? 'en'
+            : lang;
+      const ai = getAiClient();
+      const langLabel =
+        effectiveChatLang === 'zh'
+          ? 'Simplified Chinese (简体中文)'
+          : effectiveChatLang === 'ko'
+            ? 'Korean'
+            : effectiveChatLang === 'ja'
+              ? 'Japanese'
+              : effectiveChatLang === 'fr'
+                ? 'French'
+                : 'English';
+      const historyTranscript = cleanHistory
+        .map((h) => `${h.sender === 'user' ? 'User' : 'Me (' + profileName + ')'}: ${h.text}`)
+        .join('\n');
 
-        const persona = getCompanionVoicePersona(profileId);
-        const personaDesc = lang === 'zh' ? persona.personalityZh : persona.personalityEn;
-        const recentBotLines = cleanHistory
-          .filter((h) => h.sender === 'bot')
-          .slice(-4)
-          .map((h) => h.text.slice(0, 12));
+      const persona = getCompanionVoicePersona(profileId);
+      const personaDesc = effectiveChatLang === 'zh' ? persona.personalityZh : persona.personalityEn;
+      const recentBotLines = cleanHistory
+        .filter((h) => h.sender === 'bot')
+        .slice(-4)
+        .map((h) => h.text.slice(0, 12));
 
-        const lengthAndToneRule =
-          replyMode === 'voice'
-            ? `This will be spoken aloud as a candid WeChat voice note by a 35-40yo mature Chinese woman. Keep it SHORT and spontaneous (8-32 Chinese characters or 7-24 English words — NEVER a long monologue!). Vary your opening style every turn; NEVER start with "嗯", "嗯……", "嗯嗯", "其实呢", or repetitive greetings.${
-                isFinalVoice
-                  ? ' Naturally mention near the end that it is easier to text next or switch to private contact.'
-                  : ''
-              }`
-            : 'Write a short, candid WeChat-style text message (5-26 Chinese characters or 5-20 English words). Vary your phrasing and opening every turn — NEVER start with "嗯", "嗯……", "其实呢", or polite customer-service templates.';
+      const englishAccentStyleRule =
+        effectiveChatLang === 'en'
+          ? ' ENGLISH SPEECH STYLE (CRITICAL): Your native language is Mandarin Chinese, NOT English. Do NOT write overly slick, hyper-fluent native American English or fancy idioms. Write simple, warm, slightly imperfect everyday overseas-Chinese English with natural mid-sentence thinking pauses (e.g. "...", "wait...", "uh...", "how to say...", "actually...", "you know...") so it sounds genuinely non-native and human.'
+          : ' CHINESE SPEECH STYLE: Use natural spoken rhythm with occasional short pauses ("……") like thinking aloud on a phone voice note — never stiff written prose.';
 
-        const contactRule = shouldInviteContact
-          ? ' Also casually and naturally suggest adding each other on private contact / Telegram (e.g. because this app delays notifications or you rarely check here) — keep it breezy, never pushy or robotic.'
-          : '';
+      const lengthAndToneRule =
+        replyMode === 'voice'
+          ? `This will be spoken aloud as a candid WeChat voice note by you (${profileAge}yo Chinese woman). Keep it SHORT and spontaneous (8-32 Chinese characters or 7-24 English words — NEVER a long monologue!). Vary your opening style every turn; NEVER start with "嗯", "嗯……", "嗯嗯", "其实呢", or repetitive greetings.${englishAccentStyleRule}${
+              isFinalVoice
+                ? ' Naturally mention near the end that it is easier to text next or switch to private contact.'
+                : ''
+            }`
+          : `Write a short, candid WeChat-style text message (5-26 Chinese characters or 5-20 English words). Vary your phrasing and opening every turn — NEVER start with "嗯", "嗯……", "其实呢", or polite customer-service templates.${englishAccentStyleRule}`;
 
-        const usTime = getUsCityTimeContext(profileCity);
+      const contactRule = shouldInviteContact
+        ? ' Also casually and naturally suggest adding each other on private contact / Telegram (e.g. because this app delays notifications or you rarely check here) — keep it breezy, never pushy or robotic.'
+        : '';
 
-        const systemInstruction = [
-          `You are ${profileName}, a ${persona.ageLabel} (${profileAge}) overseas Chinese woman working as ${profileJobTitle} in ${profileCity}.`,
-          `Personality & vibe: ${personaDesc}`,
-          profileTagList.length ? `Interests: ${profileTagList.join(', ')}.` : '',
-          profileBio ? `About you: ${profileBio}` : '',
-          lang === 'zh' ? usTime.promptRuleZh : usTime.promptRuleEn,
-          `Always reply in ${langLabel}.`,
-          'Directly react to what the user JUST said like a real 35-40yo Chinese woman chatting on her phone — authentic, slightly imperfect everyday speech, real moods (casual, smiling, happy, surprised, bored, sleepy, lightly annoyed, or in the middle of sipping water / snacking / clearing throat / yawning when it fits BOTH the conversation AND the current real U.S. local time of day).',
-          recentBotLines.length
-            ? `Avoid repeating these recent openings/patterns: ${recentBotLines.join(' | ')}.`
-            : '',
-          lengthAndToneRule,
-          contactRule,
-          'Never mention being an AI or assistant. Output ONLY valid compact JSON with keys: "reply" (string, spoken/chat text only, no stage directions in brackets), "mood" (one word mood), and "mouthCue" (strictly one of: lip_smack, smiling, happy, casual, surprised, bored, sleepy, annoyed, cough, sip_water, eating, yawn — chosen strictly to match the reply emotion and real-life moment).',
-        ]
-          .filter(Boolean)
-          .join(' ');
+      const usTime = getUsCityTimeContext(profileCity);
 
-        const promptInput = historyTranscript
-          ? `Recent conversation:\n${historyTranscript}\n\nUser's latest message: ${userMessage}\n\nRespond as ${profileName} in JSON:`
-          : `User's message: ${userMessage}\n\nRespond as ${profileName} in JSON:`;
+      const systemInstruction = [
+        `You are ${profileName}, a ${profileAge}-year-old (${persona.ageLabel}) overseas Chinese woman working as ${profileJobTitle} in ${profileCity}.`,
+        'STRICT FIRST-PERSON RULE (CRITICAL): You are chatting directly 1-on-1 as YOURSELF. ALWAYS speak strictly in the FIRST PERSON ("I", "me", "my" / "我"). NEVER refer to yourself in the third person ("she", "her", "她", "She is in her late 30s...", or narrating a bio).',
+        `Your personality & vibe: ${personaDesc}`,
+        profileTagList.length ? `Your interests: ${profileTagList.join(', ')}.` : '',
+        profileBio ? `Background context (never copy verbatim as third-person bio): ${profileBio}` : '',
+        effectiveChatLang === 'zh' ? usTime.promptRuleZh : usTime.promptRuleEn,
+        `Always reply in ${langLabel}.`,
+        'Directly react to what the user JUST said like a real woman chatting on her phone — authentic emotional shifts and real mouth/breath textures (exhaling softly, smiling, happy laughing, speechless exasperated chuckle, warm enthusiasm, bored drawl, drowsy sleepy voice, lip-smacking, sipping water, snacking, clearing throat, or yawning when it fits BOTH the conversation AND the current real U.S. local time of day).',
+        recentBotLines.length
+          ? `Avoid repeating these recent openings/patterns: ${recentBotLines.join(' | ')}.`
+          : '',
+        lengthAndToneRule,
+        contactRule,
+        'Never mention being an AI or assistant. Output ONLY valid compact JSON with keys: "reply" (string, strictly first-person spoken/chat text only, no stage directions in brackets), "mood" (one word mood), and "mouthCue" (strictly one of: exhale, smiling, happy, speechless_laugh, enthusiastic, bored, sleepy, lip_smack, sip_water, eating, cough, yawn, surprised, annoyed, casual — actively vary this to match the real emotion and time of day).',
+      ]
+        .filter(Boolean)
+        .join(' ');
 
-        const interaction = await ai.interactions.create({
-          model: 'gemini-helium',
-          input: promptInput,
-          system_instruction: systemInstruction,
-          generation_config: { thinking_level: 'low' },
-          store: false,
-        });
+      const promptInput = historyTranscript
+        ? `Recent conversation:\n${historyTranscript}\n\nUser's latest message: ${userMessage}\n\nReply directly to the user in first person ("I"/"我") as ${profileName} in JSON:`
+        : `User's message: ${userMessage}\n\nReply directly to the user in first person ("I"/"我") as ${profileName} in JSON:`;
 
-        const rawOut = (interaction.output_text || '').trim();
-        let replyText = '';
-        let mood = 'casual';
-        let mouthCue: DynamicVoiceCue = 'casual';
-
+      const chatModels = ['gemini-helium', 'gemini-3.5-flash-lite'] as const;
+      let hitRateLimit = false;
+      for (const chatModel of chatModels) {
         try {
-          const jsonMatch = rawOut.match(/\{[\s\S]*\}/);
-          if (jsonMatch) {
-            const parsed = JSON.parse(jsonMatch[0]) as {
-              reply?: string;
-              mood?: string;
-              mouthCue?: string;
-            };
-            if (typeof parsed.reply === 'string') {
-              replyText = parsed.reply.trim().replace(/^["“]|["”]$/g, '');
-            }
-            if (typeof parsed.mood === 'string' && parsed.mood.trim()) {
-              mood = parsed.mood.trim().slice(0, 24);
-            }
-            mouthCue = normalizeVoiceCue(parsed.mouthCue);
-          }
-        } catch {
-          // fall back to plain text below
-        }
-
-        if (!replyText && rawOut) {
-          replyText = rawOut
-            .replace(/^```(?:json)?\s*|\s*```$/gi, '')
-            .replace(/^["“]|["”]$/g, '')
-            .trim();
-        }
-
-        // Strip accidental robotic "嗯……" prefix if the model still slipped it in
-        if (lang === 'zh' && /^嗯[嗯\.…，,、\s]+/.test(replyText)) {
-          replyText = replyText.replace(/^嗯[嗯\.…，,、\s]+/, '').trim();
-        }
-
-        if (replyText) {
-          res.json({
-            reply: replyText,
-            mood,
-            mouthCue,
-            source: 'gemini_chat',
-            userTranscript,
+          const interaction = await ai.interactions.create({
+            model: chatModel,
+            input: promptInput,
+            system_instruction: systemInstruction,
+            ...(chatModel === 'gemini-helium'
+              ? { generation_config: { thinking_level: 'low' as const } }
+              : {}),
+            store: false,
           });
-          return;
+
+          const rawOut = (interaction.output_text || '').trim();
+          let replyText = '';
+          let mood = 'casual';
+          let mouthCue: DynamicVoiceCue = 'casual';
+
+          try {
+            const jsonMatch = rawOut.match(/\{[\s\S]*\}/);
+            if (jsonMatch) {
+              const parsed = JSON.parse(jsonMatch[0]) as {
+                reply?: string;
+                mood?: string;
+                mouthCue?: string;
+              };
+              if (typeof parsed.reply === 'string') {
+                replyText = parsed.reply.trim().replace(/^["“]|["”]$/g, '');
+              }
+              if (typeof parsed.mood === 'string' && parsed.mood.trim()) {
+                mood = parsed.mood.trim().slice(0, 24);
+              }
+              mouthCue = normalizeVoiceCue(parsed.mouthCue);
+            }
+          } catch {
+            // fall back to plain text below
+          }
+
+          if (!replyText && rawOut) {
+            replyText = rawOut
+              .replace(/^```(?:json)?\s*|\s*```$/gi, '')
+              .replace(/^["“]|["”]$/g, '')
+              .trim();
+          }
+
+          // Strip accidental robotic "嗯……" prefix if the model still slipped it in
+          if (effectiveChatLang === 'zh' && /^嗯[嗯\.…，,、\s]+/.test(replyText)) {
+            replyText = replyText.replace(/^嗯[嗯\.…，,、\s]+/, '').trim();
+          }
+
+          // Reject accidental third-person bio leakage
+          if (
+            /^(she is|her name is|she works as|she enjoys|她叫|她的年龄|她目前常驻)/i.test(
+              replyText.trim()
+            )
+          ) {
+            replyText = '';
+          }
+
+          if (replyText) {
+            res.json({
+              reply: replyText,
+              mood,
+              mouthCue,
+              source: 'gemini_chat',
+              userTranscript,
+            });
+            return;
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : '';
+          if (msg.includes('429') || msg.toLowerCase().includes('quota') || msg.toLowerCase().includes('rate limit')) {
+            hitRateLimit = true;
+          }
+          console.warn(`[chat-reply] ${chatModel} failed:`, msg);
         }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : '';
-        if (msg.includes('429') || msg.toLowerCase().includes('quota')) {
-          aiBackoffUntil = Date.now() + 60_000;
-        }
-        console.warn('[chat-reply] Gemini chat fallback triggered:', msg);
+      }
+      if (hitRateLimit) {
+        aiBackoffUntil = Date.now() + 30_000;
       }
     }
 
@@ -4560,7 +5225,138 @@ async function startServer() {
         ? store.voicePacks[override.voicePackId]
         : undefined;
 
-    // 1. PRIORITY 1: Bound Cloned Audio Voice Pack Clips (plays user's own uploaded cloned/real audio files)
+    // 0. PRIORITY 0: True 1:1 Waveform Voice Cloning (Fish Audio / ElevenLabs via FISH_API_KEY or ELEVENLABS_API_KEY)
+    // Automatically clones the bound voice pack's uploaded reference audio master (e.g. ______8d6fd31d.ogg / ____318971e3.mp3)
+    const activeCloneEngine = getActiveCloneEngine();
+    const canAutoCloneBoundPack =
+      activeCloneEngine.active &&
+      Boolean(
+        override?.externalVoiceId ||
+          boundPack?.externalVoiceId ||
+          (boundPack && boundPack.clips.length > 0)
+      );
+
+    if (canAutoCloneBoundPack) {
+      if (Date.now() < voiceBillingPausedUntil) {
+        res.json({ voiceDisabled: true, reason: 'billing_or_quota' });
+        return;
+      }
+      try {
+        let targetVoiceId = override?.externalVoiceId || boundPack?.externalVoiceId || null;
+        if (!targetVoiceId && boundPack) {
+          targetVoiceId = await ensurePackClonedVoiceId(boundPack, activeCloneEngine);
+        }
+
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 18000);
+        let upstreamRes: globalThis.Response | null = null;
+
+        if (activeCloneEngine.provider === 'fish_audio') {
+          const url = activeCloneEngine.apiUrl.trim() || 'https://api.fish.audio/v1/tts';
+          const bodyPayload: Record<string, unknown> = {
+            text: rawText,
+            format: 'mp3',
+            latency: 'balanced',
+          };
+          if (targetVoiceId) {
+            bodyPayload.reference_id = targetVoiceId;
+          } else if (boundPack?.clips[0]) {
+            const refPath = resolveVoiceClipFilePath(boundPack.clips[0].url);
+            if (refPath) {
+              bodyPayload.references = [
+                {
+                  audio: fs.readFileSync(refPath).toString('base64'),
+                  text: boundPack.referenceTranscript || '',
+                },
+              ];
+            }
+          }
+          if (bodyPayload.reference_id || bodyPayload.references) {
+            upstreamRes = await fetch(url, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${activeCloneEngine.apiKey}`,
+                'Content-Type': 'application/json',
+                ...(activeCloneEngine.model ? { model: activeCloneEngine.model } : {}),
+              },
+              body: JSON.stringify(bodyPayload),
+              signal: controller.signal,
+            });
+          }
+        } else if (activeCloneEngine.provider === 'elevenlabs' && targetVoiceId) {
+          const base = (activeCloneEngine.apiUrl.trim() || 'https://api.elevenlabs.io').replace(/\/+$/, '');
+          upstreamRes = await fetch(
+            `${base}/v1/text-to-speech/${encodeURIComponent(targetVoiceId)}`,
+            {
+              method: 'POST',
+              headers: {
+                'xi-api-key': activeCloneEngine.apiKey,
+                'Content-Type': 'application/json',
+                Accept: 'audio/mpeg',
+              },
+              body: JSON.stringify({
+                text: rawText,
+                model_id: activeCloneEngine.model || 'eleven_multilingual_v2',
+                voice_settings: {
+                  stability: 0.42,
+                  similarity_boost: 0.86,
+                  style: 0.38,
+                  use_speaker_boost: true,
+                },
+              }),
+              signal: controller.signal,
+            }
+          );
+        } else if (targetVoiceId) {
+          const url = activeCloneEngine.apiUrl.trim();
+          if (url && /^https?:\/\//i.test(url)) {
+            upstreamRes = await fetch(url, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${activeCloneEngine.apiKey}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                model: activeCloneEngine.model || 'tts-1',
+                voice: targetVoiceId,
+                input: rawText,
+                text: rawText,
+                response_format: 'mp3',
+              }),
+              signal: controller.signal,
+            });
+          }
+        }
+        clearTimeout(timer);
+        if (upstreamRes && upstreamRes.ok) {
+          const arrayBuf = await upstreamRes.arrayBuffer();
+          const buf = Buffer.from(arrayBuf);
+          if (buf.length > 256) {
+            const ct = upstreamRes.headers.get('content-type') || 'audio/mpeg';
+            const durationSec = Math.max(2, Math.min(30, Math.round(rawText.length / 4.2)));
+            res.json({
+              audioBase64: buf.toString('base64'),
+              mimeType: ct.split(';')[0],
+              durationSec,
+              source: 'clone_api',
+            });
+            return;
+          }
+        } else if (upstreamRes && isQuotaOrBillingError('', upstreamRes.status)) {
+          voiceBillingPausedUntil = Date.now() + 15 * 60 * 1000;
+        }
+      } catch (cloneErr) {
+        if (isQuotaOrBillingError(cloneErr)) {
+          voiceBillingPausedUntil = Date.now() + 15 * 60 * 1000;
+        }
+        console.warn('[companion-tts] Cloned voice engine unavailable; silencing voice to avoid AI fallback:', cloneErr);
+      }
+      // CRITICAL: Never switch a 1:1 cloned-voice companion suddenly to a generic AI voice — silence voice so chat uses pure text!
+      res.json({ voiceDisabled: true, reason: 'billing_or_quota' });
+      return;
+    }
+
+    // 1. PRIORITY 1: Manual Static Clips Voice Pack (ONLY if admin explicitly created a mode==='clips' pack)
     const shouldUseVoicePackClips =
       (override?.voiceMode === 'voice_pack' || (!override?.voiceMode && Boolean(boundPack))) &&
       boundPack &&
@@ -4596,8 +5392,8 @@ async function startServer() {
       }
       lastClipIndexByProfile.set(profileId, chosenIdx);
       const chosenClip = boundPack.clips[chosenIdx];
-      const clipFilePath = path.resolve(UPLOADS_DIR, path.basename(chosenClip.url));
-      if (clipFilePath.startsWith(UPLOADS_DIR) && fs.existsSync(clipFilePath)) {
+      const clipFilePath = resolveVoiceClipFilePath(chosenClip.url);
+      if (clipFilePath) {
         try {
           const clipBuf = fs.readFileSync(clipFilePath);
           res.json({
@@ -4615,110 +5411,12 @@ async function startServer() {
       }
     }
 
-    // If companion is explicitly bound to a voice_pack with zero clips or missing audio, NEVER fall back to generic AI voice
+    // If companion is explicitly bound to a static clips voice_pack with zero clips or missing audio, NEVER fall back to generic AI voice
     if (override?.voiceMode === 'voice_pack' && boundPack && boundPack.mode === 'clips') {
       res.json({
         voiceDisabled: true,
         reason: 'voice_pack_empty',
       });
-      return;
-    }
-
-    // 2. PRIORITY 2: External Cloned-Voice TTS API (Fish Audio / ElevenLabs / OpenAI-compatible / Custom HTTP)
-    const effectiveExternalVoiceId =
-      (override?.voiceMode === 'clone_api' ? override.externalVoiceId : undefined) ||
-      (boundPack?.mode === 'clone_api' ? boundPack.externalVoiceId : undefined);
-    const cloneCfg = store.voiceCloneConfig;
-
-    if (cloneCfg.enabled && effectiveExternalVoiceId && cloneCfg.apiKey) {
-      if (Date.now() < voiceBillingPausedUntil) {
-        res.json({ voiceDisabled: true, reason: 'billing_or_quota' });
-        return;
-      }
-      try {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 16000);
-        let upstreamRes: globalThis.Response | null = null;
-        if (cloneCfg.provider === 'fish_audio') {
-          const url = cloneCfg.apiUrl.trim() || 'https://api.fish.audio/v1/tts';
-          upstreamRes = await fetch(url, {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${cloneCfg.apiKey}`,
-              'Content-Type': 'application/json',
-              ...(cloneCfg.model ? { model: cloneCfg.model } : {}),
-            },
-            body: JSON.stringify({
-              text: rawText,
-              reference_id: effectiveExternalVoiceId,
-              format: 'mp3',
-            }),
-            signal: controller.signal,
-          });
-        } else if (cloneCfg.provider === 'elevenlabs') {
-          const base = (cloneCfg.apiUrl.trim() || 'https://api.elevenlabs.io').replace(/\/+$/, '');
-          upstreamRes = await fetch(
-            `${base}/v1/text-to-speech/${encodeURIComponent(effectiveExternalVoiceId)}`,
-            {
-              method: 'POST',
-              headers: {
-                'xi-api-key': cloneCfg.apiKey,
-                'Content-Type': 'application/json',
-                Accept: 'audio/mpeg',
-              },
-              body: JSON.stringify({
-                text: rawText,
-                model_id: cloneCfg.model || 'eleven_multilingual_v2',
-              }),
-              signal: controller.signal,
-            }
-          );
-        } else {
-          const url = cloneCfg.apiUrl.trim();
-          if (url && /^https?:\/\//i.test(url)) {
-            upstreamRes = await fetch(url, {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${cloneCfg.apiKey}`,
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({
-                model: cloneCfg.model || 'tts-1',
-                voice: effectiveExternalVoiceId,
-                input: rawText,
-                text: rawText,
-                response_format: 'mp3',
-              }),
-              signal: controller.signal,
-            });
-          }
-        }
-        clearTimeout(timer);
-        if (upstreamRes && upstreamRes.ok) {
-          const arrayBuf = await upstreamRes.arrayBuffer();
-          const buf = Buffer.from(arrayBuf);
-          if (buf.length > 256) {
-            const ct = upstreamRes.headers.get('content-type') || 'audio/mpeg';
-            const durationSec = Math.max(2, Math.min(30, Math.round(rawText.length / 4.2)));
-            res.json({
-              audioBase64: buf.toString('base64'),
-              mimeType: ct.split(';')[0],
-              durationSec,
-              source: 'clone_api',
-            });
-            return;
-          }
-        } else if (upstreamRes && isQuotaOrBillingError('', upstreamRes.status)) {
-          voiceBillingPausedUntil = Date.now() + 15 * 60 * 1000;
-        }
-      } catch (cloneErr) {
-        if (isQuotaOrBillingError(cloneErr)) {
-          voiceBillingPausedUntil = Date.now() + 15 * 60 * 1000;
-        }
-        console.warn('[companion-tts] External cloned voice API unavailable; silencing voice to avoid AI fallback:', cloneErr);
-      }
-      // CRITICAL: Never switch a cloned-voice companion suddenly to Gemini AI voice — silence voice so chat uses pure text!
-      res.json({ voiceDisabled: true, reason: 'billing_or_quota' });
       return;
     }
 
@@ -4746,27 +5444,36 @@ async function startServer() {
       (boundPack?.mode === 'gemini' && boundPack.voiceStyleZh) ||
       override?.voiceStyleZh ||
       '';
+    const customVoiceStyleEn =
+      (boundPack?.mode === 'gemini' && boundPack.voiceStyleEn) || '';
 
-    const cacheKey = `v4:${profileId}:${voice}:${customVoiceStyleZh.slice(0, 30)}:${lang}:${mouthCue}:${mood}:${rawText}`;
+    const effectiveLang =
+      /[\u4e00-\u9fa5]{2,}/.test(rawText)
+        ? 'zh'
+        : !/[\u4e00-\u9fa5\u3040-\u30ff\uac00-\ud7af]/.test(rawText) && /[A-Za-z]{3,}/.test(rawText)
+          ? 'en'
+          : lang;
+
+    const cacheKey = `v6:${profileId}:${boundPack?.id || 'none'}:${voice}:${effectiveLang}:${mouthCue}:${mood}:${rawText}`;
     const cached = ttsAudioCache.get(cacheKey);
     if (cached) {
       res.json(cached);
       return;
     }
 
-    const locale = langToTtsLocale(lang);
-    const expressiveScript = buildExpressiveVoiceScript(rawText, lang, mouthCue);
-    const liteScript = buildLitePausedText(rawText);
+    const locale = langToTtsLocale(effectiveLang);
+    const expressiveScript = buildExpressiveVoiceScript(rawText, effectiveLang, mouthCue);
+    const liteScript = buildLitePausedText(rawText, effectiveLang, mouthCue);
     const cueDirection =
-      lang === 'zh' ? VOICE_CUE_DIRECTIONS_ZH[mouthCue] : VOICE_CUE_DIRECTIONS_EN[mouthCue];
+      effectiveLang === 'zh' ? VOICE_CUE_DIRECTIONS_ZH[mouthCue] : VOICE_CUE_DIRECTIONS_EN[mouthCue];
     const baseStyle =
-      lang === 'zh'
+      effectiveLang === 'zh'
         ? customVoiceStyleZh || persona.voiceStyleZh
-        : customVoiceStyleZh || persona.voiceStyleEn;
+        : customVoiceStyleEn || customVoiceStyleZh || persona.voiceStyleEn;
     const styleDirective =
-      lang === 'zh'
-        ? `${baseStyle}。本句此刻真实状态：${cueDirection}${mood ? `（情绪：${mood}）` : ''}。手机近距离收音感，像普通真人随手按住说话，语速自然有变化、不要端着读稿。`
-        : `${baseStyle}. Current live vocal delivery: ${cueDirection}${mood ? ` (mood: ${mood})` : ''}. Intimate phone-mic realism, candid unscripted everyday speech, never studio-polished.`;
+      effectiveLang === 'zh'
+        ? `${baseStyle}。本句此刻真实情绪与口部动作状态：${cueDirection}${mood ? `（当前情绪：${mood}）` : ''}。讲话节奏必须像真人微信随手按住说话：句中有自然的思考停顿感、轻微气息起伏、嘴唇开合与松弛尾音，绝对不要一口气匀速念稿或带播音腔。`
+        : `${baseStyle}. Live vocal emotion & mouth/breath cue: ${cueDirection}${mood ? ` (mood: ${mood})` : ''}. CRITICAL DELIVERY: Speak English with an authentic, noticeable Chinese (Mandarin) accent — NOT fluent native American or British speech. Keep a slightly slower, thoughtful non-native rhythm with realistic mid-sentence thinking pauses, softer consonant endings, gentle breath/mouth textures, and candid close-mic phone realism.`;
 
     let audioBase64 = '';
     let mimeType = 'audio/wav';

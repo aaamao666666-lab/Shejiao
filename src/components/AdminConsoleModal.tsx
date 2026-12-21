@@ -54,6 +54,7 @@ import {
 import type {
   AdminAnalyticsSummary,
   AdminUserRecord,
+  AutoReplySettings,
   BackendOrderRecord,
   ChatMessage,
   ChatThread,
@@ -74,7 +75,9 @@ import {
   CompanionVoiceSelector,
   DEFAULT_BUILTIN_VOICES,
   type BuiltinVoiceOption,
+  type CloneAccountVoiceOption,
 } from './AdminVoiceManagerPanel';
+import { AdminAutoReplyPanel } from './AdminAutoReplyPanel';
 import { AdminDailyCompanionStats } from './AdminDailyCompanionStats';
 import { getTelegramUrlForHandle } from '../lib/telegramAuth';
 
@@ -238,6 +241,14 @@ export function AdminConsoleModal({
     companionStats: [],
   });
   const [overrides, setOverrides] = useState<CompanionOverridesMap>({});
+  const [autoReplySettings, setAutoReplySettings] = useState<AutoReplySettings>({
+    autoReplyEnabled: true,
+    minDelaySec: 30,
+    maxDelaySec: 55,
+    maxRepliesPerMinute: 2,
+    maxRepliesPerSession: 8,
+    updatedAt: 0,
+  });
   const [loadingData, setLoadingData] = useState(false);
 
   // Users filter, identity verification review, useless customer screening & profile editor
@@ -279,6 +290,7 @@ export function AdminConsoleModal({
   const [photoFeedback, setPhotoFeedback] = useState<string>('');
   const [voicePacks, setVoicePacks] = useState<VoicePackRecord[]>([]);
   const [builtinVoices, setBuiltinVoices] = useState<BuiltinVoiceOption[]>(DEFAULT_BUILTIN_VOICES);
+  const [cloneAccountVoices, setCloneAccountVoices] = useState<CloneAccountVoiceOption[]>([]);
 
   // External auto-chat website connection state
   const [botPanelOpen, setBotPanelOpen] = useState(false);
@@ -462,6 +474,7 @@ export function AdminConsoleModal({
         users?: AdminUserRecord[];
         telegramSubmissions?: TelegramSubmissionRecord[];
         companionOverrides?: CompanionOverridesMap;
+        autoReplySettings?: AutoReplySettings;
         analytics?: AdminAnalyticsSummary;
       };
       if (Array.isArray(data.orders)) setOrders(data.orders);
@@ -472,6 +485,7 @@ export function AdminConsoleModal({
         setTelegramSubmissions(data.telegramSubmissions);
       }
       if (data.analytics) setAnalytics(data.analytics);
+      if (data.autoReplySettings) setAutoReplySettings(data.autoReplySettings);
       if (data.companionOverrides) {
         setOverrides(data.companionOverrides);
         setCompanionOverrides(data.companionOverrides);
@@ -512,17 +526,29 @@ export function AdminConsoleModal({
 
   const fetchVoicePacks = useCallback(async (authToken: string) => {
     try {
-      const res = await fetch('/api/admin/voice-packs', {
-        headers: { Authorization: `Bearer ${authToken}` },
-      });
-      if (!res.ok) return;
-      const d = (await res.json()) as {
-        voicePacks?: VoicePackRecord[];
-        builtinVoices?: BuiltinVoiceOption[];
-      };
-      if (Array.isArray(d.voicePacks)) setVoicePacks(d.voicePacks);
-      if (Array.isArray(d.builtinVoices) && d.builtinVoices.length > 0) {
-        setBuiltinVoices(d.builtinVoices);
+      const [res, cloneRes] = await Promise.all([
+        fetch('/api/admin/voice-packs', {
+          headers: { Authorization: `Bearer ${authToken}` },
+        }),
+        fetch('/api/admin/clone-voices', {
+          headers: { Authorization: `Bearer ${authToken}` },
+        }),
+      ]);
+      if (res.ok) {
+        const d = (await res.json()) as {
+          voicePacks?: VoicePackRecord[];
+          builtinVoices?: BuiltinVoiceOption[];
+        };
+        if (Array.isArray(d.voicePacks)) setVoicePacks(d.voicePacks);
+        if (Array.isArray(d.builtinVoices) && d.builtinVoices.length > 0) {
+          setBuiltinVoices(d.builtinVoices);
+        }
+      }
+      if (cloneRes.ok) {
+        const cd = (await cloneRes.json()) as {
+          voices?: CloneAccountVoiceOption[];
+        };
+        if (Array.isArray(cd.voices)) setCloneAccountVoices(cd.voices);
       }
     } catch {
       // ignore
@@ -2860,7 +2886,23 @@ export function AdminConsoleModal({
 
           {/* TAB 3: INDEPENDENT PER-COMPANION × PER-CUSTOMER CHAT WORKSPACE */}
           {activeTab === 'chat' && (
-            <div className="flex-1 min-h-0 flex flex-col md:grid md:grid-cols-12 overflow-hidden">
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              {token && (
+                <div className="px-3 sm:px-4 py-2.5 bg-[#F8F7F4] border-b border-[#E6E1D8] shrink-0">
+                  <AdminAutoReplyPanel
+                    token={token}
+                    lang={lang}
+                    settings={autoReplySettings}
+                    onSettingsUpdated={setAutoReplySettings}
+                    onAuthExpired={() => {
+                      writeAdminToken(null);
+                      setToken(null);
+                    }}
+                    compact
+                  />
+                </div>
+              )}
+              <div className="flex-1 min-h-0 flex flex-col md:grid md:grid-cols-12 overflow-hidden">
               {/* COLUMN 1: 11 Independent Companion Windows with Daily Chat & Certified Counts */}
               <div className="md:col-span-3 border-b md:border-b-0 md:border-r border-[#E6E1D8] bg-white flex md:flex-col overflow-x-auto md:overflow-y-auto shrink-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 <div className="hidden md:flex items-center justify-between px-3.5 py-2.5 border-b border-[#EFECE6] bg-[#FAF8F4] shrink-0">
@@ -3692,6 +3734,7 @@ export function AdminConsoleModal({
                   </form>
                 </div>
               </div>
+              </div>
             </div>
           )}
 
@@ -3699,10 +3742,23 @@ export function AdminConsoleModal({
           {activeTab === 'companions' && (
             <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4">
               {token && (
+                <AdminAutoReplyPanel
+                  token={token}
+                  lang={lang}
+                  settings={autoReplySettings}
+                  onSettingsUpdated={setAutoReplySettings}
+                  onAuthExpired={() => {
+                    writeAdminToken(null);
+                    setToken(null);
+                  }}
+                />
+              )}
+              {token && (
                 <AdminVoiceManagerPanel
                   token={token}
                   lang={lang}
                   voicePacks={voicePacks}
+                  cloneAccountVoices={cloneAccountVoices}
                   onVoicePacksChanged={(packs, nextOverrides) => {
                     setVoicePacks(packs);
                     if (nextOverrides) {
@@ -3859,6 +3915,7 @@ export function AdminConsoleModal({
                           override={ov}
                           voicePacks={voicePacks}
                           builtinVoices={builtinVoices}
+                          cloneAccountVoices={cloneAccountVoices}
                           onOverridesUpdated={(next) => {
                             setOverrides(next);
                             setCompanionOverrides(next);
