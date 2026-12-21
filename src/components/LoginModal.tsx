@@ -3,6 +3,7 @@ import { CheckCircle2, ExternalLink, Loader2, Mail, X } from 'lucide-react';
 import { pickLang, translate, type Lang } from '../catalog/i18n';
 import { TelegramLogo, UrbanCompanionLogo } from './BrandLogos';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';
+import { useMobileViewportLock } from '../hooks/useMobileViewportLock';
 import { getOrCreateClientId } from '../lib/clientTelemetry';
 import {
   isValidLoggableTelegramHandle,
@@ -74,6 +75,7 @@ export function LoginModal({
   const [googleError, setGoogleError] = useState('');
 
   const { sheetStyle, handleProps } = useBottomSheetDrag({ onDismiss: onClose });
+  const { viewportStyle } = useMobileViewportLock(open);
   const t = (k: string) => translate(lang, k);
   const isZh = lang === 'zh';
 
@@ -281,6 +283,7 @@ export function LoginModal({
 
   return (
     <div
+      style={viewportStyle}
       className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-[#171614]/55 backdrop-blur-xs"
       onClick={onClose}
     >
@@ -289,15 +292,12 @@ export function LoginModal({
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-[382px] bg-[#F8F7F4] rounded-2xl border border-[#E6E1D8] shadow-2xl overflow-hidden animate-modal-in max-h-[92dvh] flex flex-col"
       >
-        {/* Top Swipe-Down Drag Handle + Compact Editorial Header */}
+        {/* Fixed Compact Editorial Header */}
         <div
           {...handleProps}
-          className="bg-[#171614] text-white cursor-grab active:cursor-grabbing select-none shrink-0"
+          className="bg-[#171614] text-white shrink-0"
         >
-          <div className="pt-2 flex justify-center">
-            <span className="w-9 h-1 rounded-full bg-white/30" />
-          </div>
-          <div className="px-5 pt-2 pb-3.5 flex items-center justify-between gap-3">
+          <div className="px-5 py-3.5 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <UrbanCompanionLogo size="sm" />
               <div className="min-w-0">
@@ -327,7 +327,7 @@ export function LoginModal({
         </div>
 
         {/* Body */}
-        <div className="p-5 bg-white space-y-4 overflow-y-auto">
+        <div className="p-5 bg-white space-y-4 overflow-y-auto overscroll-y-contain">
           {/* Direct Google Sign-In Button */}
           {!requireTelegram && (
             <div className="space-y-2.5">

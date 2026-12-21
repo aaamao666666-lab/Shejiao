@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Building2,
   Calendar,
+  Camera,
   Check,
   CheckCheck,
   CheckCircle2,
@@ -12,7 +13,9 @@ import {
   Flower2,
   Gift,
   Heart,
+  ImagePlus,
   Keyboard,
+  Loader2,
   Lock,
   MapPin,
   Mic,
@@ -23,9 +26,12 @@ import {
   Send,
   Share2,
   ShieldAlert,
+  ShieldCheck,
+  Sparkles,
   Square,
   Store,
   Tag,
+  UserCheck,
   Users,
   Utensils,
   Volume2,
@@ -46,6 +52,7 @@ import type {
   ShareOrderCategory,
   ShareOrderMode,
   SharedOrderCardData,
+  VerificationStatus,
   VoiceMessageData,
 } from '../types';
 import { EditorialPortrait } from './EditorialPortrait';
@@ -54,6 +61,7 @@ import { TelegramLogo } from './BrandLogos';
 import { ChatOrderShareSheet } from './ChatOrderShareSheet';
 import { SantaClausEmblemSvg } from './ChristmasOrnaments';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';
+import { useMobileViewportLock } from '../hooks/useMobileViewportLock';
 import { getOrCreateClientId } from '../lib/clientTelemetry';
 import {
   isValidLoggableTelegramHandle,
@@ -68,6 +76,17 @@ interface ChatModalProps {
   telegramAccount: string | null;
   isCertifiedMember?: boolean;
   christmasMode?: boolean;
+  verifiedRealName?: string;
+  verifiedCity?: string;
+  verificationStatus?: VerificationStatus;
+  verificationPhotoUrl?: string;
+  isIdentityVerified?: boolean;
+  onCompleteChatIdentity?: (payload: {
+    realName: string;
+    city?: string;
+    photoDataUrl: string;
+    method: 'camera' | 'upload';
+  }) => Promise<{ ok: boolean; error?: string }>;
   onOpenMembershipGate?: (
     kind: 'partner_chat' | 'message',
     profile: CompanionProfile,
@@ -98,7 +117,7 @@ interface ChatModalProps {
   onClose: () => void;
 }
 
-const GATE_LIMIT = 5;
+const GATE_LIMIT = 4;
 const MAX_COMPANION_VOICE_REPLIES = 3;
 
 const RHYTHM_PATTERNS: Array<Array<'voice' | 'text'>> = [
@@ -181,6 +200,129 @@ function detectReplyLang(text: string, fallbackLang: Lang): Lang {
   return fallbackLang;
 }
 
+interface QuickReplySuggestion {
+  id: string;
+  category: 'greeting' | 'booking';
+  label: string;
+  text: string;
+}
+
+function getQuickReplySuggestions(
+  profile: CompanionProfile,
+  lang: Lang
+): QuickReplySuggestion[] {
+  return [
+    {
+      id: 'greet-hello',
+      category: 'greeting',
+      label: pickLang(lang, {
+        en: 'Nice to meet you',
+        zh: '礼貌问好 · 很高兴认识你',
+        ko: '반갑습니다 · 인사',
+        ja: 'はじめまして',
+        fr: 'Ravi de vous rencontrer',
+      }),
+      text: pickLang(lang, {
+        en: `Hello ${profile.firstName}, it is a pleasure to meet you. I hope your day is going well.`,
+        zh: `你好 ${profile.firstName}，很高兴认识你，希望你今天心情愉快。`,
+        ko: `안녕하세요 ${profile.firstName}님, 만나서 반갑습니다. 오늘 하루도 평안하시길 바랍니다.`,
+        ja: `はじめまして、${profile.firstName}さん。お会いできて嬉しいです。素敵な一日をお過ごしですか？`,
+        fr: `Bonjour ${profile.firstName}, ravi de faire votre connaissance. J'espère que vous passez une belle journée.`,
+      }),
+    },
+    {
+      id: 'greet-week',
+      category: 'greeting',
+      label: pickLang(lang, {
+        en: 'How is your week?',
+        zh: '关心近况 · 最近忙吗',
+        ko: '이번 주 안부',
+        ja: '今週のご様子',
+        fr: 'Votre semaine',
+      }),
+      text: pickLang(lang, {
+        en: `How has your week been in ${profile.city}? Have you been keeping busy lately?`,
+        zh: `这周在 ${profile.city} 过得怎么样？平时工作忙不忙？`,
+        ko: `요즘 ${profile.city}에서 어떻게 지내시나요? 많이 바쁘신가요?`,
+        ja: `最近${profile.city}ではいかがお過ごしですか？お仕事はお忙しいですか？`,
+        fr: `Comment se passe votre semaine à ${profile.city} ? Êtes-vous très occupée ces jours-ci ?`,
+      }),
+    },
+    {
+      id: 'greet-tea',
+      category: 'greeting',
+      label: pickLang(lang, {
+        en: 'Coffee or afternoon tea?',
+        zh: '邀请喝咖啡 / 下午茶',
+        ko: '커피 한잔 여쭙기',
+        ja: 'お茶のお誘い',
+        fr: 'Café ou thé ?',
+      }),
+      text: pickLang(lang, {
+        en: `Whenever you have a quiet moment, would you enjoy meeting for a coffee or afternoon tea?`,
+        zh: `如果方便的话，改天想请你一起喝杯咖啡或下午茶，慢慢聊聊天，你觉得可以吗？`,
+        ko: `시간 되실 때 편안하게 커피나 차 한잔 함께하실 수 있을까요?`,
+        ja: `もしご都合がよろしければ、今度ゆっくりコーヒーかお茶をご一緒しませんか？`,
+        fr: `Si vous avez un moment calme, aimeriez-vous prendre un café ou un thé ensemble ?`,
+      }),
+    },
+    {
+      id: 'book-availability',
+      category: 'booking',
+      label: pickLang(lang, {
+        en: 'Check availability',
+        zh: '询问这周档期',
+        ko: '이번 주 일정 문의',
+        ja: '今週のご都合',
+        fr: 'Vos disponibilités',
+      }),
+      text: pickLang(lang, {
+        en: `May I politely ask when you might be available to meet this week, ${profile.firstName}? I can adjust to your schedule.`,
+        zh: `请问 ${profile.firstName}，你这周哪天比较方便安排见面呢？我可以配合你的时间。`,
+        ko: `${profile.firstName}님, 이번 주 중 언제쯤 편하실지 여쭤봐도 될까요? 일정에 맞춰보겠습니다.`,
+        ja: `${profile.firstName}さん、今週ご都合の良い日はございますか？お時間に合わせられます。`,
+        fr: `Puis-je vous demander quand vous seriez disponible cette semaine, ${profile.firstName} ? Je m'adapterai à vos horaires.`,
+      }),
+    },
+    {
+      id: 'book-dinner',
+      category: 'booking',
+      label: pickLang(lang, {
+        en: 'Dinner reservation',
+        zh: '预约共进晚餐',
+        ko: '저녁 식사 예약',
+        ja: 'ディナーのご予約',
+        fr: 'Dîner ensemble',
+      }),
+      text: pickLang(lang, {
+        en: `I would love to reserve a quiet restaurant for dinner together — do you have a favorite cuisine or spot?`,
+        zh: `我想预订一家安静舒适的餐厅请你共进晚餐，你平时偏爱什么菜系或餐厅呢？`,
+        ko: `조용하고 분위기 좋은 곳에서 저녁 식사를 대접하고 싶은데, 선호하시는 음식이나 장소가 있으신가요?`,
+        ja: `落ち着いたレストランでディナーをご一緒したいのですが、お好きな料理やお店はありますか？`,
+        fr: `J'aimerais réserver un restaurant calme pour dîner ensemble — avez-vous une cuisine ou une adresse préférée ?`,
+      }),
+    },
+    {
+      id: 'book-confirm',
+      category: 'booking',
+      label: pickLang(lang, {
+        en: 'Confirm meetup plan',
+        zh: '确认预约时间与流程',
+        ko: '예약 절차 확인',
+        ja: '予約方法の確認',
+        fr: 'Confirmer le rendez-vous',
+      }),
+      text: pickLang(lang, {
+        en: `If we plan a meetup for this weekend, how would you prefer to confirm the time and venue?`,
+        zh: `请问如果想预约周末见面，我们怎么确认具体时间和地点会比较妥当呢？`,
+        ko: `주말 만남을 예약하려면 시간과 장소를 어떤 방식으로 확정하면 좋을까요?`,
+        ja: `週末にお会いする予約をする場合、日時と場所はどのように確定するのがよろしいでしょうか？`,
+        fr: `Si nous prévoyons de nous voir ce week-end, comment préférez-vous confirmer l'heure et le lieu ?`,
+      }),
+    },
+  ];
+}
+
 function generateLocalReply(
   text: string,
   profile: CompanionProfile,
@@ -230,22 +372,22 @@ function generateLocalReply(
   ) {
     if (isLateNight) {
       return replyLang === 'zh'
-        ? `哈喽，我这儿都夜深准备睡了，你怎么也还没休息呀？`
-        : `Hey, it's getting pretty late over here in ${profile.city} — you're still up too?`;
+        ? `你好，还没睡呀，很高兴认识你。`
+        : `Hi there, nice to meet you.`;
     }
     if (isMorning) {
       return replyLang === 'zh'
-        ? `早呀，刚睡醒没多久，正准备吃点早饭呢。`
-        : `Morning! Just got up not long ago and getting ready for breakfast.`;
+        ? `早上好，很高兴认识你，今天安排还算轻松吗？`
+        : `Good morning, nice to meet you. How is your day starting off?`;
     }
     const zhOpts = [
-      `哈喽，刚放下手机歇口气，你怎么这会儿上线了？`,
-      `嗨，才看到消息，今天忙不忙呀？`,
+      `你好，很高兴认识你，请问怎么称呼？`,
+      `你好呀，刚看到你的消息，今天过得怎么样？`,
     ];
     const pick = zhOpts[(profile.id.charCodeAt(1) || 0) % zhOpts.length];
     return replyLang === 'zh'
       ? pick
-      : `Hey, just caught your message — how's your day going?`;
+      : `Hi there, nice to meet you. How is your day going?`;
   }
   if (has('name') || has('who') || has('名字') || has('你是') || has('是谁')) {
     return t('kb.name', { name: profile.firstName });
@@ -264,36 +406,36 @@ function generateLocalReply(
   }
   if (has('about') || has('yourself') || has('介绍') || has('你自己')) {
     return replyLang === 'zh'
-      ? `我叫 ${profile.firstName}，今年 ${profile.age} 岁，平时在 ${profile.city} 做${profileJob(profile, 'zh')}，闲下来就喜欢${profileTags(profile, 'zh').slice(0, 3).join('、')}，性格比较慢热但也挺好聊的。`
-      : `I'm ${profile.firstName}, ${profile.age}, working as a ${profileJob(profile, 'en')} here in ${profile.city}. Off work I'm mostly into ${profileTags(profile, 'en').slice(0, 3).join(', ')} — pretty easygoing once we click.`;
+      ? `我叫 ${profile.firstName}，平时在 ${profile.city} 做${profileJob(profile, 'zh')}，闲下来喜欢${profileTags(profile, 'zh').slice(0, 2).join('和')}，属于慢热一点的性格。`
+      : `I'm ${profile.firstName}, working as a ${profileJob(profile, 'en')} in ${profile.city}. Outside of work I'm into ${profileTags(profile, 'en').slice(0, 2).join(' and ')} — usually a bit reserved at first.`;
   }
   if (has('trip') || has('travel') || has('旅行') || has('旅游') || has('去哪')) {
     return t('kb.travel');
   }
   if (has('吃') || has('饭') || has('饿') || has('餐') || has('咖啡') || has('茶') || has('food') || has('eat') || has('dinner') || has('coffee')) {
     return replyLang === 'zh'
-      ? `别提吃的，我刚啃完两口小点心还觉得饿呢，你今晚吃啥了？`
-      : `Don't get me started on food, I'm literally snacking right now — what did you have?`;
+      ? `我平时口味比较清淡，你一般偏爱哪类菜系？`
+      : `I usually prefer lighter food — what kind of cuisine do you like?`;
   }
   if (has('天气') || has('冷') || has('热') || has('雨') || has('雪') || has('圣诞') || has('weather') || has('snow') || has('rain') || has('christmas')) {
     return replyLang === 'zh'
-      ? `这天气冷得我都不想出门，窝屋里喝热水最实在。`
-      : `This weather makes me want to stay indoors all day with something warm.`;
+      ? `最近气温是有点微凉，你那边天气怎么样？`
+      : `It's been a bit cool lately — how's the weather on your side?`;
   }
   if (has('在干嘛') || has('在做什么') || has('忙吗') || has('干嘛呢') || has('doing') || has('busy')) {
     return replyLang === 'zh'
-      ? `没干嘛，赖沙发上发呆呢，有点无聊正好刷到你。`
-      : `Nothing much, just lounging on the couch feeling a little bored when you texted.`;
+      ? `刚忙完手头的事，现在比较空闲。你呢？`
+      : `Just finished up my tasks and taking a quiet break. How about you?`;
   }
   if (has('累') || has('烦') || has('难过') || has('开心') || has('睡') || has('困') || has('tired') || has('sleep') || has('happy')) {
     return replyLang === 'zh'
-      ? `哎呀我今天也困得直打哈欠，别硬扛了，快歇着吧。`
-      : `Honestly I'm yawning already too — take a break and don't push yourself tonight.`;
+      ? `忙了一天确实容易累，早点放松休息一下也好。`
+      : `Long days can definitely wear you out — hope you get some quiet rest soon.`;
   }
 
   return replyLang === 'zh'
-    ? `真的假的？你刚才说「${text.slice(0, 12)}${text.length > 12 ? '…' : ''}」我有点好奇，展开说说呗。`
-    : `Wait really? What you said about "${text.slice(0, 18)}${text.length > 18 ? '...' : ''}" caught my attention — tell me more.`;
+    ? `嗯，看到了。你说的「${text.slice(0, 12)}${text.length > 12 ? '…' : ''}」挺有意思，可以再多说说看。`
+    : `Got it — what you mentioned about "${text.slice(0, 18)}${text.length > 18 ? '...' : ''}" sounds interesting, feel free to share more.`;
 }
 
 function generateOrderShareReply(
@@ -351,46 +493,46 @@ function generateCompanionVoiceReply(
 
   const zhPool = isLateNight
     ? [
-        `哎我刚洗完澡躺床上，才听见你语音，你怎么这么晚还没睡呀？`,
-        `哈哈外头都安静下来了，正打算敷完面膜就睡，再陪你聊两句。`,
-        `对了，这里消息老卡，要不你加一下我私人联系方式吧，平时聊起来方便。`,
+        `你好，刚才没看手机，这会儿已经准备休息了。`,
+        `嗯，这会外面安静下来了，平时这个点不太看消息。`,
+        `对了，这里通知经常延迟，方便的话可以加下私人联系方式。`,
       ]
     : isMorning
       ? [
-          `早呀，我刚倒了杯温水才听见你语音，你今天起得挺早？`,
-          `哈哈刚醒没多久，正收拾准备今天的事呢。`,
-          `对了，这里消息老卡，要不你加一下我私人联系方式吧，平时聊起来方便。`,
+          `早，刚忙完早上的事，才听见你的语音。`,
+          `嗯，平时早上事情比较多，这会儿刚好闲下来。`,
+          `对了，这里通知经常延迟，方便的话可以加下私人联系方式。`,
         ]
       : [
-          `哎我刚喝了口水，才听见你语音，你今天过得咋样？`,
-          `哈哈真巧，我这边刚歇下来喘口气，在屋里听歌呢。`,
-          `对了，这里消息老卡，要不你加一下我私人联系方式吧，平时聊起来方便。`,
+          `你好，刚才手头有点事，刚听见你发的语音。`,
+          `嗯，我平时不太常看这个页面，刚好上线看到消息。`,
+          `对了，这里通知经常延迟，方便的话可以加下私人联系方式。`,
         ];
   const enPool = isLateNight
     ? [
-        `Hey, I'm already winding down in bed — just heard your voice note. Still up late too?`,
-        `Haha it's so quiet out here tonight, just relaxing before sleep.`,
-        `By the way, notifications here are kinda slow — want to add my private contact so it's easier to chat?`,
+        `Hi, just saw your voice note — getting late over here, winding down for the night.`,
+        `It's pretty quiet out here now, I usually don't check messages this late.`,
+        `By the way, notifications here lag a bit — feel free to add my private contact if you prefer.`,
       ]
     : [
-        `Oh hey, I just took a sip of water and heard your voice note — how's your day?`,
-        `Haha nice timing, just taking a quiet breather at home right now.`,
-        `By the way, notifications here are kinda slow — want to add my private contact so it's easier to chat?`,
+        `Hi there, I was tied up with something earlier and just heard your voice note.`,
+        `I don't check this page very often, just happened to be online now.`,
+        `By the way, notifications here lag a bit — feel free to add my private contact if you prefer.`,
       ];
   const koPool = [
-    `어, 물 한 모금 마시다가 이제 들었어요. 잘 지내고 있어요?`,
-    `하하 마침 잠깐 쉬고 있었거든요.`,
-    `참, 여기 알림이 좀 느려서 그런데 편하게 개인 연락처 추가할래요?`,
+    `안녕하세요, 아까는 좀 바빠서 이제 음성을 들었네요.`,
+    `평소에는 이 화면을 자주 보지 않는데 마침 들어와 있었어요.`,
+    `참, 여기 알림이 가끔 느려서 편하시면 개인 연락처로 이야기해요.`,
   ];
   const jaPool = [
-    `あ、ちょうどお水飲んでて今聞きました。元気にしてますか？`,
-    `ふふ、ちょうど仕事が終わってソファでのんびりしてたところ。`,
-    `そうだ、ここ通知が遅れがちだから、よかったら個人連絡先も追加しませんか？`,
+    `こんにちは、さっきは用事があって今ボイスを聞きました。`,
+    `普段ここはあまり開かないのですが、ちょうど見かけたところです。`,
+    `そういえば通知が遅れやすいので、よろしければ個人連絡先の方でも。`,
   ];
   const frPool = [
-    `Ah coucou, je buvais un verre d'eau et je viens d'écouter ton vocal — ça va ?`,
-    `Haha ça tombe bien, je viens de finir ma journée et je me pose un peu.`,
-    `Au fait, les notifications ici buggent parfois — tu veux ajouter mon contact privé ?`,
+    `Bonjour, j'étais occupée tout à l'heure et je viens d'écouter votre vocal.`,
+    `Je ne passe pas souvent ici, je viens juste de voir votre message.`,
+    `Au fait, les notifications ici ont parfois du retard — n'hésitez pas si vous préférez mon contact privé.`,
   ];
 
   const pool =
@@ -493,6 +635,41 @@ function langToSpeechLocale(lang: Lang): string {
   }
 }
 
+async function compressSelfieDataUrl(file: File, maxDim = 900): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Failed to read image'));
+    reader.onload = () => {
+      const rawUrl = typeof reader.result === 'string' ? reader.result : '';
+      const img = new Image();
+      img.onerror = () => resolve(rawUrl);
+      img.onload = () => {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        if (!w || !h) {
+          resolve(rawUrl);
+          return;
+        }
+        const scale = Math.min(1, maxDim / Math.max(w, h));
+        const targetW = Math.max(1, Math.round(w * scale));
+        const targetH = Math.max(1, Math.round(h * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(rawUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+        resolve(canvas.toDataURL('image/jpeg', 0.86));
+      };
+      img.src = rawUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export function ChatModal({
   lang,
   profile,
@@ -501,6 +678,12 @@ export function ChatModal({
   telegramAccount,
   isCertifiedMember = false,
   christmasMode = true,
+  verifiedRealName = '',
+  verifiedCity = '',
+  verificationStatus = 'unverified',
+  verificationPhotoUrl,
+  isIdentityVerified = false,
+  onCompleteChatIdentity,
   onOpenMembershipGate,
   onRequireTelegramLogin,
   onUnlockExclusiveTelegram,
@@ -517,6 +700,19 @@ export function ChatModal({
   const typing = replyActivity !== 'idle';
   const [shareToast, setShareToast] = useState<string | null>(null);
   const [santaBanner, setSantaBanner] = useState<string | null>(null);
+
+  // In-chat Name Remark + Real-Person Camera / Selfie Verification state
+  const [entryName, setEntryName] = useState(verifiedRealName);
+  const [entryCity, setEntryCity] = useState(verifiedCity);
+  const [entryCamState, setEntryCamState] = useState<'idle' | 'loading' | 'live' | 'captured' | 'denied'>('idle');
+  const [entryPreviewUrl, setEntryPreviewUrl] = useState('');
+  const [entryMethod, setEntryMethod] = useState<'camera' | 'upload'>('camera');
+  const [entryError, setEntryError] = useState('');
+  const [entrySubmitting, setEntrySubmitting] = useState(false);
+  const entryVideoRef = useRef<HTMLVideoElement | null>(null);
+  const entryCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const entryStreamRef = useRef<MediaStream | null>(null);
+  const entryNameInputRef = useRef<HTMLInputElement | null>(null);
 
   // Contact exchange gate & direct concierge Telegram application panel
   const [showLeaveForm, setShowLeaveForm] = useState(false);
@@ -536,6 +732,7 @@ export function ChatModal({
 
   // Voice Messaging & Companion Voice Dialogue State
   const [composerMode, setComposerMode] = useState<'text' | 'voice'>('text');
+  const [quickReplyCategory, setQuickReplyCategory] = useState<'all' | 'greeting' | 'booking'>('all');
   const [voiceReplyEnabled, setVoiceReplyEnabled] = useState<boolean>(true);
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSec, setRecordingSec] = useState(0);
@@ -563,10 +760,10 @@ export function ChatModal({
     maxRepliesPerSession: number;
   }>({
     autoReplyEnabled: true,
-    minDelaySec: 30,
-    maxDelaySec: 55,
-    maxRepliesPerMinute: 2,
-    maxRepliesPerSession: 8,
+    minDelaySec: 12,
+    maxDelaySec: 22,
+    maxRepliesPerMinute: 3,
+    maxRepliesPerSession: 12,
   });
   const recentAutoReplyTsRef = useRef<Record<string, number[]>>({});
   const pendingWaitOriginRef = useRef<Record<string, number>>({});
@@ -587,13 +784,13 @@ export function ChatModal({
         maxRepliesPerMinute?: number;
         maxRepliesPerSession?: number;
       };
-      const minD = Math.max(5, Math.min(600, Math.round(Number(d.minDelaySec) || 30)));
-      const maxD = Math.max(minD, Math.min(900, Math.round(Number(d.maxDelaySec) || 55)));
+      const minD = Math.max(5, Math.min(600, Math.round(Number(d.minDelaySec) || 12)));
+      const maxD = Math.max(minD, Math.min(900, Math.round(Number(d.maxDelaySec) || 22)));
       const next = {
         autoReplyEnabled: typeof d.autoReplyEnabled === 'boolean' ? d.autoReplyEnabled : true,
         minDelaySec: minD,
         maxDelaySec: maxD,
-        maxRepliesPerMinute: Math.max(1, Math.min(30, Math.round(Number(d.maxRepliesPerMinute) || 2))),
+        maxRepliesPerMinute: Math.max(1, Math.min(30, Math.round(Number(d.maxRepliesPerMinute) || 3))),
         maxRepliesPerSession: Math.max(0, Math.min(200, Math.round(Number(d.maxRepliesPerSession) || 0))),
       };
       autoReplySettingsRef.current = next;
@@ -614,13 +811,31 @@ export function ChatModal({
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const { sheetStyle, handleProps } = useBottomSheetDrag({ onDismiss: onClose });
+  const { viewportStyle } = useMobileViewportLock(Boolean(profile));
   const t = (k: string, vars?: Record<string, string | number>) =>
     translate(lang, k, vars);
+
+  const stopEntryCamera = () => {
+    if (entryStreamRef.current) {
+      entryStreamRef.current.getTracks().forEach((tr) => tr.stop());
+      entryStreamRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    setEntryName(verifiedRealName || '');
+    setEntryCity(verifiedCity || '');
+  }, [verifiedRealName, verifiedCity, profile?.id]);
 
   // Seed initial system-framed dual-conversation guide if no thread exists yet
   useEffect(() => {
     replySessionRef.current += 1;
     pendingWaitOriginRef.current = {};
+    stopEntryCamera();
+    setEntryCamState('idle');
+    setEntryPreviewUrl('');
+    setEntryError('');
+    setEntrySubmitting(false);
     if (!profile) return;
     if (!thread) {
       const topTags = profileTags(profile, lang).slice(0, 2).join(' · ');
@@ -660,11 +875,12 @@ export function ChatModal({
     cancelRecordingCleanup();
   }, [profile?.id]);
 
-  // Clean up audio, speechSynthesis, and MediaRecorder on unmount
+  // Clean up audio, speechSynthesis, inline entry camera, and MediaRecorder on unmount
   useEffect(() => {
     return () => {
       replySessionRef.current += 1;
       pendingWaitOriginRef.current = {};
+      stopEntryCamera();
       stopVoicePlayback();
       cancelRecordingCleanup();
       synthesizedVoiceUrlsRef.current.forEach((url) => {
@@ -739,11 +955,17 @@ export function ChatModal({
     };
   }, [profile?.id, messages.length]);
 
+  const hasCompletedIdentityCheck = Boolean(isIdentityVerified || isCertifiedMember);
+  const entryNeedsIdentity =
+    Boolean(onCompleteChatIdentity) && !hasCompletedIdentityCheck && userCount >= GATE_LIMIT;
+  const gateReached = !hasCompletedIdentityCheck && !telegramAccount && userCount >= GATE_LIMIT;
+  const remaining = Math.max(0, GATE_LIMIT - userCount);
+
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [messages.length, replyActivity, userCount]);
+  }, [messages.length, replyActivity, userCount, entryNeedsIdentity]);
 
   function stopVoicePlayback() {
     playbackSessionRef.current += 1;
@@ -800,8 +1022,104 @@ export function ChatModal({
 
   if (!profile) return null;
 
-  const gateReached = !isCertifiedMember && !telegramAccount && userCount >= GATE_LIMIT;
-  const remaining = Math.max(0, GATE_LIMIT - userCount);
+  const startEntryCamera = async () => {
+    setEntryError('');
+    setEntryCamState('loading');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setEntryCamState('denied');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: 640, height: 480, facingMode: 'user' },
+        audio: false,
+      });
+      entryStreamRef.current = stream;
+      if (entryVideoRef.current) {
+        entryVideoRef.current.srcObject = stream;
+      }
+      setEntryCamState('live');
+    } catch {
+      setEntryCamState('denied');
+    }
+  };
+
+  const submitEntryIdentity = async (photoDataUrl: string, method: 'camera' | 'upload') => {
+    const cleanName = entryName.trim();
+    if (!cleanName) {
+      setEntryError(
+        lang === 'zh'
+          ? '请先输入您的名字/称呼备注，再点击确认完成认证。'
+          : 'Please enter your name remark above first, then tap Confirm.'
+      );
+      entryNameInputRef.current?.focus();
+      return;
+    }
+    if (!onCompleteChatIdentity) return;
+    setEntryError('');
+    setEntrySubmitting(true);
+    try {
+      const res = await onCompleteChatIdentity({
+        realName: cleanName,
+        city: entryCity.trim() || undefined,
+        photoDataUrl,
+        method,
+      });
+      if (res?.ok !== false) {
+        stopEntryCamera();
+        setEntryCamState('idle');
+        setEntryPreviewUrl('');
+        setShareToast(
+          lang === 'zh'
+            ? '真人认证已完成！可以继续聊天，也可点上方「申请加飞机号」添加对方联系方式'
+            : 'Verification completed! You can keep chatting or tap Apply Telegram above to add contacts'
+        );
+        window.setTimeout(() => setShareToast(null), 5000);
+      }
+    } finally {
+      setEntrySubmitting(false);
+    }
+  };
+
+  const handleEntryCaptureOnce = () => {
+    const video = entryVideoRef.current;
+    const canvas = entryCanvasRef.current;
+    let photoDataUrl = '';
+    if (video && canvas) {
+      canvas.width = video.videoWidth || 640;
+      canvas.height = video.videoHeight || 480;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        try {
+          photoDataUrl = canvas.toDataURL('image/jpeg', 0.86);
+        } catch {
+          photoDataUrl = '';
+        }
+      }
+    }
+    stopEntryCamera();
+    if (photoDataUrl) {
+      setEntryPreviewUrl(photoDataUrl);
+      setEntryMethod('camera');
+      setEntryCamState('captured');
+      void submitEntryIdentity(photoDataUrl, 'camera');
+    }
+  };
+
+  const handleEntrySelfieUpload = async (file: File | null) => {
+    if (!file) return;
+    stopEntryCamera();
+    try {
+      const dataUrl = await compressSelfieDataUrl(file, 900);
+      setEntryPreviewUrl(dataUrl);
+      setEntryMethod('upload');
+      setEntryCamState('captured');
+      void submitEntryIdentity(dataUrl, 'upload');
+    } catch {
+      setEntryError(lang === 'zh' ? '读取自拍照片失败，请重新选择' : 'Failed to read selfie photo');
+    }
+  };
 
   const isVoicePausedForProfile = (pid: string): boolean => {
     const until = voiceQuotaPausedMapRef.current[pid] || 0;
@@ -819,6 +1137,10 @@ export function ChatModal({
     if (isVoicePausedForProfile(profile.id)) {
       return { voiceDisabled: true };
     }
+    const currentUserTurns = latestThreadStateRef.current.messages.filter(
+      (m) => m.sender === 'user'
+    ).length;
+    const familiarity: 'new' | 'warm' = currentUserTurns >= 3 ? 'warm' : 'new';
     const ctrl = new AbortController();
     const abortTimer = window.setTimeout(() => ctrl.abort(), 16_000);
     try {
@@ -837,6 +1159,7 @@ export function ChatModal({
           profileBio: profileAbout(profile, lang),
           mood: vocalMeta?.mood,
           mouthCue: vocalMeta?.mouthCue,
+          familiarity,
         }),
       });
       if (!res.ok) {
@@ -880,8 +1203,8 @@ export function ChatModal({
     waitStartedAt?: number
   ): Promise<boolean> => {
     const cfg = autoReplySettingsRef.current;
-    const minSec = Math.max(5, customDelayRangeSec?.min ?? cfg.minDelaySec ?? 30);
-    const maxSec = Math.max(minSec, customDelayRangeSec?.max ?? cfg.maxDelaySec ?? 55);
+    const minSec = Math.max(5, customDelayRangeSec?.min ?? cfg.minDelaySec ?? 12);
+    const maxSec = Math.max(minSec, customDelayRangeSec?.max ?? cfg.maxDelaySec ?? 22);
     const totalTargetMs =
       minSec * 1000 + Math.floor(Math.random() * Math.max(1000, (maxSec - minSec) * 1000 + 1));
 
@@ -954,6 +1277,7 @@ export function ChatModal({
 
   const playAudioUrlClip = (msgId: string, audioUrl: string, durationSec: number) => {
     const audio = new Audio(audioUrl);
+    audio.volume = 0.65;
     activeAudioRef.current = audio;
     audio.onended = () => {
       activeAudioRef.current = null;
@@ -1186,12 +1510,19 @@ export function ChatModal({
       }
     })();
 
+    const replyPaceOverride =
+      currentBotCount === 0
+        ? { min: 6, max: 8 }
+        : currentBotCount === 1
+          ? { min: 9, max: 11 }
+          : undefined;
+
     const ok = await waitHumanReplyPace(
       shouldSpeakVoice ? 'recording' : 'typing',
       Math.max(20, latestUserPrompt.length + 14),
       sessionId,
       prepareTask,
-      undefined,
+      replyPaceOverride,
       rateDelayStartAt
     );
     delete pendingWaitOriginRef.current[profile.id];
@@ -1287,7 +1618,7 @@ export function ChatModal({
     audioBase64?: string,
     audioMimeType?: string
   ) => {
-    if (gateReached || typing) return;
+    if (entryNeedsIdentity || gateReached || typing) return;
     const clampedSec = Math.max(1, Math.min(60, Math.round(durationSec)));
     const userMsgId = `u-voice-${Date.now()}`;
     const userVoice: VoiceMessageData = {
@@ -1327,12 +1658,12 @@ export function ChatModal({
   };
 
   const handleTriggerCompanionVoice = () => {
-    if (typing || botVoiceCount >= MAX_COMPANION_VOICE_REPLIES) return;
+    if (entryNeedsIdentity || typing || botVoiceCount >= MAX_COMPANION_VOICE_REPLIES) return;
     void deliverCompanionVoiceReply(messages, userCount, true, { forceVoice: true });
   };
 
   const startVoiceRecording = async () => {
-    if (gateReached || typing || isRecording) return;
+    if (entryNeedsIdentity || gateReached || typing || isRecording) return;
     stopVoicePlayback();
     setIsRecording(true);
     setRecordingSec(1);
@@ -1452,7 +1783,7 @@ export function ChatModal({
 
   const sendText = async (rawText: string) => {
     const cleaned = rawText.trim();
-    if (!cleaned || gateReached || typing) return;
+    if (!cleaned || entryNeedsIdentity || gateReached || typing) return;
 
     const sessionId = ++replySessionRef.current;
     const userMsg: ChatMessage = {
@@ -1528,8 +1859,8 @@ export function ChatModal({
           const inviteLang = detectReplyLang(cleaned, lang);
           replyText =
             inviteLang === 'zh'
-              ? `${replyText} 对了，这里通知老延迟，方便的话加我一下私人联系方式聊吧。`
-              : `${replyText} By the way, notifications here lag a bit — want to add my private contact?`;
+              ? `${replyText} 要是聊得来，认证完也可以申请加个联系方式。`
+              : `${replyText} If we click, feel free to exchange contact info once verified.`;
         }
       }
 
@@ -1545,13 +1876,19 @@ export function ChatModal({
       pendingWaitOriginRef.current[profile.id] = rateAdjustedOrigin;
     }
     const waitStartedAt = Math.max(pendingWaitOriginRef.current[profile.id], rateAdjustedOrigin);
+    const replyPaceOverride =
+      currentBotCount === 0
+        ? { min: 6, max: 8 }
+        : currentBotCount === 1
+          ? { min: 9, max: 11 }
+          : undefined;
 
     const ok = await waitHumanReplyPace(
       shouldReplyWithVoice ? 'recording' : 'typing',
       Math.max(20, cleaned.length + 14),
       sessionId,
       prepareTask,
-      undefined,
+      replyPaceOverride,
       waitStartedAt
     );
     delete pendingWaitOriginRef.current[profile.id];
@@ -1604,7 +1941,7 @@ export function ChatModal({
 
   // Send in-chat interactive invite card for KTV Singing, Cinema Movie, or Profile/Room Share
   const sendActivityInvite = async (kind: 'ktv' | 'cinema' | 'share') => {
-    if (typing) return;
+    if (entryNeedsIdentity || typing) return;
 
     const shareUrl =
       typeof window !== 'undefined'
@@ -1741,7 +2078,7 @@ export function ChatModal({
   };
 
   const sendOrderShare = async (card: SharedOrderCardData) => {
-    if (typing) return;
+    if (entryNeedsIdentity || typing) return;
 
     const cardWithStatus: SharedOrderCardData = {
       ...card,
@@ -1978,18 +2315,19 @@ export function ChatModal({
     <>
       {/* FULL-SCREEN WHATSAPP-INSPIRED EMERALD CHAT VIEW */}
       <div
+        style={viewportStyle}
         className="fixed inset-0 z-50 flex flex-col bg-[#EFEAE2]"
         onClick={onClose}
       >
         <div
           onClick={(e) => e.stopPropagation()}
           style={sheetStyle}
-          className="w-full h-[100dvh] bg-[#EFEAE2] overflow-hidden flex flex-col animate-modal-in relative"
+          className="w-full max-w-full h-full bg-[#EFEAE2] overflow-hidden flex flex-col animate-modal-in relative"
         >
           {/* Compact WhatsApp-Inspired Deep Emerald Header */}
           <div
             {...handleProps}
-            className="bg-[#075E54] text-white px-3 sm:px-5 py-2.5 border-b border-[#064E46] shrink-0 cursor-grab active:cursor-grabbing select-none shadow-[0_1px_6px_rgba(7,94,84,0.22)]"
+            className="bg-[#075E54] text-white px-3 sm:px-5 py-2.5 border-b border-[#064E46] shrink-0 select-none shadow-[0_1px_6px_rgba(7,94,84,0.22)]"
           >
             <div className="max-w-[880px] mx-auto flex items-center gap-2 sm:gap-3">
               {/* Refined compact native-style back button */}
@@ -2130,6 +2468,13 @@ export function ChatModal({
                   <Lock className="w-3 h-3 shrink-0" />
                   <span>{t('chat.exclusiveTag')}</span>
                 </span>
+
+                {!entryNeedsIdentity && verifiedRealName && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#E7F8F0] border border-[#B7E6D0] text-[11px] font-semibold text-[#065F46] whitespace-nowrap max-w-[140px] truncate">
+                    <UserCheck className="w-3 h-3 shrink-0 text-[#059669]" />
+                    <span className="truncate">{verifiedRealName}</span>
+                  </span>
+                )}
               </div>
 
               <button
@@ -2293,7 +2638,7 @@ export function ChatModal({
           {/* WhatsApp-Style Warm Neutral Message Canvas */}
           <div
             ref={scrollRef}
-            className="flex-1 min-h-0 overflow-y-auto px-3.5 sm:px-6 py-4 bg-[radial-gradient(circle_at_top,#F4EFE6_0%,#EAE4D9_100%)]"
+            className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain px-3.5 sm:px-6 py-4 bg-[radial-gradient(circle_at_top,#F4EFE6_0%,#EAE4D9_100%)]"
           >
             <div className="max-w-[840px] mx-auto flex flex-col gap-3">
             {messages.map((m) => {
@@ -2834,6 +3179,193 @@ export function ChatModal({
               );
             })}
 
+            {entryNeedsIdentity && (
+              <div className="w-full max-w-[520px] mx-auto mt-1 rounded-2xl bg-white border border-[#B7E6D0] shadow-md overflow-hidden animate-modal-in">
+                <div className="px-4 py-3 bg-gradient-to-r from-[#075E54] to-[#008069] text-white flex items-center gap-2.5">
+                  <span className="w-8 h-8 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
+                    <ShieldCheck className="w-4.5 h-4.5 text-[#A7F3D0]" />
+                  </span>
+                  <div className="min-w-0">
+                    <h4 className="text-[14px] font-semibold leading-tight">
+                      {lang === 'zh'
+                        ? `已聊 ${GATE_LIMIT} 条消息 · 请备注名字并完成真人认证`
+                        : `${GATE_LIMIT} Messages Reached · Name & Real-Person Check`}
+                    </h4>
+                    <p className="text-[11px] text-[#D1FAE5] truncate">
+                      {lang === 'zh'
+                        ? `完成名字备注 + 摄像头拍照或自拍后，即可继续与 ${profile.firstName} 聊天并添加联系方式`
+                        : `Add your name + verify by camera or selfie to keep chatting & add contacts`}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="p-4 space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11.5px] font-semibold text-[#3B4A54] mb-1">
+                        {lang === 'zh' ? '我的名字 / 称呼备注 *' : 'Your Name Remark *'}
+                      </label>
+                      <input
+                        ref={entryNameInputRef}
+                        type="text"
+                        value={entryName}
+                        onChange={(e) => {
+                          setEntryName(e.target.value);
+                          if (entryError) setEntryError('');
+                        }}
+                        placeholder={lang === 'zh' ? '例如 Alex / 陈先生' : 'e.g. Alex Chen'}
+                        className={`w-full h-10 px-3 rounded-xl border bg-[#F7FAF8] text-[13.5px] text-[#111B21] focus:outline-none focus:bg-white ${
+                          entryError
+                            ? 'border-[#DC2626] focus:border-[#DC2626]'
+                            : 'border-[#CFE4D9] focus:border-[#008069]'
+                        }`}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11.5px] font-semibold text-[#3B4A54] mb-1">
+                        {lang === 'zh' ? '所在城市（选填）' : 'Your City (Optional)'}
+                      </label>
+                      <input
+                        type="text"
+                        value={entryCity}
+                        onChange={(e) => setEntryCity(e.target.value)}
+                        placeholder={lang === 'zh' ? '例如 纽约 / 洛杉矶' : 'e.g. New York'}
+                        className="w-full h-10 px-3 rounded-xl border border-[#CFE4D9] bg-[#F7FAF8] text-[13.5px] text-[#111B21] focus:outline-none focus:border-[#008069] focus:bg-white"
+                      />
+                    </div>
+                  </div>
+
+                  {entryError && (
+                    <p className="text-[12px] font-medium text-[#DC2626]">{entryError}</p>
+                  )}
+
+                  {(entryCamState === 'live' ||
+                    entryCamState === 'loading' ||
+                    entryCamState === 'captured' ||
+                    entryCamState === 'denied') && (
+                    <div className="relative aspect-[4/3] max-h-[240px] w-full rounded-xl overflow-hidden bg-[#171614] flex items-center justify-center">
+                      <video
+                        ref={entryVideoRef}
+                        autoPlay
+                        playsInline
+                        muted
+                        className={`w-full h-full object-cover ${
+                          entryCamState === 'live' ? 'block' : 'hidden'
+                        }`}
+                      />
+                      <canvas ref={entryCanvasRef} className="hidden" />
+                      {entryCamState === 'captured' && entryPreviewUrl && (
+                        <img
+                          src={entryPreviewUrl}
+                          alt="Selfie preview"
+                          className="w-full h-full object-cover"
+                        />
+                      )}
+                      {entryCamState === 'loading' && (
+                        <p className="text-[12.5px] text-white/80">
+                          {lang === 'zh' ? '正在开启前置摄像头…' : 'Opening front camera…'}
+                        </p>
+                      )}
+                      {entryCamState === 'denied' && (
+                        <p className="px-4 text-center text-[12px] text-white/85 leading-relaxed">
+                          {lang === 'zh'
+                            ? '当前浏览器未授权摄像头，请点击下方「上传本人自拍照片」完成真人认证。'
+                            : 'Camera permission unavailable — tap Upload Selfie Photo below.'}
+                        </p>
+                      )}
+                      {entryCamState === 'captured' && entrySubmitting && (
+                        <div className="absolute inset-0 bg-black/50 flex flex-col items-center justify-center gap-2 text-white">
+                          <Loader2 className="w-6 h-6 animate-spin" />
+                          <span className="text-[12.5px] font-semibold">
+                            {lang === 'zh' ? '正在同步认证资料…' : 'Syncing verification…'}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {entryCamState === 'live' ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={entrySubmitting}
+                          onClick={handleEntryCaptureOnce}
+                          className="flex-1 h-10 px-4 rounded-xl bg-[#008069] hover:bg-[#075E54] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <Camera className="w-4 h-4" />
+                          <span>{lang === 'zh' ? '拍照并完成认证' : 'Capture & Verify'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            stopEntryCamera();
+                            setEntryCamState('idle');
+                          }}
+                          className="h-10 px-3 rounded-xl border border-[#DCE5E0] text-[12.5px] font-medium text-[#54656F] cursor-pointer"
+                        >
+                          {lang === 'zh' ? '取消' : 'Cancel'}
+                        </button>
+                      </>
+                    ) : entryCamState === 'captured' && entryPreviewUrl ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={entrySubmitting}
+                          onClick={() => void submitEntryIdentity(entryPreviewUrl, entryMethod)}
+                          className="flex-1 h-10 px-4 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          {entrySubmitting ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="w-4 h-4" />
+                          )}
+                          <span>{lang === 'zh' ? '确认认证并继续聊天' : 'Confirm & Continue Chat'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={entrySubmitting}
+                          onClick={() => {
+                            setEntryPreviewUrl('');
+                            setEntryCamState('idle');
+                          }}
+                          className="h-10 px-3 rounded-xl border border-[#DCE5E0] text-[12.5px] font-medium text-[#54656F] cursor-pointer"
+                        >
+                          {lang === 'zh' ? '重拍' : 'Retake'}
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          disabled={entrySubmitting}
+                          onClick={() => void startEntryCamera()}
+                          className="flex-1 h-10 px-3.5 rounded-xl bg-[#171614] hover:bg-[#2E2C28] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
+                        >
+                          <Camera className="w-4 h-4 text-[#E5D4B3]" />
+                          <span>{lang === 'zh' ? '摄像头认证真人' : 'Camera Verify'}</span>
+                        </button>
+                        <label className="flex-1 h-10 px-3.5 rounded-xl bg-[#008069] hover:bg-[#075E54] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap">
+                          <ImagePlus className="w-4 h-4" />
+                          <span>{lang === 'zh' ? '上传自己自拍' : 'Upload Selfie'}</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0] ?? null;
+                              e.target.value = '';
+                              void handleEntrySelfieUpload(f);
+                            }}
+                          />
+                        </label>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
             {replyActivity === 'recording' && (
               <div className="self-start px-3.5 py-2.5 rounded-2xl rounded-tl-xs bg-white border border-[#E5E9E7] shadow-[0_1px_1.5px_rgba(11,20,26,0.07)] inline-flex items-center gap-2 text-[12px] text-[#075E54] font-medium">
                 <Mic className="w-3.5 h-3.5 text-[#00A884] animate-pulse shrink-0" />
@@ -2860,8 +3392,8 @@ export function ChatModal({
             </div>
           </div>
 
-          {/* Exclusive Telegram Contact Exchange Gate after 5 messages */}
-          {gateReached && (
+          {/* Exclusive Telegram Contact Exchange Gate after 4 messages */}
+          {!entryNeedsIdentity && gateReached && (
             <div className="mx-3.5 my-2.5 p-3.5 rounded-xl bg-[#F4FAF7] border border-[#BFE6D3] shrink-0">
               <div className="flex items-center gap-2">
                 <TelegramLogo size="xs" />
@@ -3261,10 +3793,116 @@ export function ChatModal({
             </div>
           </div>
 
+          {/* Quick-Reply Suggestion Pill Bar for Polite Greetings & Booking Inquiries */}
+          {!entryNeedsIdentity && !gateReached && !isRecording && (
+            <div className="px-3 sm:px-5 py-2 border-t border-[#E6ECE8] bg-[#F4F8F6] shrink-0">
+              <div className="max-w-[840px] mx-auto flex items-center gap-2">
+                <div className="flex items-center rounded-full bg-white border border-[#DCE5E0] p-0.5 shrink-0">
+                  {(
+                    [
+                      {
+                        id: 'all',
+                        label: pickLang(lang, {
+                          en: 'All',
+                          zh: '全部',
+                          ko: '전체',
+                          ja: 'すべて',
+                          fr: 'Tout',
+                        }),
+                      },
+                      {
+                        id: 'greeting',
+                        label: pickLang(lang, {
+                          en: 'Greet',
+                          zh: '问候',
+                          ko: '인사',
+                          ja: '挨拶',
+                          fr: 'Saluer',
+                        }),
+                      },
+                      {
+                        id: 'booking',
+                        label: pickLang(lang, {
+                          en: 'Book',
+                          zh: '预约',
+                          ko: '예약',
+                          ja: '予約',
+                          fr: 'Réserver',
+                        }),
+                      },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setQuickReplyCategory(tab.id)}
+                      className={`h-6.5 px-2.5 rounded-full text-[11.5px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        quickReplyCategory === tab.id
+                          ? christmasMode
+                            ? 'bg-[#8C1D24] text-white'
+                            : 'bg-[#008069] text-white'
+                          : 'text-[#54656F] hover:text-[#1F2C33]'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div
+                  aria-label={pickLang(lang, {
+                    en: 'Quick polite reply suggestions',
+                    zh: '礼貌快捷回复短语',
+                    ko: '빠른 정중한 답장 추천',
+                    ja: '定型挨拶・予約メッセージ',
+                    fr: 'Suggestions de réponses polies',
+                  })}
+                  className="flex-1 flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                >
+                  {getQuickReplySuggestions(profile, lang)
+                    .filter(
+                      (item) =>
+                        quickReplyCategory === 'all' || item.category === quickReplyCategory
+                    )
+                    .map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        disabled={typing}
+                        title={item.text}
+                        onClick={() => {
+                          if (composerMode !== 'text') setComposerMode('text');
+                          void sendText(item.text);
+                        }}
+                        className={`h-8 px-3.5 rounded-full border text-[12.5px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 cursor-pointer ${
+                          item.category === 'booking'
+                            ? christmasMode
+                              ? 'bg-[#FDF4F4] border-[#E8C5C7] hover:border-[#9E2A2B] text-[#7F1D22]'
+                              : 'bg-[#EDF9F3] border-[#BDE5D2] hover:border-[#00A884] hover:bg-[#E1F6EC] text-[#075E54]'
+                            : 'bg-white border-[#D6E0DB] hover:border-[#00A884] hover:bg-[#EFFBF5] text-[#1F2C33]'
+                        }`}
+                      >
+                        {item.category === 'booking' ? (
+                          <Calendar
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              christmasMode ? 'text-[#9E2A2B]' : 'text-[#008069]'
+                            }`}
+                          />
+                        ) : (
+                          <Sparkles className="w-3.5 h-3.5 shrink-0 text-[#8A7452]" />
+                        )}
+                        <span>{item.label}</span>
+                      </button>
+                    ))}
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* WhatsApp-Inspired Clean Composer Bar (Text + Voice Bar Recorder) */}
           <div className="px-3 sm:px-5 py-2.5 border-t border-[#DDE3E7] bg-[#F0F2F5] shrink-0">
             <div className="max-w-[840px] mx-auto">
-              {!gateReached && !telegramAccount && !isCertifiedMember && userCount > 0 && remaining > 0 && (
+              {!entryNeedsIdentity && !gateReached && !hasCompletedIdentityCheck && !telegramAccount && userCount > 0 && remaining > 0 && (
                 <p className="mb-1.5 px-1 text-[11px] text-[#667781] tabular-nums">
                   {t('chat.remaining', { n: remaining })}
                 </p>
@@ -3273,7 +3911,7 @@ export function ChatModal({
                 {/* Circular Voice / Keyboard Mode Toggle */}
                 <button
                   type="button"
-                  disabled={gateReached || typing}
+                  disabled={entryNeedsIdentity || gateReached || typing}
                   onClick={() => {
                     if (isRecording) stopVoiceRecording(false);
                     setComposerMode((m) => (m === 'text' ? 'voice' : 'text'));
@@ -3313,15 +3951,21 @@ export function ChatModal({
                   <form onSubmit={handleSubmit} className="flex-1 flex items-center gap-2">
                     <input
                       type="text"
-                      disabled={gateReached}
+                      disabled={entryNeedsIdentity || gateReached}
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
-                      placeholder={t('chat.inputPh')}
+                      placeholder={
+                        entryNeedsIdentity
+                          ? lang === 'zh'
+                            ? '请先完成上方名字备注与真人认证，即可继续聊天并添加联系方式…'
+                            : 'Complete name & selfie check above to continue chatting & add contacts…'
+                          : t('chat.inputPh')
+                      }
                       className="flex-1 h-10 px-4 rounded-full border border-[#D6DDE1] bg-white text-[14px] text-[#111B21] placeholder:text-[#8696A0] focus:outline-none focus:border-[#00A884] disabled:opacity-50"
                     />
                     <button
                       type="submit"
-                      disabled={gateReached || typing || !input.trim()}
+                      disabled={entryNeedsIdentity || gateReached || typing || !input.trim()}
                       aria-label={t('chat.send')}
                       className="w-10 h-10 sm:w-auto sm:px-4 rounded-full bg-[#00A884] hover:bg-[#008F72] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0 shadow-2xs"
                     >
@@ -3367,7 +4011,7 @@ export function ChatModal({
                 ) : (
                   <button
                     type="button"
-                    disabled={gateReached || typing}
+                    disabled={entryNeedsIdentity || gateReached || typing}
                     onClick={() => void startVoiceRecording()}
                     className="flex-1 h-10 px-4 rounded-full bg-white hover:bg-[#E7F8F0] border border-[#CFE4D9] text-[#075E54] text-[13px] font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-45 cursor-pointer"
                   >

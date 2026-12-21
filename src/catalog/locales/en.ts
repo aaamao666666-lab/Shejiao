@@ -96,7 +96,7 @@ export const en: Record<string, string> = {
   'chat.interestsBtn': 'Interests',
   'chat.inputPh': 'Write a message or tap mic for voice...',
   'chat.send': 'Send',
-  'chat.remaining': '{n} free turns left before verification',
+  'chat.remaining': '{n} free messages left before quick verification',
   'chat.shareCardFlight': 'Flight Itinerary',
   'chat.shareCardHotel': 'Hotel Stay',
   'chat.shareCardDining': 'Dining Table',

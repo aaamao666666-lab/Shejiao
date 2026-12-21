@@ -14,6 +14,7 @@ import { translate, type Lang } from '../catalog/i18n';
 import type { VerificationStatus } from '../types';
 import { UrbanCompanionLogo } from './BrandLogos';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';
+import { useMobileViewportLock } from '../hooks/useMobileViewportLock';
 
 export interface VerifyIdentityPayload {
   photoDataUrl?: string;
@@ -88,14 +89,19 @@ export function VerifyModal({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const doneTimerRef = useRef<number | null>(null);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
 
   const [camState, setCamState] = useState<CamState>('loading');
+  const [camAttempt, setCamAttempt] = useState(0);
   const [realName, setRealName] = useState(defaultName);
   const [city, setCity] = useState(defaultCity);
   const [capturedPreviewUrl, setCapturedPreviewUrl] = useState<string>('');
+  const [capturedMethod, setCapturedMethod] = useState<'camera' | 'upload'>('camera');
+  const [nameError, setNameError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const { sheetStyle, handleProps } = useBottomSheetDrag({ onDismiss: onCancel });
+  const { viewportStyle } = useMobileViewportLock(open);
 
   const t = (k: string) => translate(lang, k);
   const isZh = lang === 'zh';
@@ -112,6 +118,8 @@ export function VerifyModal({
       setRealName(defaultName || '');
       setCity(defaultCity || '');
       setCapturedPreviewUrl('');
+      setCapturedMethod('camera');
+      setNameError('');
       setSubmitting(false);
     }
   }, [open, defaultName, defaultCity]);
@@ -161,7 +169,7 @@ export function VerifyModal({
         doneTimerRef.current = null;
       }
     };
-  }, [open]);
+  }, [open, camAttempt]);
 
   if (!open) return null;
 
@@ -174,7 +182,29 @@ export function VerifyModal({
     }
   };
 
-  // Single-capture verification: captures real photo snapshot -> uploads to backend -> valid 1 hr
+  const validateAndSubmitCaptured = (photoDataUrl: string, method: 'camera' | 'upload') => {
+    const trimmedName = realName.trim();
+    if (!trimmedName) {
+      setNameError(
+        isZh
+          ? '请先备注您的名字/称呼，再点击下方按钮完成认证。'
+          : 'Please enter your name remark first, then tap Confirm below.'
+      );
+      nameInputRef.current?.focus();
+      return;
+    }
+    setNameError('');
+    doneTimerRef.current = window.setTimeout(() => {
+      void finishVerification({
+        photoDataUrl: photoDataUrl || undefined,
+        realName: trimmedName,
+        city: city.trim() || undefined,
+        method,
+      });
+    }, 450);
+  };
+
+  // Single-capture verification: captures real photo snapshot -> uploads to backend
   const handleCaptureOnce = () => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
@@ -194,15 +224,11 @@ export function VerifyModal({
     }
     stopCamera();
     if (photoDataUrl) setCapturedPreviewUrl(photoDataUrl);
+    setCapturedMethod('camera');
     setCamState('captured');
-    doneTimerRef.current = window.setTimeout(() => {
-      void finishVerification({
-        photoDataUrl: photoDataUrl || undefined,
-        realName: realName.trim() || undefined,
-        city: city.trim() || undefined,
-        method: 'camera',
-      });
-    }, 650);
+    if (photoDataUrl) {
+      validateAndSubmitCaptured(photoDataUrl, 'camera');
+    }
   };
 
   const handleUploadPhoto = async (file: File | null) => {
@@ -211,31 +237,22 @@ export function VerifyModal({
     try {
       const dataUrl = await compressVerificationImage(file, 900);
       setCapturedPreviewUrl(dataUrl);
+      setCapturedMethod('upload');
       setCamState('captured');
-      doneTimerRef.current = window.setTimeout(() => {
-        void finishVerification({
-          photoDataUrl: dataUrl,
-          realName: realName.trim() || undefined,
-          city: city.trim() || undefined,
-          method: 'upload',
-        });
-      }, 650);
+      validateAndSubmitCaptured(dataUrl, 'upload');
     } catch {
       // ignore read failure
     }
   };
 
-  const handleFallbackContinue = () => {
-    stopCamera();
-    void finishVerification({
-      realName: realName.trim() || undefined,
-      city: city.trim() || undefined,
-      method: 'confirm',
-    });
+  const handleConfirmCapturedWithName = () => {
+    if (!capturedPreviewUrl) return;
+    validateAndSubmitCaptured(capturedPreviewUrl, capturedMethod);
   };
 
   return (
     <div
+      style={viewportStyle}
       className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-[#171614]/55 backdrop-blur-xs"
       onClick={onCancel}
     >
@@ -244,15 +261,12 @@ export function VerifyModal({
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-[400px] bg-[#F8F7F4] rounded-2xl border border-[#E6E1D8] shadow-2xl overflow-hidden animate-modal-in max-h-[92dvh] flex flex-col"
       >
-        {/* Top Swipe-Down Handle + Compact Editorial Header */}
+        {/* Top Compact Editorial Header */}
         <div
           {...handleProps}
-          className="bg-[#171614] text-white cursor-grab active:cursor-grabbing select-none shrink-0"
+          className="bg-[#171614] text-white select-none shrink-0"
         >
-          <div className="pt-2 flex justify-center">
-            <span className="w-9 h-1 rounded-full bg-white/30" />
-          </div>
-          <div className="px-5 pt-2 pb-3.5 flex items-center justify-between gap-3">
+          <div className="px-5 py-3.5 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <UrbanCompanionLogo size="sm" />
               <div className="min-w-0">
@@ -262,19 +276,15 @@ export function VerifyModal({
                       ? `添加 ${targetName} 好友飞机认证`
                       : `Verify to Add ${targetName}`
                     : isZh
-                      ? '个人信息与真人身份认证'
+                      ? '实名备注与真人身份认证'
                       : t('verify.title')}
                 </h3>
                 <p className="text-[11px] text-[#C5AE87] inline-flex items-center gap-1 truncate">
                   <Clock className="w-3 h-3 shrink-0" />
                   <span>
-                    {targetName
-                      ? isZh
-                        ? '拍照 1 次并核对资料 · 同步后台认证中心'
-                        : '1 photo + profile check · synced to Admin'
-                      : isZh
-                        ? '提交照片与基础资料 · 实时同步审核'
-                        : 'Submit selfie & profile · live review sync'}
+                    {isZh
+                      ? '备注称呼 + 摄像头拍照或上传自拍 · 同步后台'
+                      : 'Name remark + camera or selfie upload · synced'}
                   </span>
                 </p>
               </div>
@@ -291,7 +301,7 @@ export function VerifyModal({
         </div>
 
         {/* Body */}
-        <div className="p-5 bg-white space-y-3.5 overflow-y-auto">
+        <div className="p-5 bg-white space-y-3.5 overflow-y-auto overscroll-y-contain">
           {/* Existing verification status banner synced from backend */}
           {verificationStatus === 'approved' && (
             <div className="p-2.5 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] flex items-center gap-2.5 text-[12px] text-[#065F46]">
@@ -349,19 +359,27 @@ export function VerifyModal({
           <div className="grid grid-cols-2 gap-2">
             <div>
               <label className="block text-[11px] font-medium text-[#5C564E] mb-1">
-                {isZh ? '个人称呼 / 姓名' : 'Name / Nickname'}
+                {isZh ? '我的名字 / 称呼备注 *' : 'Your Name Remark *'}
               </label>
               <input
+                ref={nameInputRef}
                 type="text"
                 value={realName}
-                onChange={(e) => setRealName(e.target.value)}
-                placeholder={isZh ? '例如 Alex Chen' : 'Your name'}
-                className="w-full h-9 px-3 rounded-lg border border-[#E6E1D8] bg-[#F8F7F4] text-[12.5px] text-[#171614] focus:outline-none focus:border-[#171614] focus:bg-white"
+                onChange={(e) => {
+                  setRealName(e.target.value);
+                  if (nameError) setNameError('');
+                }}
+                placeholder={isZh ? '例如 Alex / 陈先生' : 'Your name'}
+                className={`w-full h-9 px-3 rounded-lg border bg-[#F8F7F4] text-[12.5px] text-[#171614] focus:outline-none focus:bg-white ${
+                  nameError
+                    ? 'border-[#DC2626] focus:border-[#DC2626]'
+                    : 'border-[#E6E1D8] focus:border-[#171614]'
+                }`}
               />
             </div>
             <div>
               <label className="block text-[11px] font-medium text-[#5C564E] mb-1">
-                {isZh ? '所在城市' : 'Current City'}
+                {isZh ? '所在城市（选填）' : 'City (Optional)'}
               </label>
               <input
                 type="text"
@@ -372,6 +390,10 @@ export function VerifyModal({
               />
             </div>
           </div>
+
+          {nameError && (
+            <p className="text-[11.5px] font-medium text-[#DC2626] leading-snug">{nameError}</p>
+          )}
 
           {/* Camera viewport */}
           <div className="relative aspect-[4/3] rounded-xl overflow-hidden bg-[#171614] flex items-center justify-center">
@@ -398,12 +420,12 @@ export function VerifyModal({
               />
             )}
             {camState === 'loading' && (
-              <p className="text-[12.5px] text-white/70">
-                {isZh ? '正在开启前置摄像头…' : 'Initializing camera…'}
+              <p className="text-[12.5px] text-white/75 px-4 text-center">
+                {isZh ? '正在开启前置摄像头… 也可直接点下方上传自拍' : 'Opening camera… or upload a selfie below'}
               </p>
             )}
             {camState === 'captured' && (
-              <div className="absolute inset-0 bg-[#171614]/55 flex flex-col items-center justify-center gap-2 text-white">
+              <div className="absolute inset-0 bg-[#171614]/50 flex flex-col items-center justify-center gap-2 text-white px-4 text-center">
                 <span className="w-11 h-11 rounded-full bg-[#10B981] flex items-center justify-center shadow-lg">
                   {submitting ? (
                     <Loader2 className="w-6 h-6 text-white animate-spin" />
@@ -412,28 +434,45 @@ export function VerifyModal({
                   )}
                 </span>
                 <p className="text-[13.5px] font-semibold">
-                  {isZh ? '照片已采集 · 正在同步认证后台' : 'Captured · Syncing to Review Desk'}
+                  {realName.trim()
+                    ? isZh
+                      ? '照片已采集 · 正在同步认证后台'
+                      : 'Captured · Syncing to Review Desk'
+                    : isZh
+                      ? '自拍已采集 · 请先在上方填写您的称呼备注'
+                      : 'Photo ready · Enter your name remark above'}
                 </p>
               </div>
             )}
             {camState === 'denied' && (
-              <div className="p-5 text-center text-white/80 space-y-2.5">
+              <div className="p-5 text-center text-white/85 space-y-2.5">
                 <ShieldCheck className="w-7 h-7 mx-auto text-[#C5AE87]" />
                 <p className="text-[12px] leading-relaxed">{t('verify.denied')}</p>
-                <label className="inline-flex items-center gap-1.5 h-8.5 px-3.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-[12px] font-semibold cursor-pointer">
-                  <ImagePlus className="w-3.5 h-3.5 text-[#E5D4B3]" />
-                  <span>{isZh ? '上传本人自拍照片' : 'Upload Selfie Photo'}</span>
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0] ?? null;
-                      e.target.value = '';
-                      void handleUploadPhoto(f);
-                    }}
-                  />
-                </label>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[12px] font-semibold cursor-pointer">
+                    <ImagePlus className="w-3.5 h-3.5" />
+                    <span>{isZh ? '上传本人自拍照片' : 'Upload Selfie Photo'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="user"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0] ?? null;
+                        e.target.value = '';
+                        void handleUploadPhoto(f);
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setCamAttempt((n) => n + 1)}
+                    className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-white/15 hover:bg-white/25 text-white text-[12px] font-medium cursor-pointer"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>{isZh ? '重试摄像头' : 'Retry Camera'}</span>
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -458,16 +497,17 @@ export function VerifyModal({
                   className="flex-1 h-10 px-4 rounded-xl bg-[#171614] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-2 hover:bg-[#2E2C28] transition-colors cursor-pointer disabled:opacity-50"
                 >
                   <Camera className="w-4 h-4" />
-                  <span>{isZh ? '拍一张照片完成认证' : 'Take 1 Photo & Verify'}</span>
+                  <span>{isZh ? '摄像头拍照认证' : 'Take Selfie & Verify'}</span>
                 </button>
                 <label
-                  title={isZh ? '从相册上传认证照' : 'Upload photo'}
-                  className="h-10 px-3 rounded-xl border border-[#E6E1D8] bg-[#F8F7F4] hover:border-[#171614] text-[#171614] text-[12px] font-semibold inline-flex items-center justify-center cursor-pointer"
+                  title={isZh ? '上传本人自拍照片' : 'Upload selfie'}
+                  className="h-10 px-3 rounded-xl border border-[#E6E1D8] bg-[#F8F7F4] hover:border-[#171614] text-[#171614] text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
                   <ImagePlus className="w-4 h-4 text-[#8A7452]" />
+                  <span>{isZh ? '上传自拍' : 'Upload'}</span>
                   <input
                     type="file"
-                    accept="image/png,image/jpeg,image/webp"
+                    accept="image/*"
                     className="hidden"
                     onChange={(e) => {
                       const f = e.target.files?.[0] ?? null;
@@ -479,28 +519,39 @@ export function VerifyModal({
               </>
             )}
 
-            {camState === 'denied' && (
+            {(camState === 'loading' || camState === 'denied') && (
+              <label className="flex-1 h-10 px-4 rounded-xl bg-[#171614] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-2 hover:bg-[#2E2C28] transition-colors cursor-pointer">
+                <ImagePlus className="w-4 h-4 text-[#E5D4B3]" />
+                <span>{isZh ? '上传本人自拍完成认证' : 'Upload Selfie & Verify'}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0] ?? null;
+                    e.target.value = '';
+                    void handleUploadPhoto(f);
+                  }}
+                />
+              </label>
+            )}
+
+            {camState === 'captured' && capturedPreviewUrl && !submitting && (
               <button
                 type="button"
-                disabled={submitting}
-                onClick={handleFallbackContinue}
-                className="flex-1 h-10 px-4 rounded-xl bg-[#171614] text-white text-[13px] font-semibold hover:bg-[#2E2C28] transition-colors cursor-pointer disabled:opacity-50"
+                onClick={handleConfirmCapturedWithName}
+                className="flex-1 h-10 px-4 rounded-xl bg-[#059669] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-[#047857] transition-colors cursor-pointer"
               >
-                {targetName
-                  ? isZh
-                    ? '确认身份并添加好友飞机'
-                    : 'Confirm & Add Telegram'
-                  : isZh
-                    ? '提交个人信息认证'
-                    : 'Submit Verification'}
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{isZh ? '确认名字并提交认证' : 'Confirm Name & Submit'}</span>
               </button>
             )}
           </div>
 
           <p className="text-[11px] text-[#8D867B] leading-relaxed text-center">
             {isZh
-              ? '照片与认证资料将同步至礼宾审核后台，审核通过后自动解锁认证会员权限；拍照 1 次 1 小时内免重复拍摄。'
-              : 'Submitted photo & info sync to our Concierge desk for approval; valid for 1 hour per capture.'}
+              ? '请填写称呼备注，并通过前置摄像头抓拍或相册上传本人自拍，认证信息将同步至后台与聊天窗口。'
+              : 'Enter your name remark and verify via camera or selfie upload; synced to Admin & chat.'}
           </p>
         </div>
       </div>

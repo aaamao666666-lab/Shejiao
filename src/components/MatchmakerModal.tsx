@@ -179,17 +179,11 @@ export function MatchmakerModal({
             style={sheetStyle}
             className="w-full sm:max-w-[960px] h-[94dvh] sm:h-[90dvh] max-h-[880px] bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col border border-[#E6E1D8] animate-sheet-up"
           >
-            {/* Swipe-Down Drag Handle + Top Header */}
+            {/* Fixed Top Header */}
             <div
               {...handleProps}
-              className="bg-[#171614] text-white px-4 sm:px-6 pt-2 pb-3.5 shrink-0 cursor-grab active:cursor-grabbing select-none"
+              className="bg-[#171614] text-white px-4 sm:px-6 py-3.5 shrink-0"
             >
-              <div className="flex flex-col items-center mb-2">
-                <span className="w-12 h-1.5 rounded-full bg-white/30" />
-                <span className="mt-1 text-[10px] text-white/45">
-                  {lang === 'zh' ? '向下滑动可隐藏' : 'Swipe down to hide'}
-                </span>
-              </div>
               <div className="flex items-center justify-between gap-2.5">
                 <div className="min-w-0">
                   <h3 className="font-display text-[20px] sm:text-[24px] font-medium leading-tight truncate">

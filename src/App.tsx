@@ -78,23 +78,42 @@ function detectAdminRoute(): boolean {
   try {
     const p = window.location.pathname.toLowerCase();
     const h = window.location.hash.toLowerCase();
-    return p === '/admin' || p.startsWith('/admin/') || h === '#admin' || h === '#/admin';
+    const sp = new URLSearchParams(window.location.search);
+    const qAdmin = sp.get('admin');
+    return (
+      p === '/admin' ||
+      p.startsWith('/admin/') ||
+      h === '#admin' ||
+      h === '#/admin' ||
+      qAdmin === '1' ||
+      qAdmin === 'true'
+    );
   } catch {
     return false;
   }
 }
 
+function detectInitialLang(isAdmin: boolean): Lang {
+  try {
+    const saved = localStorage.getItem('uc_lang');
+    if (isValidLang(saved)) return saved;
+  } catch {
+    // ignore storage errors
+  }
+  if (typeof navigator !== 'undefined') {
+    const raw = (navigator.languages?.[0] || navigator.language || '').toLowerCase();
+    if (raw.startsWith('zh')) return 'zh';
+    if (raw.startsWith('ko')) return 'ko';
+    if (raw.startsWith('ja')) return 'ja';
+    if (raw.startsWith('fr')) return 'fr';
+  }
+  return isAdmin ? 'zh' : 'en';
+}
+
 export default function App() {
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(detectAdminRoute);
 
-  const [lang, setLang] = useState<Lang>(() => {
-    try {
-      const saved = localStorage.getItem('uc_lang');
-      return isValidLang(saved) ? saved : 'en';
-    } catch {
-      return 'en';
-    }
-  });
+  const [lang, setLang] = useState<Lang>(() => detectInitialLang(detectAdminRoute()));
 
   const [activePage, setActivePage] = useState<AppPage>(pageFromHash);
   const [loungeTab, setLoungeTab] = useState<EntertainmentTab>('ktv');
@@ -666,8 +685,8 @@ export default function App() {
             telegramAccount ||
             (userEmail ? userEmail.split('@')[0] : undefined),
           telegramHandle: telegramAccount ?? undefined,
-          avatarUrl: userAvatarUrl ?? undefined,
-          isPhotoVerified: verifiedAt > 0,
+          avatarUrl: userAvatarUrl ?? verificationPhotoUrl ?? undefined,
+          isPhotoVerified: verifiedAt > 0 || Boolean(verificationPhotoUrl),
           isCertifiedMember,
           verificationStatus,
         },
@@ -713,6 +732,7 @@ export default function App() {
       telegramAccount,
       userEmail,
       userAvatarUrl,
+      verificationPhotoUrl,
       verifiedAt,
       isCertifiedMember,
       verificationStatus,
@@ -1051,7 +1071,8 @@ export default function App() {
         onSelectLang={setLang}
         localThreads={chatThreads}
         onClose={() => {
-          window.location.href = '/';
+          window.history.pushState({}, '', '/');
+          setIsAdminRoute(false);
         }}
         onAdminDispatchedMessage={(profile, nextThread) => {
           setChatThreads((prev) => ({
@@ -1118,7 +1139,7 @@ export default function App() {
     <div
       data-atmo={weather.themeKey}
       style={{ backgroundColor: weather.canvasBg }}
-      className="atmo-root min-h-screen flex flex-col text-[#171614] relative transition-colors duration-1000"
+      className="atmo-root min-h-screen w-full max-w-full overflow-x-clip flex flex-col text-[#171614] relative transition-colors duration-1000"
     >
       {/* Site-Wide iPhone Spatial Rain/Snow Glass Effects + Unified Edge-Docked Weather & Private Advisor */}
       <HolographicWeatherStage
@@ -1199,6 +1220,9 @@ export default function App() {
         onOpen={(alert) => {
           setFloatingAlert(null);
           setUnreadCount(0);
+          if (alert.source !== 'sports' && chatProfile?.id === alert.profile.id) {
+            return;
+          }
           if (!isCertifiedMember) {
             setMembershipGate({
               open: true,
@@ -1216,7 +1240,7 @@ export default function App() {
         }}
       />
 
-      <main className="flex-1 relative z-10">
+      <main className="flex-1 min-w-0 w-full overflow-x-clip relative z-10">
         {activePage === 'home' && (
           <HeroSection
             lang={lang}
@@ -1468,6 +1492,102 @@ export default function App() {
         telegramAccount={telegramAccount}
         isCertifiedMember={isCertifiedMember}
         christmasMode={weather.christmasMode}
+        verifiedRealName={verifiedRealName}
+        verifiedCity={verifiedCity}
+        verificationStatus={verificationStatus}
+        verificationPhotoUrl={verificationPhotoUrl}
+        isIdentityVerified={Boolean(
+          verifiedRealName.trim() &&
+            (verifiedAt > 0 ||
+              Boolean(verificationPhotoUrl) ||
+              verificationStatus === 'approved' ||
+              verificationStatus === 'pending_review')
+        )}
+        onCompleteChatIdentity={async ({ realName, city, photoDataUrl }) => {
+          const cleanName = realName.trim();
+          const cleanCity = city?.trim() || '';
+          const now = Date.now();
+          setVerifiedAt(now);
+          if (cleanName) setVerifiedRealName(cleanName);
+          if (cleanCity) setVerifiedCity(cleanCity);
+          if (photoDataUrl) setVerificationPhotoUrl(photoDataUrl);
+          try {
+            localStorage.setItem('uc_verified_at', JSON.stringify(now));
+            if (cleanName) {
+              localStorage.setItem('uc_verified_name', JSON.stringify(cleanName));
+            }
+            if (cleanCity) {
+              localStorage.setItem('uc_verified_city', JSON.stringify(cleanCity));
+            }
+          } catch {
+            // ignore
+          }
+          let syncedUser: UserSyncSnapshot | undefined;
+          try {
+            const res = await fetch('/api/users/verify-identity', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                userId: getOrCreateClientId(),
+                photoDataUrl,
+                realName: cleanName,
+                city: cleanCity || undefined,
+                telegramHandle: telegramAccount ?? undefined,
+                email: userEmail ?? undefined,
+                ageConfirmed: true,
+              }),
+            });
+            if (res.ok) {
+              const data = (await res.json()) as { user?: UserSyncSnapshot };
+              syncedUser = data.user;
+              applyServerUserSnapshot(data.user);
+            }
+          } catch {
+            void trackUserActivity({
+              userId: getOrCreateClientId(),
+              name: cleanName,
+              isPhotoVerified: true,
+            });
+          }
+
+          if (chatProfile) {
+            const existing = chatThreadsRef.current[chatProfile.id];
+            if (existing) {
+              const nextAvatar =
+                userAvatarUrl ?? syncedUser?.verificationPhotoUrl ?? verificationPhotoUrl ?? photoDataUrl;
+              const nextThread: ChatThread = {
+                ...existing,
+                updatedAt: Date.now(),
+                userMeta: {
+                  ...existing.userMeta,
+                  userId: getOrCreateClientId(),
+                  name: cleanName || existing.userMeta?.name,
+                  telegramHandle: telegramAccount ?? existing.userMeta?.telegramHandle,
+                  avatarUrl: nextAvatar ?? existing.userMeta?.avatarUrl,
+                  isPhotoVerified: true,
+                  isCertifiedMember: syncedUser?.isCertifiedMember ?? isCertifiedMember,
+                  verificationStatus: syncedUser?.verificationStatus ?? 'pending_review',
+                },
+              };
+              setChatThreads((prev) => ({
+                ...prev,
+                [chatProfile.id]: nextThread,
+              }));
+              void fetch('/api/chat-sync', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  profileId: chatProfile.id,
+                  userId: getOrCreateClientId(),
+                  thread: nextThread,
+                }),
+              }).catch(() => {
+                // ignore
+              });
+            }
+          }
+          return { ok: true };
+        }}
         onOpenMembershipGate={(kind, p, previewText) =>
           setMembershipGate({
             open: true,

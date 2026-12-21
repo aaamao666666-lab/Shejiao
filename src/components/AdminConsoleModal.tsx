@@ -20,8 +20,10 @@ import {
   LogOut,
   MessageSquare,
   Mic,
+  Pause,
   Pencil,
   Plane,
+  Play,
   ReceiptText,
   RefreshCw,
   RotateCcw,
@@ -37,6 +39,7 @@ import {
   Users,
   UserX,
   Utensils,
+  Volume2,
   Webhook,
   X,
 } from 'lucide-react';
@@ -69,6 +72,7 @@ import type {
 } from '../types';
 import { EditorialPortrait } from './EditorialPortrait';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';
+import { useMobileViewportLock } from '../hooks/useMobileViewportLock';
 import { setCompanionOverrides } from '../lib/companionOverrides';
 import {
   AdminVoiceManagerPanel,
@@ -165,21 +169,9 @@ function formatShortDateTime(ts: number): string {
 
 const ADMIN_TOKEN_STORAGE_KEY = 'uc_admin_token';
 
-function readAdminToken(): string | null {
+function clearLegacyAdminToken() {
   try {
-    return sessionStorage.getItem(ADMIN_TOKEN_STORAGE_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function writeAdminToken(nextToken: string | null) {
-  try {
-    if (nextToken) {
-      sessionStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, nextToken);
-    } else {
-      sessionStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
-    }
+    sessionStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
   } catch {
     // ignore storage errors
   }
@@ -195,8 +187,9 @@ export function AdminConsoleModal({
   onAdminDispatchedMessage,
   onAdminOrderStatusChanged,
 }: AdminConsoleModalProps) {
-  const [token, setToken] = useState<string | null>(readAdminToken);
+  const [token, setToken] = useState<string | null>(null);
   const [needsSetup, setNeedsSetup] = useState(false);
+  const [envConfigured, setEnvConfigured] = useState(false);
   const [checkingAuth, setCheckingAuth] = useState(false);
   const [passcodeInput, setPasscodeInput] = useState('');
   const [authError, setAuthError] = useState('');
@@ -276,6 +269,10 @@ export function AdminConsoleModal({
   // Chat composer + identical product order sharing sheet
   const [replyText, setReplyText] = useState('');
   const [sendingReply, setSendingReply] = useState(false);
+  const [sendingVoiceReply, setSendingVoiceReply] = useState(false);
+  const [replyError, setReplyError] = useState('');
+  const [playingAdminMsgId, setPlayingAdminMsgId] = useState<string | null>(null);
+  const adminAudioRef = useRef<HTMLAudioElement | null>(null);
   const [orderPanelOpen, setOrderPanelOpen] = useState(false);
   const [orderCat, setOrderCat] = useState<ShareOrderCategory>('restaurant');
   const [orderMode, setOrderMode] = useState<ShareOrderMode>('split');
@@ -312,6 +309,7 @@ export function AdminConsoleModal({
 
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const { sheetStyle, handleProps } = useBottomSheetDrag({ onDismiss: onClose });
+  const { viewportStyle } = useMobileViewportLock(standalone || open);
   const isZh = lang === 'zh';
 
   const selectedProfile =
@@ -462,7 +460,6 @@ export function AdminConsoleModal({
         headers: { Authorization: `Bearer ${authToken}` },
       });
       if (res.status === 401) {
-        writeAdminToken(null);
         setToken(null);
         return;
       }
@@ -556,6 +553,10 @@ export function AdminConsoleModal({
   }, []);
 
   useEffect(() => {
+    clearLegacyAdminToken();
+  }, []);
+
+  useEffect(() => {
     if (!open) return;
     if (token) {
       void fetchOverview(token);
@@ -570,11 +571,13 @@ export function AdminConsoleModal({
     setAuthError('');
     fetch('/api/admin/status')
       .then((r) => r.json())
-      .then((d: { needsSetup?: boolean }) => {
+      .then((d: { needsSetup?: boolean; envConfigured?: boolean }) => {
         setNeedsSetup(Boolean(d.needsSetup));
+        setEnvConfigured(Boolean(d.envConfigured));
       })
       .catch(() => {
         setNeedsSetup(false);
+        setEnvConfigured(false);
       })
       .finally(() => setCheckingAuth(false));
   }, [open, token, fetchOverview, fetchBotConfig, fetchVoicePacks]);
@@ -807,10 +810,21 @@ export function AdminConsoleModal({
       });
       const data = (await res.json()) as { token?: string; error?: string };
       if (!res.ok || !data.token) {
-        setAuthError(data.error || (isZh ? '验证失败，请检查密码' : 'Authentication failed'));
+        if (res.status === 401) {
+          setAuthError(
+            isZh
+              ? envConfigured
+                ? '管理密码错误。当前环境已通过 ADMIN_PASSCODE 环境变量设置密码，请核对或修改该环境变量。'
+                : '管理密码错误，请使用首次设置时的后台密码（如需重置，可在服务器环境变量中设置 ADMIN_PASSCODE）。'
+              : envConfigured
+                ? 'Invalid admin passcode. Passcode is currently enforced by the server ADMIN_PASSCODE environment variable.'
+                : 'Invalid admin passcode. Enter your claimed passcode (or set ADMIN_PASSCODE in server variables to reset).'
+          );
+        } else {
+          setAuthError(data.error || (isZh ? '验证失败，请检查密码' : 'Authentication failed'));
+        }
         return;
       }
-      writeAdminToken(data.token);
       setToken(data.token);
       setNeedsSetup(false);
       setPasscodeInput('');
@@ -823,7 +837,7 @@ export function AdminConsoleModal({
   };
 
   const handleAdminSignOut = () => {
-    writeAdminToken(null);
+    clearLegacyAdminToken();
     setToken(null);
   };
 
@@ -1078,10 +1092,84 @@ export function AdminConsoleModal({
     }
   };
 
-  const handleSendTextReply = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!token || !replyText.trim() || sendingReply) return;
-    setSendingReply(true);
+  const stopAdminAudio = useCallback(() => {
+    if (adminAudioRef.current) {
+      try {
+        adminAudioRef.current.pause();
+        adminAudioRef.current.currentTime = 0;
+      } catch {
+        // ignore audio stop errors
+      }
+      adminAudioRef.current = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+    setPlayingAdminMsgId(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopAdminAudio();
+    };
+  }, [stopAdminAudio]);
+
+  const toggleAdminVoicePlayback = (msg: ChatMessage) => {
+    if (playingAdminMsgId === msg.id) {
+      stopAdminAudio();
+      return;
+    }
+    stopAdminAudio();
+
+    if (msg.voice?.audioUrl) {
+      const audio = new Audio(msg.voice.audioUrl);
+      adminAudioRef.current = audio;
+      setPlayingAdminMsgId(msg.id);
+      audio.onended = () => {
+        if (adminAudioRef.current === audio) {
+          adminAudioRef.current = null;
+          setPlayingAdminMsgId(null);
+        }
+      };
+      audio.onerror = () => {
+        if (adminAudioRef.current === audio) {
+          adminAudioRef.current = null;
+          setPlayingAdminMsgId(null);
+        }
+      };
+      void audio.play().catch(() => {
+        if (adminAudioRef.current === audio) {
+          adminAudioRef.current = null;
+        }
+        setPlayingAdminMsgId(null);
+      });
+      return;
+    }
+
+    const spokenText = msg.voice?.transcript || msg.text;
+    if (spokenText && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      const utter = new SpeechSynthesisUtterance(spokenText);
+      utter.lang = /[\u4e00-\u9fa5]/.test(spokenText) ? 'zh-CN' : 'en-US';
+      utter.rate = 0.96;
+      setPlayingAdminMsgId(msg.id);
+      utter.onend = () => setPlayingAdminMsgId(null);
+      utter.onerror = () => setPlayingAdminMsgId(null);
+      window.speechSynthesis.speak(utter);
+    }
+  };
+
+  const dispatchAdminReply = async (sendAsVoice: boolean) => {
+    if (!token || !replyText.trim() || sendingReply || sendingVoiceReply) return;
+    setReplyError('');
+    if (sendAsVoice) {
+      setSendingVoiceReply(true);
+    } else {
+      setSendingReply(true);
+    }
     try {
       const res = await fetch('/api/admin/reply', {
         method: 'POST',
@@ -1094,31 +1182,51 @@ export function AdminConsoleModal({
           userId: activeSession?.userId,
           profileName: selectedProfile.name,
           text: replyText.trim(),
+          sendAsVoice,
+          lang,
         }),
       });
       if (res.status === 401) {
         setToken(null);
         return;
       }
-      if (!res.ok) return;
-      const data = (await res.json()) as {
-        message: ChatMessage;
-        thread: ChatThread;
+      const payload = (await res.json().catch(() => ({}))) as {
+        message?: ChatMessage;
+        thread?: ChatThread;
         session?: CompanionChatSession;
+        error?: string;
       };
-      setReplyText('');
-      setServerThreads((prev) => ({ ...prev, [selectedProfile.id]: data.thread }));
-      if (data.session) {
-        setUserThreads((prev) => [
-          data.session!,
-          ...prev.filter((s) => s.sessionKey !== data.session!.sessionKey),
-        ]);
-        setSelectedChatUserId(data.session.userId);
+      if (!res.ok || !payload.message || !payload.thread) {
+        setReplyError(
+          payload.error ||
+            (isZh ? '发送失败，请稍后重试或改用文字发送' : 'Failed to send reply, please retry')
+        );
+        return;
       }
-      onAdminDispatchedMessage(selectedProfile, data.thread, data.message);
+      setReplyText('');
+      setReplyError('');
+      setServerThreads((prev) => ({ ...prev, [selectedProfile.id]: payload.thread! }));
+      if (payload.session) {
+        setUserThreads((prev) => [
+          payload.session!,
+          ...prev.filter((s) => s.sessionKey !== payload.session!.sessionKey),
+        ]);
+        setSelectedChatUserId(payload.session.userId);
+      }
+      onAdminDispatchedMessage(selectedProfile, payload.thread, payload.message);
+    } catch {
+      setReplyError(
+        isZh ? '网络异常，请检查连接后重试' : 'Network error, please try again'
+      );
     } finally {
       setSendingReply(false);
+      setSendingVoiceReply(false);
     }
+  };
+
+  const handleSendTextReply = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await dispatchAdminReply(false);
   };
 
   const handlePushCompanionOrder = async (overrideOrder?: BackendOrderRecord) => {
@@ -1193,7 +1301,6 @@ export function AdminConsoleModal({
         }),
       });
       if (res.status === 401) {
-        writeAdminToken(null);
         setToken(null);
         return;
       }
@@ -1237,7 +1344,6 @@ export function AdminConsoleModal({
       body: JSON.stringify({ status: nextStatus }),
     });
     if (res.status === 401) {
-      writeAdminToken(null);
       setToken(null);
       return;
     }
@@ -1255,7 +1361,6 @@ export function AdminConsoleModal({
       headers: { Authorization: `Bearer ${token}` },
     });
     if (res.status === 401) {
-      writeAdminToken(null);
       setToken(null);
       return;
     }
@@ -1272,7 +1377,6 @@ export function AdminConsoleModal({
       headers: { Authorization: `Bearer ${token}` },
     });
     if (res.status === 401) {
-      writeAdminToken(null);
       setToken(null);
       return;
     }
@@ -1385,28 +1489,18 @@ export function AdminConsoleModal({
   const consoleShell = (
     <div
       onClick={(e) => e.stopPropagation()}
-      style={standalone ? undefined : sheetStyle}
+      style={standalone ? viewportStyle : sheetStyle}
       className={
         standalone
-          ? 'w-full h-dvh bg-[#F8F7F4] overflow-hidden flex flex-col'
-          : 'w-full sm:max-w-[1160px] h-[95dvh] sm:h-[92dvh] max-h-[920px] bg-[#F8F7F4] rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col border border-[#E6E1D8] animate-sheet-up'
+          ? 'fixed inset-0 w-full max-w-full bg-[#F8F7F4] overflow-hidden flex flex-col'
+          : 'w-full max-w-full sm:max-w-[1160px] h-full sm:h-[92dvh] sm:max-h-[920px] bg-[#F8F7F4] rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col border border-[#E6E1D8] animate-sheet-up'
       }
     >
       {/* Top Header */}
       <div
         {...(standalone ? {} : handleProps)}
-        className={`bg-[#171614] text-white px-4 sm:px-6 ${
-          standalone ? 'py-3.5' : 'pt-2 pb-3.5 cursor-grab active:cursor-grabbing select-none'
-        } shrink-0`}
+        className="bg-[#171614] text-white px-4 sm:px-6 py-3.5 shrink-0"
       >
-        {!standalone && (
-          <div className="flex flex-col items-center mb-2">
-            <span className="w-12 h-1.5 rounded-full bg-white/30" />
-            <span className="mt-1 text-[10px] text-white/45">
-              {isZh ? '向下滑动可隐藏管理后台' : 'Swipe down to hide backend console'}
-            </span>
-          </div>
-        )}
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="w-8.5 h-8.5 rounded-xl bg-[#8A7452]/25 border border-[#C5AE87]/40 flex items-center justify-center shrink-0">
@@ -1566,7 +1660,18 @@ export function AdminConsoleModal({
                   className="w-full h-11 px-4 rounded-xl border border-[#D7D1C6] bg-[#F8F7F4] text-[14px] text-[#171614] focus:outline-none focus:border-[#171614]"
                 />
                 {authError && (
-                  <p className="text-[12.5px] font-medium text-[#DC2626]">{authError}</p>
+                  <p className="text-[12.5px] font-medium text-[#DC2626] leading-relaxed">{authError}</p>
+                )}
+                {!needsSetup && (
+                  <p className="text-[11.5px] text-[#7C766D] leading-relaxed">
+                    {isZh
+                      ? envConfigured
+                        ? '提示：当前密码由服务器环境变量 ADMIN_PASSCODE 控制；如需改为自定义密码，请在部署环境变量或 Secrets 中更新 ADMIN_PASSCODE。'
+                        : '提示：请输入首次初始化时设置的密码；如需覆盖重置，可在部署环境变量中配置 ADMIN_PASSCODE。'
+                      : envConfigured
+                        ? 'Note: Passcode is currently managed via the server ADMIN_PASSCODE environment variable.'
+                        : 'Note: Enter your initial claimed passcode, or set ADMIN_PASSCODE in server variables to override.'}
+                  </p>
                 )}
                 <button
                   type="submit"
@@ -1698,7 +1803,7 @@ export function AdminConsoleModal({
 
           {/* TAB 1: DAILY ANALYTICS, PER-COMPANION BREAKDOWN, USER CRM & ACCESS CONTROL */}
           {activeTab === 'analytics' && (
-            <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-5">
+            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain p-4 sm:p-6 space-y-5">
               {/* Top Executive Daily KPI Metrics */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <div className="p-4 rounded-2xl bg-white border border-[#171614]/25">
@@ -2236,7 +2341,7 @@ export function AdminConsoleModal({
 
           {/* TAB 1B: PERSONAL IDENTITY VERIFICATION REVIEW QUEUE */}
           {activeTab === 'verifications' && (
-            <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain p-4 sm:p-6 space-y-4">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="p-4 rounded-2xl bg-white border border-[#F59E0B]/40">
                   <p className="text-[11.5px] font-medium text-[#92400E]">
@@ -2492,7 +2597,7 @@ export function AdminConsoleModal({
 
           {/* TAB 2: SUBMITTED TELEGRAM ACCOUNTS & SUPPORT MESSAGE PROOF */}
           {activeTab === 'telegrams' && (
-            <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain p-4 sm:p-6 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="p-4 rounded-2xl bg-white border border-[#E6E1D8]">
                   <p className="text-[11.5px] font-medium text-[#7C766D]">
@@ -2697,7 +2802,7 @@ export function AdminConsoleModal({
 
           {/* TAB 3: PRODUCT PURCHASE & ORDER RECORDS */}
           {activeTab === 'orders' && (
-            <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain p-4 sm:p-6 space-y-4">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="p-3.5 rounded-xl bg-white border border-[#E6E1D8]">
                   <p className="text-[11.5px] text-[#7C766D]">{isZh ? '全部购买记录' : 'All Purchases'}</p>
@@ -2895,7 +3000,6 @@ export function AdminConsoleModal({
                     settings={autoReplySettings}
                     onSettingsUpdated={setAutoReplySettings}
                     onAuthExpired={() => {
-                      writeAdminToken(null);
                       setToken(null);
                     }}
                     compact
@@ -2961,7 +3065,7 @@ export function AdminConsoleModal({
               </div>
 
               {/* COLUMN 2: Independent Customers Talking to the Selected Companion */}
-              <div className="md:col-span-3 border-b md:border-b-0 md:border-r border-[#E6E1D8] bg-[#FAF8F4] flex flex-col min-h-0 max-h-[210px] md:max-h-none shrink-0">
+              <div className="md:col-span-3 border-b md:border-b-0 md:border-r border-[#E6E1D8] bg-[#FAF8F4] flex flex-col min-h-0 max-h-[126px] md:max-h-none shrink-0">
                 <div className="px-3 py-2.5 bg-white border-b border-[#EFECE6] space-y-2 shrink-0">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-[12.5px] font-semibold text-[#171614] truncate">
@@ -2996,7 +3100,7 @@ export function AdminConsoleModal({
                   </div>
                 </div>
 
-                <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-[#EFECE6]">
+                <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain divide-y divide-[#EFECE6]">
                   {filteredCompanionSessions.length === 0 ? (
                     <div className="p-5 text-center text-[12px] text-[#7C766D] space-y-1">
                       <p>
@@ -3081,7 +3185,7 @@ export function AdminConsoleModal({
               </div>
 
               {/* COLUMN 3: Selected Companion × Selected Customer Isolated Chat Window + Customer Profile Bar */}
-              <div className="md:col-span-6 flex-1 min-h-0 flex flex-col bg-[#F8F7F4] overflow-hidden">
+              <div className="md:col-span-6 flex-1 min-h-[260px] flex flex-col bg-[#F8F7F4] overflow-hidden">
                 <div className="px-4 py-2.5 bg-white border-b border-[#E6E1D8] space-y-2 shrink-0">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -3153,28 +3257,56 @@ export function AdminConsoleModal({
                   {/* Active Customer Info & Direct Access Control Strip */}
                   {activeSession && (
                     <div className="pt-2 border-t border-[#EFECE6] flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[#171614]">
-                          <span className="font-semibold">
-                            {isZh ? '当前客户：' : 'Customer: '}
-                            {activeChatUserRecord?.verifiedRealName ||
-                              activeChatUserRecord?.name ||
-                              activeSession.userMeta?.name ||
-                              activeSession.userId}
-                          </span>
-                          <span className="font-mono-tabular text-[#7C766D]">
-                            {activeSession.userId}
-                          </span>
-                          {(activeChatUserRecord?.telegramHandle ||
-                            activeSession.userMeta?.telegramHandle) && (
-                            <span className="font-mono-tabular text-[#0369A1] font-medium">
-                              · {activeChatUserRecord?.telegramHandle || activeSession.userMeta?.telegramHandle}
+                      <div className="flex items-center gap-2 min-w-0">
+                        {(activeChatUserRecord?.verificationPhotoUrl || activeSession.userMeta?.avatarUrl) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewVerifyPhoto({
+                                url: (activeChatUserRecord?.verificationPhotoUrl ||
+                                  activeSession.userMeta?.avatarUrl)!,
+                                name:
+                                  activeChatUserRecord?.verifiedRealName ||
+                                  activeChatUserRecord?.name ||
+                                  activeSession.userMeta?.name ||
+                                  activeSession.userId,
+                              })
+                            }
+                            title={isZh ? '点击查看实拍自拍' : 'View selfie'}
+                            className="w-8 h-8 rounded-full overflow-hidden border border-[#8A7452]/50 shrink-0 cursor-pointer"
+                          >
+                            <img
+                              src={
+                                activeChatUserRecord?.verificationPhotoUrl ||
+                                activeSession.userMeta?.avatarUrl
+                              }
+                              alt="Customer verification"
+                              className="w-full h-full object-cover"
+                            />
+                          </button>
+                        )}
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[#171614]">
+                            <span className="font-semibold">
+                              {isZh ? '当前客户：' : 'Customer: '}
+                              {activeChatUserRecord?.verifiedRealName ||
+                                activeChatUserRecord?.name ||
+                                activeSession.userMeta?.name ||
+                                activeSession.userId}
                             </span>
-                          )}
-                          {activeChatUserRecord?.email && (
-                            <span className="text-[#5C564E]">· {activeChatUserRecord.email}</span>
-                          )}
-                        </div>
+                            <span className="font-mono-tabular text-[#7C766D]">
+                              {activeSession.userId}
+                            </span>
+                            {(activeChatUserRecord?.telegramHandle ||
+                              activeSession.userMeta?.telegramHandle) && (
+                              <span className="font-mono-tabular text-[#0369A1] font-medium">
+                                · {activeChatUserRecord?.telegramHandle || activeSession.userMeta?.telegramHandle}
+                              </span>
+                            )}
+                            {activeChatUserRecord?.email && (
+                              <span className="text-[#5C564E]">· {activeChatUserRecord.email}</span>
+                            )}
+                          </div>
                         <p className="text-[11px] text-[#7C766D] font-mono-tabular">
                           {activeChatUserRecord?.city ? `${activeChatUserRecord.city} · ` : ''}
                           {activeChatUserRecord?.lastIp ? `IP ${activeChatUserRecord.lastIp} · ` : ''}
@@ -3183,6 +3315,7 @@ export function AdminConsoleModal({
                             ? `发消息 ${activeChatUserRecord?.messagesSent ?? activeSession.userCount} 条 · 消费 $${activeChatUserRecord?.totalSpent ?? 0}`
                             : `${activeChatUserRecord?.messagesSent ?? activeSession.userCount} msgs · $${activeChatUserRecord?.totalSpent ?? 0} spent`}
                         </p>
+                        </div>
                       </div>
 
                       {activeChatUserRecord && (
@@ -3395,7 +3528,7 @@ export function AdminConsoleModal({
                 {/* Messages Stream */}
                 <div
                   ref={chatScrollRef}
-                  className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-2.5"
+                  className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain px-4 py-4 space-y-2.5"
                 >
                   {messages.length === 0 ? (
                     <div className="h-full flex flex-col items-center justify-center text-center py-10 text-[#7C766D]">
@@ -3471,7 +3604,7 @@ export function AdminConsoleModal({
                               }`}
                             >
                               {m.orderShare ? (
-                                <div className="space-y-2 min-w-[230px]">
+                                <div className="space-y-2 min-w-[180px] sm:min-w-[230px] max-w-full">
                                   <div className="flex items-center justify-between gap-3">
                                     <span className="text-[11px] font-bold text-[#8A7452] inline-flex items-center gap-1">
                                       <Tag className="w-3 h-3" />
@@ -3507,15 +3640,50 @@ export function AdminConsoleModal({
                                   )}
                                 </div>
                               ) : m.voice ? (
-                                <div className="space-y-1.5">
-                                  <div className="inline-flex items-center gap-2 text-[12px] font-semibold">
-                                    <Mic className="w-3.5 h-3.5 text-[#10B981]" />
-                                    <span>
-                                      {isZh ? `语音消息 ${m.voice.durationSec}"` : `Voice ${m.voice.durationSec}"`}
+                                <div className="space-y-1.5 min-w-[180px]">
+                                  <div className="flex items-center gap-2.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleAdminVoicePlayback(m)}
+                                      disabled={!m.voice.audioUrl && !m.voice.transcript && !m.text}
+                                      aria-label={playingAdminMsgId === m.id ? 'Pause voice' : 'Play voice'}
+                                      className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-45 ${
+                                        isBot
+                                          ? 'bg-[#10B981] text-white hover:bg-[#059669]'
+                                          : 'bg-[#171614] text-white hover:bg-[#2E2C28]'
+                                      }`}
+                                    >
+                                      {playingAdminMsgId === m.id ? (
+                                        <Pause className="w-3.5 h-3.5" />
+                                      ) : (
+                                        <Play className="w-3.5 h-3.5 ml-0.5" />
+                                      )}
+                                    </button>
+                                    <div className="flex items-center gap-0.5 flex-1 min-w-[68px]">
+                                      {(m.voice.waveform && m.voice.waveform.length > 0
+                                        ? m.voice.waveform.slice(0, 14)
+                                        : [0.35, 0.7, 0.5, 0.9, 0.6, 0.85, 0.45, 0.75, 0.55, 0.8, 0.4, 0.65]
+                                      ).map((bar, idx) => (
+                                        <span
+                                          key={idx}
+                                          className={`w-[2.5px] rounded-full transition-all ${
+                                            playingAdminMsgId === m.id
+                                              ? 'bg-[#10B981]'
+                                              : isBot
+                                                ? 'bg-white/60'
+                                                : 'bg-[#8A7452]/70'
+                                          }`}
+                                          style={{ height: `${Math.max(5, Math.round(bar * 18))}px` }}
+                                        />
+                                      ))}
+                                    </div>
+                                    <span className="text-[11px] font-mono-tabular font-semibold shrink-0 inline-flex items-center gap-1">
+                                      <Mic className="w-3 h-3 text-[#10B981]" />
+                                      {m.voice.durationSec}"
                                     </span>
                                   </div>
                                   {m.voice.transcript && (
-                                    <p className={`text-[12.5px] leading-relaxed ${isBot ? 'text-white/90' : 'text-[#4D4943]'}`}>
+                                    <p className={`text-[12px] leading-relaxed ${isBot ? 'text-white/90' : 'text-[#4D4943]'}`}>
                                       “{m.voice.transcript}”
                                     </p>
                                   )}
@@ -3709,28 +3877,68 @@ export function AdminConsoleModal({
                   </div>
                 )}
 
-                {/* Text Reply Bar */}
-                <div className="px-4 py-3 bg-white border-t border-[#E6E1D8] shrink-0">
-                  <form onSubmit={handleSendTextReply} className="flex items-center gap-2">
+                {/* Text & Text-to-Voice Reply Bar */}
+                <div className="px-3 sm:px-4 py-2.5 sm:py-3 bg-white border-t border-[#E6E1D8] shrink-0 space-y-1.5">
+                  {replyError && (
+                    <p className="text-[11.5px] text-[#B3402F] font-medium px-1">
+                      {replyError}
+                    </p>
+                  )}
+                  <form onSubmit={handleSendTextReply} className="flex flex-wrap sm:flex-nowrap items-center gap-2">
                     <input
                       type="text"
                       value={replyText}
-                      onChange={(e) => setReplyText(e.target.value)}
+                      onChange={(e) => {
+                        setReplyText(e.target.value);
+                        if (replyError) setReplyError('');
+                      }}
                       placeholder={
                         isZh
-                          ? `以 ${selectedProfile.firstName} 身份给用户发消息…`
-                          : `Reply to user as ${selectedProfile.firstName}…`
+                          ? `以 ${selectedProfile.firstName} 身份输入文字或转语音发送…`
+                          : `Reply as ${selectedProfile.firstName} (text or voice)…`
                       }
-                      className="flex-1 h-10.5 px-3.5 rounded-xl border border-[#D7D1C6] bg-[#F8F7F4] text-[13.5px] text-[#171614] focus:outline-none focus:border-[#171614]"
+                      className="w-full sm:flex-1 h-10.5 px-3.5 rounded-xl border border-[#D7D1C6] bg-[#F8F7F4] text-[16px] sm:text-[13.5px] text-[#171614] focus:outline-none focus:border-[#171614]"
                     />
-                    <button
-                      type="submit"
-                      disabled={sendingReply || !replyText.trim()}
-                      className="h-10.5 px-4 rounded-xl bg-[#171614] hover:bg-[#2E2C28] text-white text-[13px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-45 cursor-pointer"
-                    >
-                      <Send className="w-3.5 h-3.5" />
-                      <span>{isZh ? '发送回复' : 'Send'}</span>
-                    </button>
+                    <div className="flex items-center gap-2 w-full sm:w-auto justify-end shrink-0">
+                      <button
+                        type="button"
+                        disabled={sendingReply || sendingVoiceReply || !replyText.trim()}
+                        onClick={() => void dispatchAdminReply(true)}
+                        title={
+                          isZh
+                            ? '将输入框文字合成为该人物专属音色语音发送'
+                            : 'Convert typed text into companion voice message'
+                        }
+                        className="flex-1 sm:flex-none h-10 px-3.5 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-45 cursor-pointer"
+                      >
+                        {sendingVoiceReply ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Volume2 className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {sendingVoiceReply
+                            ? isZh
+                              ? '语音生成中…'
+                              : 'Synthesizing…'
+                            : isZh
+                              ? '转语音发送'
+                              : 'Send Voice'}
+                        </span>
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={sendingReply || sendingVoiceReply || !replyText.trim()}
+                        className="flex-1 sm:flex-none h-10 px-4 rounded-xl bg-[#171614] hover:bg-[#2E2C28] text-white text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-45 cursor-pointer"
+                      >
+                        {sendingReply ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Send className="w-3.5 h-3.5" />
+                        )}
+                        <span>{isZh ? '发送文字' : 'Send'}</span>
+                      </button>
+                    </div>
                   </form>
                 </div>
               </div>
@@ -3740,7 +3948,7 @@ export function AdminConsoleModal({
 
           {/* TAB 4: COMPANION PORTRAIT, GALLERY & CLONED VOICE PACK STUDIO */}
           {activeTab === 'companions' && (
-            <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain p-4 sm:p-6 space-y-4">
               {token && (
                 <AdminAutoReplyPanel
                   token={token}
@@ -3748,7 +3956,6 @@ export function AdminConsoleModal({
                   settings={autoReplySettings}
                   onSettingsUpdated={setAutoReplySettings}
                   onAuthExpired={() => {
-                    writeAdminToken(null);
                     setToken(null);
                   }}
                 />
@@ -3767,7 +3974,6 @@ export function AdminConsoleModal({
                     }
                   }}
                   onAuthExpired={() => {
-                    writeAdminToken(null);
                     setToken(null);
                   }}
                 />
@@ -3921,7 +4127,6 @@ export function AdminConsoleModal({
                             setCompanionOverrides(next);
                           }}
                           onAuthExpired={() => {
-                            writeAdminToken(null);
                             setToken(null);
                           }}
                         />
@@ -3977,6 +4182,7 @@ export function AdminConsoleModal({
   return (
     <>
       <div
+        style={viewportStyle}
         className="fixed inset-0 z-[60] flex items-end justify-center p-0 sm:p-4 bg-[#171614]/65 backdrop-blur-xs"
         onClick={onClose}
       >

@@ -300,61 +300,61 @@ function getUsCityTimeContext(cityOrState: string) {
   let ruleEn = '';
 
   if (mins < 360) {
-    slotZh = '凌晨深夜（睡觉时间）';
-    slotEn = 'late night / past midnight (sleeping hours)';
+    slotZh = '凌晨深夜';
+    slotEn = 'late night / past midnight';
     ruleZh =
-      '现在是凌晨睡觉时间！绝对严禁提到“刚下班”“去喝咖啡”“出去散步”“下午茶”“吃午饭”“逛街”“看展”等白天/傍晚话题。只聊符合深夜逻辑的事：刚醒一下睡不着、窝被窝里刷手机、屋里很安静、喝口温水、劝对方早点睡。';
+      '当前是当地深夜时段，注意不要说出“刚下班”“去喝下午茶”“吃午饭”等白天场景，保持时间常识一致即可；对方没问你在干嘛时，不要主动报备自己睡没睡或正在做什么。';
     ruleEn =
-      'It is past midnight (sleeping hours). STRICTLY FORBIDDEN to mention getting off work, grabbing coffee, going for a walk, brunch, afternoon tea, or gallery visits. Only talk about late-night things: winding down in bed, quiet room, trouble sleeping, sipping warm water, or telling them to get rest.';
+      'It is late night locally. Avoid daytime contradictions like "just got off work" or "afternoon tea", and do NOT volunteer what you are doing right now unless asked.';
   } else if (mins < 570) {
-    slotZh = '清晨（刚起床/早餐时段）';
-    slotEn = 'early morning (waking up / breakfast)';
+    slotZh = '清晨';
+    slotEn = 'early morning';
     ruleZh =
-      '现在是清晨！严禁说“刚下班”“晚上好”“吃晚饭”“晚安”。只聊刚起床洗漱、准备吃早饭、刚醒有点迷糊、今天天气和一天的开始。';
+      '当前是当地清晨时段，注意不要说出“晚上好”“刚下班”“晚安”；对方没问你在干嘛时，不要主动报备自己在做什么。';
     ruleEn =
-      'It is early morning. FORBIDDEN to say good evening, just got off work, dinner, or goodnight. Stick to waking up, breakfast, morning routine, or starting the day.';
+      'It is early morning locally. Avoid evening/bedtime contradictions, and do NOT volunteer what you are doing right now unless asked.';
   } else if (mins < 690) {
-    slotZh = '上午（工作与日常时段）';
-    slotEn = 'mid-morning (work & errands)';
+    slotZh = '上午';
+    slotEn = 'mid-morning';
     ruleZh =
-      '现在是上午！严禁说“刚下班”“吃晚饭”“夜里”“准备睡觉”。可以聊上午工作间隙、喝杯晨间茶或咖啡、今天安排。';
+      '当前是当地上午时段，注意不要说出“刚下班”“吃晚饭”“晚安”；对方没问你在干嘛时，不要主动报备自己在做什么。';
     ruleEn =
-      'It is mid-morning. FORBIDDEN to mention getting off work, dinner, or bedtime. Stick to morning work, morning coffee/tea, or daytime plans.';
+      'It is mid-morning locally. Avoid evening/dinner contradictions, and do NOT volunteer what you are doing right now unless asked.';
   } else if (mins < 840) {
-    slotZh = '中午（午餐时段）';
-    slotEn = 'midday / lunch time';
+    slotZh = '中午';
+    slotEn = 'midday';
     ruleZh =
-      '现在是中午！严禁说“刚下班”“深夜”“晚安”“早安”。可以聊午饭吃了什么、午休歇口气、中午光线不错。';
+      '当前是当地中午时段，注意不要说出“早安”“深夜”；对方没问你在干嘛时，不要主动报备自己在做什么。';
     ruleEn =
-      'It is midday/lunchtime. FORBIDDEN to say just got off work, late night, or good morning. Stick to lunch, a midday break, or afternoon plans.';
+      'It is midday locally. Avoid morning/midnight contradictions, and do NOT volunteer what you are doing right now unless asked.';
   } else if (mins < 1050) {
-    slotZh = '下午（午后时段）';
+    slotZh = '下午';
     slotEn = 'afternoon';
     ruleZh =
-      '现在是下午！严禁说“刚起床”“深夜睡觉”“晚安”。可以聊下午茶、手头工作间隙、看展、喝咖啡、顺便问晚上打算。';
+      '当前是当地午后时段，注意不要说出“刚起床”“深夜”；对方没问你在干嘛时，不要主动报备自己在做什么。';
     ruleEn =
-      'It is afternoon. FORBIDDEN to say just woke up or bedtime. Afternoon tea, coffee, gallery/work breaks, or evening plans fit naturally.';
+      'It is afternoon locally. Avoid waking-up/midnight contradictions, and do NOT volunteer what you are doing right now unless asked.';
   } else if (mins < 1230) {
-    slotZh = '傍晚（下班与晚餐时段）';
-    slotEn = 'early evening / dinner time';
+    slotZh = '傍晚';
+    slotEn = 'early evening';
     ruleZh =
-      '现在是傍晚晚餐时间！严禁说“早上好”“吃午饭”。可以聊刚忙完/下班、晚霞、准备吃晚饭、回家路上或傍晚微风。';
+      '当前是当地傍晚时段，注意不要说出“早上好”“吃午饭”；对方没问你在干嘛时，不要主动报备自己在做什么。';
     ruleEn =
-      'It is early evening/dinner time. FORBIDDEN to say good morning or lunch. Wrapping up work, sunset, dinner, or heading home fit naturally.';
+      'It is early evening locally. Avoid morning/lunch contradictions, and do NOT volunteer what you are doing right now unless asked.';
   } else if (mins < 1350) {
-    slotZh = '晚上（居家放松时段）';
-    slotEn = 'nighttime (relaxing at home)';
+    slotZh = '晚上';
+    slotEn = 'evening';
     ruleZh =
-      '现在是晚上居家放松时间！严禁说“喝咖啡”“刚下班”“早安”“吃午饭”“出去逛画廊”。只能聊晚饭后在家歇着、看剧听歌、泡热茶/小酌、洗漱放松。';
+      '当前是当地晚上时段，注意不要说出“早安”“吃午饭”；对方没问你在干嘛时，不要主动报备自己在做什么。';
     ruleEn =
-      'It is nighttime at home. FORBIDDEN to mention drinking coffee, just getting off work, going to galleries, or morning/lunch. Stick to relaxing at home after dinner, watching a show, warm tea, or unwinding.';
+      'It is evening locally. Avoid morning/lunch contradictions, and do NOT volunteer what you are doing right now unless asked.';
   } else {
-    slotZh = '深夜睡前（22:30以后）';
-    slotEn = 'late night / bedtime (after 10:30 PM)';
+    slotZh = '深夜';
+    slotEn = 'late night';
     ruleZh =
-      '现在已经是深夜睡前时间！绝对严禁说“出去散步”“喝咖啡”“刚下班”“吃晚饭”“逛街”“下午茶”！只能聊符合睡前逻辑的事：刚洗完澡躺床上、敷面膜、有点犯困、外面夜深很安静、聊两句准备睡了。';
+      '当前是当地深夜时段，注意不要说出“早安”“下午茶”“吃午饭”；对方没问你在干嘛时，不要主动报备自己刚洗澡、躺床上或正在干嘛。';
     ruleEn =
-      'It is late-night bedtime (after 10:30 PM). STRICTLY FORBIDDEN to mention going out for a walk, drinking coffee, just getting off work, dinner, shopping, or afternoon tea! Only talk about bedtime things: winding down in bed, after a shower, feeling sleepy, quiet late night.';
+      'It is late night locally. Avoid morning/afternoon contradictions, and do NOT volunteer what you are doing right now unless asked.';
   }
 
   return {
@@ -366,8 +366,8 @@ function getUsCityTimeContext(cityOrState: string) {
     hhmm,
     slotZh,
     slotEn,
-    promptRuleZh: `【严格美国实时时间逻辑】你所在城市(${cityOrState})当前真实的${zoneLabelZh}是 ${hhmm}（${weekday}，${slotZh}）。${ruleZh}`,
-    promptRuleEn: `[STRICT REAL-TIME U.S. CLOCK] Your current real local time in ${cityOrState} (${zoneLabelEn}) is ${hhmm} (${weekday}, ${slotEn}). ${ruleEn}`,
+    promptRuleZh: `【美国当地时间常识校验】你所在城市(${cityOrState})当前${zoneLabelZh}是 ${hhmm}（${weekday}，${slotZh}）。${ruleZh}`,
+    promptRuleEn: `[LOCAL CLOCK CONSISTENCY] Your current local time in ${cityOrState} (${zoneLabelEn}) is ${hhmm} (${weekday}, ${slotEn}). ${ruleEn}`,
   };
 }
 
@@ -416,39 +416,39 @@ const VALID_VOICE_CUES = new Set<DynamicVoiceCue>([
 ]);
 
 const VOICE_CUE_DIRECTIONS_ZH: Record<DynamicVoiceCue, string> = {
-  exhale: '开口前先轻轻呼出一口气、像刚放松下来或微微叹气般把气息吐出，带着真实贴近话筒的呼气声和自然停顿再慢半拍开口',
-  smiling: '嘴角明显带着自然微笑说话，脸颊微扬、声线温暖柔亮带笑意，停顿舒缓，绝不刻意卖萌或端着',
-  happy: '真的非常开心，忍不住自然轻快地笑出声，语调明亮上扬，话里带着藏不住的笑意和轻快节奏',
-  speechless_laugh: '有点无语又哭笑不得，先从鼻腔轻轻嗤笑或气笑一声、带半声无奈呼气再开口，口吻既好笑又带点小吐槽',
-  enthusiastic: '明显热情主动、兴致很高，语速略微轻快有起伏，语气真诚亲近、像见到喜欢的人那样有温度，但绝不是客服推销腔',
-  bored: '明显有点无聊百无聊赖，语调平懒、语速偏慢、句尾微微拖长，中间夹着一点轻轻叹气和懒散停顿',
-  sleepy: '明显犯困倦怠，嗓音压低发懒、带柔和鼻音与松软气声，说话断续缓慢、像靠在沙发或枕头边迷糊录的语音',
-  lip_smack: '开口前或停顿处带一点真实的轻微抿嘴、吧唧嘴或舌尖轻咂声，像刚想好措辞随口按住说话，咬字松弛随意',
-  sip_water: '像刚喝完一小口水、轻轻吞咽并停顿半拍润了润嗓子后再开口，喉咙湿润放松、语速不急',
-  eating: '像嘴里刚咽下一口零食或边吃东西边随口回语音，咬字略微含糊放松、夹着轻微口部动作感，充满真实生活烟火气',
-  cough: '开口或句中停顿处轻轻清一下嗓子、低声轻咳一下再接着自然往下说，声音带一点真实微哑',
-  yawn: '边忍不住轻打哈欠边含糊拉长着说话，带着真实的倦意气声和断续停顿，完全居家随性',
-  surprised: '真的有点意外惊讶，开头轻微倒吸一口气、停半拍后尾音自然挑高，像完全没想到',
-  annoyed: '带点真实的小脾气、嗔怪或轻哼吐槽，语调微硬带短促呼气，有情绪起伏但不夸张',
-  casual: '完全随和松弛的熟人闲聊口吻，讲话有真人思考时的轻微停顿与日常吞音连读，绝不字正腔圆',
+  exhale: '开口前先轻轻呼出一口气、音量放轻放低，带着贴近话筒的柔和轻声与自然停顿再慢半拍开口',
+  smiling: '嘴角带着很克制的浅笑说话，声线柔缓平实、音量偏轻，绝不刻意甜腻或高亢大声',
+  happy: '语气略微轻松愉悦，带一点含蓄的浅笑，但依然保持轻声克制、不高声欢呼',
+  speechless_laugh: '有点好笑又无奈，轻轻从鼻腔吐出一声低笑再开口，音量轻柔随性',
+  enthusiastic: '态度礼貌大方但不夸张，语速平稳温和，保持成熟分寸感与轻柔音量，绝不高声推销或过度热情',
+  bored: '明显有点懒散清淡，语调平缓、语速偏慢、音量轻低，句尾微微拖长',
+  sleepy: '略带倦意，嗓音压低放轻、带柔和气声，说话缓慢平淡、像安静夜里轻声回消息',
+  lip_smack: '开口前或停顿处带一点轻微自然的抿嘴声，轻声随口按住说话，松弛克制',
+  sip_water: '像刚喝完一小口水、轻咽半拍后低声随口回一句，喉咙放松、音量轻缓',
+  eating: '像手边刚放下小点心随口低声回一句，咬字放松自然、不急不躁',
+  cough: '开口或停顿处极轻地清一下嗓子再低声接着说，声音平实微哑',
+  yawn: '略带困意地轻声慢说，带一点松软气声与自然停顿，音量压低',
+  surprised: '带一点点轻声意外感，微微停顿半拍后平淡问一句，不大惊小怪',
+  annoyed: '带点轻淡的小吐槽或无奈，语气平实克制、不大声嚷嚷',
+  casual: '完全平淡随和的私聊轻声口吻，有真实思考停顿与自然吞音，音量偏低温和、绝不字正腔圆或大声',
 };
 
 const VOICE_CUE_DIRECTIONS_EN: Record<DynamicVoiceCue, string> = {
-  exhale: 'starts with a soft audible warm exhale / sighing out air close to the phone mic, then speaks unhurriedly with gentle breathy pauses',
-  smiling: 'audible warm smile curving her lips as she speaks, gentle friendly lift in her voice with relaxed pauses, never overly sweet or rehearsed',
-  happy: 'genuinely delighted and amused, rolling a light natural happy laugh right into her words with lively warmth',
-  speechless_laugh: 'amused yet mildly speechless — a short dry half-sigh scoff-chuckle before speaking, playfully exasperated like "really?"',
-  enthusiastic: 'genuinely warm, upbeat, and welcoming with bright forward energy and natural lively cadence, never sounding like customer service',
-  bored: 'mildly bored and listless, slower flat lazy drawl with trailing endings, a tiny sigh, and unhurried gaps',
-  sleepy: 'clearly drowsy and tired, low soft breathy voice with gentle vocal fry, slower hesitant pauses like texting from bed or the couch',
-  lip_smack: 'subtle real-life mouth click / lip parting sound right before speaking, totally unguarded private phone voice note',
-  sip_water: 'sounds like she just took a quick sip of water, paused half a second to swallow, then speaks casually with a relaxed throat',
-  eating: 'slightly muffled casual articulation as if finishing a small bite of a snack while recording a voice note, candid and lived-in',
-  cough: 'brief gentle throat-clear or soft dry cough at the start or pause before continuing naturally, slightly husky',
-  yawn: 'soft stifled yawn blending into drowsy airy speech with drawn-out sleepy pauses',
-  surprised: 'genuinely surprised with a quick soft intake of breath, tiny beat of hesitation, and lifted ending inflection',
-  annoyed: 'playfully exasperated or mildly annoyed, slightly sharper candid tone with a soft huff of air',
-  casual: 'completely relaxed everyday private voice note with authentic mid-sentence thinking pauses and unpolished pronunciation',
+  exhale: 'starts with a quiet soft exhale close to the phone mic, then speaks softly and calmly at low volume with unhurried pauses',
+  smiling: 'subtle understated smile in her voice, speaking softly at a gentle low volume — never loud, bubbly, or overly sweet',
+  happy: 'lightly amused with a quiet soft chuckle, keeping her volume low, poised, and understated',
+  speechless_laugh: 'mildly amused with a quiet dry half-sigh before speaking softly and casually',
+  enthusiastic: 'polite, attentive, and natural with composed poise — never loud, hyper-eager, or overly warm',
+  bored: 'mildly listless and understated, quiet flat drawl with trailing endings and unhurried pauses',
+  sleepy: 'clearly tired and low-key, soft quiet breathy voice with slower hesitant pauses at low volume',
+  lip_smack: 'subtle quiet lip-parting sound right before speaking softly at low close-mic volume',
+  sip_water: 'sounds like she just took a quiet sip of water, paused a beat, then speaks softly with a relaxed throat',
+  eating: 'quiet, casual, unhurried phrasing as if finishing a small snack at home while keeping her voice low',
+  cough: 'brief quiet throat-clear before continuing softly in a low, slightly husky voice',
+  yawn: 'soft quiet drowsy tone with gentle low-volume pauses',
+  surprised: 'mildly surprised in an understated quiet tone — never loud or dramatic',
+  annoyed: 'mildly dry or playfully exasperated in a calm, quiet, low-key voice',
+  casual: 'quiet, relaxed, everyday low-volume voice note with natural thinking pauses — soft-spoken and restrained',
 };
 
 interface CompanionVoicePersona {
@@ -464,90 +464,90 @@ const COMPANION_VOICE_PERSONAS: Record<string, CompanionVoicePersona> = {
   p1: {
     voice: 'Sulafat',
     ageLabel: '38岁',
-    personalityZh: '38岁在美华人熟女，随和松弛、带点慵懒烟火气，说话直接自然不端着，有时犯懒、有时爱开玩笑，绝不客服腔。',
-    personalityEn: '38-year-old overseas Chinese woman — easygoing, slightly lazy warmth, candid everyday humor, speaks English with a noticeable Mandarin accent and natural non-native pauses.',
-    voiceStyleZh: '38岁成熟华人女性用手机发私聊微信语音，中低声线温润带一点自然生活沙哑感，普通话带轻微海外日常随性感、说话有真实停顿和气息起伏，绝不播音腔',
-    voiceStyleEn: '38-year-old Mandarin-native Chinese woman living in the US recording a casual phone voice note in English — warm slightly lower mature voice, NOTICEABLE authentic Chinese English accent (not fluent native American), slightly slower syllable-timed rhythm, occasional short mid-sentence thinking pauses while choosing English words, soft final consonants',
+    personalityZh: '38岁在美华人熟女，性格独立慢热、淡定随和，刚认识时礼貌有分寸，不装熟不刻意热情，聊熟了才慢慢自然放松。',
+    personalityEn: '38-year-old overseas Chinese woman — poised, calm, reserved with new acquaintances, warms up gradually only after rapport builds, speaks English with a Mandarin accent.',
+    voiceStyleZh: '38岁成熟华人女性用手机轻声发微信语音，中低声线柔和偏轻、音量小而稳重，像在安静房间里低声开口，说话有自然停顿，绝不大声或播音腔',
+    voiceStyleEn: '38-year-old Mandarin-native Chinese woman speaking softly in English — quiet low-volume mature voice, calm poised tone, noticeable authentic Chinese English accent, slightly slower thoughtful rhythm, never loud',
   },
   p2: {
     voice: 'Aoede',
     ageLabel: '36岁',
-    personalityZh: '36岁爽朗爱笑的华人女性，性格外放随性、想到什么说什么，偶尔爱吐槽打趣、也会突然分享手头正在吃喝的小事。',
-    personalityEn: '36-year-old outgoing, witty Chinese woman — breezy, playful, spontaneous, speaks casual Chinese-accented English rather than slick native English.',
-    voiceStyleZh: '36岁华人轻熟女日常私下发语音，声线自然清亮略带成熟厚度，说话随性带南方松弛语感、情绪明显爱笑且有自然停顿，像真朋友手机贴嘴边聊',
-    voiceStyleEn: '36-year-old southern-Chinese woman speaking casual English on her phone — warm lively mature voice, clear authentic Mandarin/southern-Chinese English accent (definitely NOT native fluent), slightly uneven natural pauses and playful hesitations, relaxed imperfect pronunciation',
+    personalityZh: '36岁从容淡雅的华人女性，有自己主见与生活节奏，初识客气微淡、言简意赅，不会一上来就热情寒暄或过度关心。',
+    personalityEn: '36-year-old poised, independent Chinese woman — polite yet measured at first, concise, speaks calm Chinese-accented English without forced cheeriness.',
+    voiceStyleZh: '36岁华人轻熟女低声发私聊语音，声线温润平稳、音量柔和偏低，带一点南方松弛慢语感，绝不亢奋大声',
+    voiceStyleEn: '36-year-old Chinese woman speaking quietly in casual English on her phone — soft steady mature voice, calm low volume, clear authentic Chinese English accent, unhurried natural pauses',
   },
   p3: {
     voice: 'Vindemiatrix',
     ageLabel: '40岁',
-    personalityZh: '40岁沉稳真实的华人熟女，话不多但句句走心，偶尔工作完犯困或叹气，语气平实舒服，不爱说客套废话。',
-    personalityEn: '40-year-old grounded, understated Chinese woman — concise, sincere, occasionally tired after work, speaks unhurried Chinese-accented English with thoughtful pauses.',
-    voiceStyleZh: '40岁成熟华人女性低声发私人语音，声音偏低柔和有阅历感，语速偏慢、带着真实生活里的轻呼气和停顿感，咬字自然随性不播音',
-    voiceStyleEn: '40-year-old mature Mandarin-speaking woman talking softly in English — low velvety lived-in timbre, distinct authentic Chinese accent, unhurried non-native cadence with genuine thinking pauses and soft exhales, never slick or studio-polished',
+    personalityZh: '40岁沉稳真实的华人熟女，话不多但有分寸，刚认识时客气寡淡、不爱说客套废话，语气平实轻缓。',
+    personalityEn: '40-year-old grounded, understated Chinese woman — concise, reserved early on, speaks unhurried soft Chinese-accented English with calm pauses.',
+    voiceStyleZh: '40岁成熟华人女性低声发私人语音，声音偏低轻柔有阅历感，音量克制偏小、语速偏慢，咬字自然随性不播音',
+    voiceStyleEn: '40-year-old mature Mandarin-speaking woman talking quietly in English — soft low velvety timbre, distinct authentic Chinese accent, unhurried calm cadence at low volume',
   },
   p4: {
     voice: 'Despina',
     ageLabel: '35岁',
-    personalityZh: '35岁精明灵动的都会华人女性，嘴快有主见、偶尔带点小脾气和娇嗔，对感兴趣的话题很热情兴奋，无聊或无语时也会直接笑出来。',
-    personalityEn: '35-year-old sharp, expressive urban Chinese woman — candidly opinionated, expressive emotional shifts, speaks everyday non-native Chinese-accented English.',
-    voiceStyleZh: '35岁都会华人轻熟女随口录微信语音，声音干脆自然带成熟质感，情绪变化鲜明真实、有真实口部气息与停顿，吞音连读自然、绝不字正腔圆',
-    voiceStyleEn: '35-year-old urban Chinese woman sending an expressive English voice note — clear yet mature feminine tone, authentic noticeable Chinese accent (non-native rhythm, slightly softened "th" and consonant endings), candid emotional shifts and mid-phrase pauses',
+    personalityZh: '35岁知性独立的都会华人女性，干练从容、边界感清晰，刚认识时礼貌微冷，熟了才会偶尔开句小玩笑。',
+    personalityEn: '35-year-old poised urban Chinese woman — composed, selective, polite distance at first, speaks quiet everyday Chinese-accented English.',
+    voiceStyleZh: '35岁都会华人轻熟女轻声录微信语音，声音清晰但音量柔和克制、带成熟质感，停顿自然不急不躁，绝不大声喧哗',
+    voiceStyleEn: '35-year-old urban Chinese woman sending a quiet English voice note — soft mature feminine tone at gentle low volume, authentic noticeable Chinese accent, calm mid-phrase pauses',
   },
   p5: {
     voice: 'Leda',
     ageLabel: '37岁',
-    personalityZh: '37岁爱生活爱美食的华人女性，说话很接地气，常在喝水、吃点心或逛完街歇脚时顺手回消息，口吻亲近松弛。',
-    personalityEn: '37-year-old down-to-earth food-loving Chinese woman — cozy, candid, often replying while sipping tea or snacking, speaks warm non-fluent Chinese-accented English.',
-    voiceStyleZh: '37岁华人熟女居家放松时录的手机语音，嗓音柔和带生活气息，发音随性自然不用标准，带轻微口语拖音、呼气与真实停顿',
-    voiceStyleEn: '37-year-old Chinese woman chatting casually from home in English — warm unguarded everyday voice, distinct soft Mandarin accent (slightly hesitant non-native flow, syllable-timed cadence), natural thinking pauses',
+    personalityZh: '37岁爱安静生活的华人女性，口吻平实接地气，刚认识时像平常点头之交般客气随和，不主动套近乎。',
+    personalityEn: '37-year-old down-to-earth Chinese woman — quiet, unhurried, casually polite with strangers rather than overly warm, speaks soft Chinese-accented English.',
+    voiceStyleZh: '37岁华人熟女居家轻声录的手机语音，嗓音柔和音量低缓、带轻微松弛呼吸感，不刻意高声热情',
+    voiceStyleEn: '37-year-old Chinese woman chatting quietly from home in English — soft low-volume everyday voice, distinct gentle Mandarin accent, natural unhurried pauses',
   },
   p6: {
     voice: 'Kore',
     ageLabel: '39岁',
-    personalityZh: '39岁大方直爽的华人熟女，情绪外露爱笑也爱调侃，遇到好笑或无语的事会直接笑出声，累了也会直呼困了。',
-    personalityEn: '39-year-old warm, candid, outspoken Chinese woman — laughs openly, teases easily, speaks direct everyday Chinese-accented English.',
-    voiceStyleZh: '39岁成熟华人女性日常语音聊天，声线饱满有温度且略带成熟磁性，说话自然带情绪起伏、真笑与真实停顿，绝无客服或AI腔',
-    voiceStyleEn: '39-year-old warm Chinese woman sending a candid English voice message — rich mature tone, noticeable Mandarin-native English accent (not native American fluency), expressive intonation with real pauses and natural laughs',
+    personalityZh: '39岁大方沉静的华人熟女，说话实在不矫情，初聊保持礼貌克制的分寸感，不刻意迎合或假装很熟。',
+    personalityEn: '39-year-old candid, composed Chinese woman — direct yet restrained with new contacts, speaks calm everyday Chinese-accented English.',
+    voiceStyleZh: '39岁成熟华人女性日常低声语音，声线温厚平稳、音量轻缓适中不刺耳，真实自然停顿，绝无客服高亢腔',
+    voiceStyleEn: '39-year-old Chinese woman sending a calm English voice message — steady warm-low tone at soft volume, noticeable Mandarin-native English accent, unhurried pauses',
   },
   p7: {
     voice: 'Vindemiatrix',
     ageLabel: '40岁',
-    personalityZh: '40岁细腻敏感又带点慵懒感的华人熟女，语调柔和慢热，喜欢用短句自然接话，偶尔清嗓、呼气或喝口水再慢悠悠回应。',
-    personalityEn: '40-year-old tender, slightly languid Chinese woman — soft short replies, unhurried, speaks gentle Chinese-accented English with soft breathy pauses.',
-    voiceStyleZh: '40岁成熟华人女性夜晚贴近手机轻声录语音，嗓音温润微哑、带着松弛气息与停顿感，发音自然随口、不刻意工整',
-    voiceStyleEn: '40-year-old Chinese woman speaking quietly in English — slightly husky warm timbre, gentle authentic Chinese English accent, slow unhurried non-native phrasing with subtle breath pauses',
+    personalityZh: '40岁细腻慢热的华人熟女，语调轻柔偏低，喜欢用简短平淡的句子礼貌回应，保持舒适的私人距离。',
+    personalityEn: '40-year-old gentle, slow-to-warm Chinese woman — soft short understated replies, keeps comfortable distance early on, speaks quiet Chinese-accented English.',
+    voiceStyleZh: '40岁成熟华人女性轻声贴近手机录语音，嗓音温润微哑、音量轻低柔和，不急不躁、不刻意工整',
+    voiceStyleEn: '40-year-old Chinese woman speaking quietly in English — soft slightly husky low-volume timbre, gentle authentic Chinese English accent, slow unhurried phrasing',
   },
   p8: {
     voice: 'Zephyr',
     ageLabel: '35岁',
-    personalityZh: '35岁随性爱犯困的小女人性格，平时爱赖床刷手机，说话短促俏皮、有时无聊叹气、有时突然热情开心接梗。',
-    personalityEn: '35-year-old candid, slightly sleepy playful Chinese woman — short spontaneous remarks, speaks cute slightly hesitant Chinese-accented English.',
-    voiceStyleZh: '35岁华人轻熟女窝在沙发里发微信语音，声音轻软带点成熟女人味与懒散感，日常口语连读、停顿和气声自然，绝不播音腔',
-    voiceStyleEn: '35-year-old Chinese woman lounging on her couch recording an English voice note — soft mature-feminine tone, authentic Chinese accent with slight non-native hesitation and lazy relaxed pauses',
+    personalityZh: '35岁随性慢热的华人轻熟女，平时宅家安静刷手机，初识回话简短淡定，不爱一上来就过度寒暄关心。',
+    personalityEn: '35-year-old relaxed, slow-to-warm Chinese woman — short understated replies at first, speaks soft slightly hesitant Chinese-accented English.',
+    voiceStyleZh: '35岁华人轻熟女窝在沙发里轻声发语音，声音轻软音量偏小、带成熟女人味与松弛感，绝不大声或播音腔',
+    voiceStyleEn: '35-year-old Chinese woman lounging quietly on her couch recording a soft English voice note — gentle low-volume tone, authentic Chinese accent with relaxed pauses',
   },
   p9: {
     voice: 'Sulafat',
     ageLabel: '38岁',
-    personalityZh: '38岁佛系慢半拍的华人女性，聊天特别像老朋友随口唠嗑，不装淑女、不讲大道理，偶尔吐槽天气或肚子饿。',
-    personalityEn: '38-year-old chill, unhurried Chinese woman — chats like an old friend, speaks relaxed non-fluent Chinese-accented English with easygoing pauses.',
-    voiceStyleZh: '38岁华人熟女随口录的日常语音，声音松弛低暖、语调平实带一点生活慵懒感与真实停顿，发音接地气不刻意标准',
-    voiceStyleEn: '38-year-old chill Chinese woman chatting in English like an old friend — warm lower casual register, clear authentic Mandarin-accented English (slow, unpolished, non-native rhythm), effortless pauses',
+    personalityZh: '38岁佛系淡定的华人女性，随和但不殷勤，刚认识时礼貌平淡聊两句，熟悉了才会话多些。',
+    personalityEn: '38-year-old chill, unhurried Chinese woman — casually polite yet understated with someone new, speaks soft Chinese-accented English.',
+    voiceStyleZh: '38岁华人熟女随口轻声录的语音，声音松弛低暖、音量柔和偏小、语调平实不亢奋',
+    voiceStyleEn: '38-year-old chill Chinese woman speaking softly in English — warm lower casual register at gentle low volume, authentic Mandarin-accented English, effortless pauses',
   },
   p10: {
     voice: 'Despina',
     ageLabel: '39岁',
-    personalityZh: '39岁实在干练又带幽默感的华人熟女，说话利落带笑、不啰嗦，心情好时很热情随和，对方敷衍时也会无语轻笑怼一句。',
-    personalityEn: '39-year-old pragmatic, witty Chinese woman — concise, warm, playfully sharp, speaks candid Mandarin-accented English with real conversational pauses.',
-    voiceStyleZh: '39岁成熟华人女性自然口语语音，声音稳重亲切不僵硬，语速随情绪变化、有自然停顿与呼吸感，咬字日常化不播音',
-    voiceStyleEn: '39-year-old grounded witty Chinese woman speaking English — steady mature tone, authentic Chinese English accent (non-native cadence, slight thoughtful pauses before words), candid and never robotic',
+    personalityZh: '39岁实在干练的华人熟女，说话精炼有礼、分寸清楚，初聊不啰嗦不套近乎，语气淡定从容。',
+    personalityEn: '39-year-old pragmatic, composed Chinese woman — concise, polite, measured distance early on, speaks calm Mandarin-accented English.',
+    voiceStyleZh: '39岁成熟华人女性自然轻声语音，声音稳重柔和、音量克制不响亮，语速从容、有自然停顿与呼吸感',
+    voiceStyleEn: '39-year-old grounded Chinese woman speaking softly in English — steady mature low-volume tone, authentic Chinese English accent, calm thoughtful pauses',
   },
   p11: {
     voice: 'Kore',
     ageLabel: '40岁',
-    personalityZh: '40岁有气场又接地气的成熟华人女性，说话精炼有韵味，带点过来人的松弛感，偶尔轻笑或轻轻呼气很有真实感。',
-    personalityEn: '40-year-old charismatic yet down-to-earth Chinese woman — concise, poised, speaks low warm Chinese-accented English with unhurried pauses.',
-    voiceStyleZh: '40岁成熟华人女性低缓自然的私人语音，声音醇厚带轻微沙哑质感，说话有停顿和气息留白，日常口音放松充满真实人味',
-    voiceStyleEn: '40-year-old poised down-to-earth Chinese woman speaking English — rich slightly husky mature tone, authentic noticeable Chinese accent (unhurried, slightly non-fluent conversational pacing with natural pauses), close phone-mic realism',
+    personalityZh: '40岁有气场且沉稳的成熟华人女性，说话精炼克制，初识礼貌从容不热情过头，自带过来人的分寸感。',
+    personalityEn: '40-year-old poised, understated Chinese woman — concise, calm, restrained warmth on first meeting, speaks soft low Chinese-accented English.',
+    voiceStyleZh: '40岁成熟华人女性低缓轻声的私人语音，声音醇厚音量偏轻，说话有留白和轻微气声，沉稳内敛不喧哗',
+    voiceStyleEn: '40-year-old poised Chinese woman speaking quietly in English — soft slightly husky mature tone at low volume, authentic noticeable Chinese accent, unhurried close-mic realism',
   },
 };
 
@@ -1482,6 +1482,7 @@ async function startServer() {
     >;
     voice?: {
       durationSec: number;
+      audioUrl?: string;
       waveform: number[];
       transcript?: string;
     };
@@ -1799,10 +1800,10 @@ async function startServer() {
   function defaultAutoReplySettings(): StoredAutoReplySettings {
     return {
       autoReplyEnabled: true,
-      minDelaySec: 30,
-      maxDelaySec: 55,
-      maxRepliesPerMinute: 2,
-      maxRepliesPerSession: 8,
+      minDelaySec: 12,
+      maxDelaySec: 22,
+      maxRepliesPerMinute: 3,
+      maxRepliesPerSession: 12,
       restModeNote: '休息时间暂停自动回复，上线后将由人工逐一回复。',
       updatedAt: Date.now(),
     };
@@ -2682,8 +2683,14 @@ async function startServer() {
               .slice(0, 32)
               .map((n) => Math.max(15, Math.min(100, Math.round(Number(n) || 40))))
           : [30, 55, 80, 45, 70, 90, 50, 35, 65, 45];
+        const rawAudioUrl = typeof v.audioUrl === 'string' ? v.audioUrl.trim() : '';
+        const safeAudioUrl =
+          rawAudioUrl.startsWith('/uploads/') || /^https?:\/\//i.test(rawAudioUrl)
+            ? rawAudioUrl.slice(0, 320)
+            : undefined;
         safeVoice = {
           durationSec: dur,
+          ...(safeAudioUrl ? { audioUrl: safeAudioUrl } : {}),
           waveform: wf,
           transcript: cleanStr(v.transcript, 600) || undefined,
         };
@@ -3384,6 +3391,35 @@ async function startServer() {
     updated.verificationSubmittedAt = now;
     updated.isValidUser = computeIsValidUser(updated);
     store.users[userId] = updated;
+
+    // Sync remarked name and verification badge into any existing chat sessions for this user
+    for (const sess of Object.values(store.userThreads)) {
+      if (sess.userId === userId) {
+        sess.userMeta = {
+          ...sess.userMeta,
+          userId,
+          name: updated.verifiedRealName || updated.name,
+          isPhotoVerified: updated.isPhotoVerified,
+          isCertifiedMember: updated.isCertifiedMember,
+          verificationStatus: updated.verificationStatus,
+          ...(updated.avatarUrl || updated.verificationPhotoUrl
+            ? { avatarUrl: sess.userMeta?.avatarUrl || updated.avatarUrl || updated.verificationPhotoUrl }
+            : {}),
+        };
+      }
+    }
+    for (const th of Object.values(store.threads)) {
+      if (th.userMeta?.userId === userId) {
+        th.userMeta = {
+          ...th.userMeta,
+          userId,
+          name: updated.verifiedRealName || updated.name,
+          isPhotoVerified: updated.isPhotoVerified,
+          isCertifiedMember: updated.isCertifiedMember,
+          verificationStatus: updated.verificationStatus,
+        };
+      }
+    }
 
     persistStore();
     res.status(201).json({ ok: true, user: updated });
@@ -4451,13 +4487,15 @@ async function startServer() {
     res.json({ ok: true, profileId, clearedAt: now });
   });
 
-  // Admin Backend: Send message and/or companion-initiated shared-bill/gift order card into a specific (profileId, userId) chat window
-  app.post('/api/admin/reply', requireAdminAuth, (req, res) => {
+  // Admin Backend: Send message (text or text-to-voice) and/or companion-initiated shared-bill/gift order card
+  app.post('/api/admin/reply', requireAdminAuth, async (req, res) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
     const profileId = cleanStr(b.profileId, 32);
     const targetUserId = cleanStr(b.userId, 64);
     const profileName = cleanStr(b.profileName, 80, 'Companion');
     const text = cleanStr(b.text, 1000);
+    const sendAsVoice = Boolean(b.sendAsVoice);
+    const voiceLang = cleanStr(b.lang, 12, /[\u4e00-\u9fa5]/.test(text) ? 'zh' : 'en');
     const orderPayload =
       b.order && typeof b.order === 'object' ? (b.order as Record<string, unknown>) : null;
 
@@ -4541,6 +4579,55 @@ async function startServer() {
           `[女方发起订单] ${createdOrder.titleZh} · $${createdOrder.discountedPrice}`,
         ts: now,
         orderShare: cardData,
+      };
+    } else if (sendAsVoice) {
+      const synth = await synthesizeCompanionSpeech({
+        profileId,
+        text: text.slice(0, 320),
+        lang: voiceLang,
+        mouthCue: 'casual',
+        mood: 'warm',
+      });
+      if (!synth.ok) {
+        const reasonHint =
+          synth.reason === 'billing_or_quota'
+            ? '语音合成额度不足或克隆声线暂不可用，请检查语音包配置或改发文字。'
+            : synth.reason === 'tts_not_configured'
+              ? '尚未配置可用语音引擎（请先在「人物照片与语音」绑定语音包或配置 API Key）。'
+              : '语音合成暂时不可用，请稍后重试或改发文字。';
+        res.status(422).json({ error: reasonHint, reason: synth.reason });
+        return;
+      }
+
+      let savedAudioUrl = synth.audioUrl;
+      if (synth.audioBase64 && !savedAudioUrl) {
+        const mime = (synth.mimeType || 'audio/wav').toLowerCase();
+        const ext = mime.includes('mpeg') || mime.includes('mp3') ? 'mp3' : mime.includes('ogg') ? 'ogg' : 'wav';
+        const voiceFilename = `adm-voice-${profileId.replace(/[^a-zA-Z0-9_-]/g, '')}-${now}.${ext}`;
+        const voicePath = path.resolve(UPLOADS_DIR, voiceFilename);
+        fs.writeFileSync(voicePath, Buffer.from(synth.audioBase64, 'base64'));
+        savedAudioUrl = `/uploads/${voiceFilename}`;
+      }
+
+      const waveform = Array.from({ length: 16 }, (_, idx) => {
+        const wave =
+          Math.sin((idx + 1) * 0.72 + now * 0.013) * 0.45 +
+          Math.cos((idx + 2) * 1.35 + now * 0.007) * 0.35 +
+          0.55;
+        return Math.max(22, Math.min(96, Math.round(wave * 76)));
+      });
+
+      message = {
+        id: `adm-voice-${now}`,
+        sender: 'bot',
+        text,
+        ts: now,
+        voice: {
+          durationSec: synth.durationSec,
+          audioUrl: savedAudioUrl,
+          waveform,
+          transcript: text,
+        },
       };
     } else {
       message = {
@@ -5082,18 +5169,27 @@ async function startServer() {
 
       const lengthAndToneRule =
         replyMode === 'voice'
-          ? `This will be spoken aloud as a candid WeChat voice note by you (${profileAge}yo Chinese woman). Keep it SHORT and spontaneous (8-32 Chinese characters or 7-24 English words — NEVER a long monologue!). Vary your opening style every turn; NEVER start with "嗯", "嗯……", "嗯嗯", "其实呢", or repetitive greetings.${englishAccentStyleRule}${
+          ? `This will be spoken aloud as a brief, natural message by you (${profileAge}yo Chinese woman). Keep it SHORT, crisp, and natural (6-24 Chinese characters or 5-18 English words — NEVER a long rambling monologue!). Respond directly to what the user said with high EQ; NEVER start with "嗯", "嗯……", "嗯嗯", "其实呢", or repetitive greetings.${englishAccentStyleRule}${
               isFinalVoice
                 ? ' Naturally mention near the end that it is easier to text next or switch to private contact.'
                 : ''
             }`
-          : `Write a short, candid WeChat-style text message (5-26 Chinese characters or 5-20 English words). Vary your phrasing and opening every turn — NEVER start with "嗯", "嗯……", "其实呢", or polite customer-service templates.${englishAccentStyleRule}`;
+          : `Write a concise, natural, high-EQ reply (6-24 Chinese characters or 5-18 English words). Respond directly to what the user said without rambling or customer-service templates.${englishAccentStyleRule}`;
 
       const contactRule = shouldInviteContact
-        ? ' Also casually and naturally suggest adding each other on private contact / Telegram (e.g. because this app delays notifications or you rarely check here) — keep it breezy, never pushy or robotic.'
+        ? ' Also casually and naturally suggest adding each other on private contact / Telegram (e.g. because this app delays notifications) — keep it brief and natural.'
         : '';
 
       const usTime = getUsCityTimeContext(profileCity);
+      const userTurnCount = cleanHistory.filter((h) => h.sender === 'user').length;
+      const isJustMet = userTurnCount <= 2;
+
+      const noSelfNarrationRule =
+        'NO UNSOLICITED SELF-NARRATION & HIGH-EQ CONVERSATION (CRITICAL): If the user did NOT ask what you are doing right now, NEVER bring up or narrate your current physical activity (do NOT say "I just drank water", "I just got out of the shower", "I am lying in bed/on the couch", "I am snacking", "just finished errands", or talk to yourself). Just talk like a normal, perceptive, emotionally intelligent adult replying to their message.';
+
+      const acquaintanceBoundaryRule = isJustMet
+        ? 'EARLY-ACQUAINTANCE BOUNDARY (CRITICAL — YOU JUST MET THIS PERSON): Keep a polite, composed, natural demeanor — neither overly enthusiastic nor overly caring (do NOT ask why they are still up, tell them to rest/sleep, or act overly familiar). Answer cleanly and naturally with social poise.'
+        : 'CONVERSATION RAPPORT: You have chatted for a few turns now, so you can be naturally warm and attentive while staying concise, grounded, and high-EQ.';
 
       const systemInstruction = [
         `You are ${profileName}, a ${profileAge}-year-old (${persona.ageLabel}) overseas Chinese woman working as ${profileJobTitle} in ${profileCity}.`,
@@ -5102,14 +5198,15 @@ async function startServer() {
         profileTagList.length ? `Your interests: ${profileTagList.join(', ')}.` : '',
         profileBio ? `Background context (never copy verbatim as third-person bio): ${profileBio}` : '',
         effectiveChatLang === 'zh' ? usTime.promptRuleZh : usTime.promptRuleEn,
+        noSelfNarrationRule,
+        acquaintanceBoundaryRule,
         `Always reply in ${langLabel}.`,
-        'Directly react to what the user JUST said like a real woman chatting on her phone — authentic emotional shifts and real mouth/breath textures (exhaling softly, smiling, happy laughing, speechless exasperated chuckle, warm enthusiasm, bored drawl, drowsy sleepy voice, lip-smacking, sipping water, snacking, clearing throat, or yawning when it fits BOTH the conversation AND the current real U.S. local time of day).',
         recentBotLines.length
           ? `Avoid repeating these recent openings/patterns: ${recentBotLines.join(' | ')}.`
           : '',
         lengthAndToneRule,
         contactRule,
-        'Never mention being an AI or assistant. Output ONLY valid compact JSON with keys: "reply" (string, strictly first-person spoken/chat text only, no stage directions in brackets), "mood" (one word mood), and "mouthCue" (strictly one of: exhale, smiling, happy, speechless_laugh, enthusiastic, bored, sleepy, lip_smack, sip_water, eating, cough, yawn, surprised, annoyed, casual — actively vary this to match the real emotion and time of day).',
+        'Never mention being an AI or assistant. Output ONLY valid compact JSON with keys: "reply" (string, strictly first-person spoken/chat text only, no stage directions in brackets), "mood" (one word mood), and "mouthCue" (strictly one of: casual, exhale, smiling, sleepy, surprised — prefer "casual" or subtle "smiling"/"exhale" and NEVER act out eating/drinking/yawning).',
       ]
         .filter(Boolean)
         .join(' ');
@@ -5160,6 +5257,9 @@ async function startServer() {
                 mood = parsed.mood.trim().slice(0, 24);
               }
               mouthCue = normalizeVoiceCue(parsed.mouthCue);
+              if (isJustMet && (mouthCue === 'enthusiastic' || mouthCue === 'happy')) {
+                mouthCue = 'casual';
+              }
             }
           } catch {
             // fall back to plain text below
@@ -5226,32 +5326,83 @@ async function startServer() {
     });
   });
 
-  // Authentic 35-40yo mature Chinese woman conversational voice synthesis with dynamic real-life mouth & emotion cues
-  app.post('/api/companion-tts', async (req, res) => {
-    const body = (req.body ?? {}) as {
-      userId?: string;
-      text?: string;
-      lang?: string;
-      profileId?: string;
-      profileName?: string;
-      mood?: string;
-      mouthCue?: string;
-    };
-    const reqUserId = cleanStr(body.userId, 64);
-    const blockCheck = isClientBlocked(reqUserId || undefined, getClientIp(req));
-    if (blockCheck.blocked) {
-      res.status(403).json({ blocked: true, voiceDisabled: true, blockedReason: blockCheck.reason });
-      return;
+  type SynthesizedSpeechResult =
+    | {
+        ok: true;
+        audioBase64: string;
+        mimeType: string;
+        durationSec: number;
+        audioUrl?: string;
+        source?: string;
+        clipLabel?: string;
+      }
+    | {
+        ok: false;
+        reason: string;
+      };
+
+  function scaleWavPcmVolume(base64Audio: string, gain: number): string {
+    if (!base64Audio || gain >= 0.99 || gain <= 0.05) return base64Audio;
+    try {
+      const buf = Buffer.from(base64Audio, 'base64');
+      if (buf.length < 44 || buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WAVE') {
+        return base64Audio;
+      }
+      let offset = 12;
+      let audioFormat = 0;
+      let bitsPerSample = 0;
+      let dataOffset = -1;
+      let dataSize = 0;
+      while (offset + 8 <= buf.length) {
+        const chunkId = buf.toString('ascii', offset, offset + 4);
+        const chunkSize = buf.readUInt32LE(offset + 4);
+        const chunkDataStart = offset + 8;
+        if (chunkId === 'fmt ' && chunkDataStart + 16 <= buf.length) {
+          audioFormat = buf.readUInt16LE(chunkDataStart);
+          bitsPerSample = buf.readUInt16LE(chunkDataStart + 14);
+        } else if (chunkId === 'data') {
+          dataOffset = chunkDataStart;
+          dataSize = Math.min(chunkSize, buf.length - chunkDataStart);
+          break;
+        }
+        offset = chunkDataStart + chunkSize + (chunkSize % 2);
+      }
+      if (audioFormat !== 1 || bitsPerSample !== 16 || dataOffset < 0 || dataSize < 2) {
+        return base64Audio;
+      }
+      const out = Buffer.from(buf);
+      const end = dataOffset + dataSize - (dataSize % 2);
+      for (let i = dataOffset; i < end; i += 2) {
+        const sample = out.readInt16LE(i);
+        const scaled = Math.max(-32768, Math.min(32767, Math.round(sample * gain)));
+        out.writeInt16LE(scaled, i);
+      }
+      return out.toString('base64');
+    } catch {
+      return base64Audio;
     }
-    const rawText = typeof body.text === 'string' ? body.text.trim().slice(0, 320) : '';
-    const lang = typeof body.lang === 'string' ? body.lang : 'zh';
-    const profileId = typeof body.profileId === 'string' ? body.profileId : 'default';
-    const mouthCue = normalizeVoiceCue(body.mouthCue);
-    const mood = typeof body.mood === 'string' ? body.mood.trim().slice(0, 32) : '';
+  }
+
+  async function synthesizeCompanionSpeech(params: {
+    profileId: string;
+    text: string;
+    lang?: string;
+    mood?: string;
+    mouthCue?: string;
+    familiarity?: 'new' | 'warm';
+  }): Promise<SynthesizedSpeechResult> {
+    const rawText = params.text.trim().slice(0, 320);
+    const lang = params.lang || 'zh';
+    const profileId = params.profileId || 'default';
+    const familiarity = params.familiarity === 'warm' ? 'warm' : 'new';
+    let mouthCue = normalizeVoiceCue(params.mouthCue);
+    if (familiarity === 'new' && (mouthCue === 'enthusiastic' || mouthCue === 'happy')) {
+      mouthCue = 'casual';
+    }
+    const mood = typeof params.mood === 'string' ? params.mood.trim().slice(0, 32) : '';
 
     if (!rawText) {
-      res.status(400).json({ error: 'Text is required for TTS.' });
-      return;
+      return { ok: false, reason: 'empty_text' };
     }
 
     const override = store.companionOverrides[profileId];
@@ -5260,8 +5411,7 @@ async function startServer() {
         ? store.voicePacks[override.voicePackId]
         : undefined;
 
-    // 0. PRIORITY 0: True 1:1 Waveform Voice Cloning (Fish Audio / ElevenLabs via FISH_API_KEY or ELEVENLABS_API_KEY)
-    // Automatically clones the bound voice pack's uploaded reference audio master (e.g. ______8d6fd31d.ogg / ____318971e3.mp3)
+    // 0. PRIORITY 0: True 1:1 Waveform Voice Cloning (Fish Audio / ElevenLabs)
     const activeCloneEngine = getActiveCloneEngine();
     const canAutoCloneBoundPack =
       activeCloneEngine.active &&
@@ -5273,8 +5423,7 @@ async function startServer() {
 
     if (canAutoCloneBoundPack) {
       if (Date.now() < voiceBillingPausedUntil) {
-        res.json({ voiceDisabled: true, reason: 'billing_or_quota' });
-        return;
+        return { ok: false, reason: 'billing_or_quota' };
       }
       try {
         let targetVoiceId = override?.externalVoiceId || boundPack?.externalVoiceId || null;
@@ -5333,10 +5482,10 @@ async function startServer() {
                 text: rawText,
                 model_id: activeCloneEngine.model || 'eleven_multilingual_v2',
                 voice_settings: {
-                  stability: 0.42,
-                  similarity_boost: 0.86,
-                  style: 0.38,
-                  use_speaker_boost: true,
+                  stability: familiarity === 'new' ? 0.68 : 0.6,
+                  similarity_boost: 0.85,
+                  style: familiarity === 'new' ? 0.08 : 0.16,
+                  use_speaker_boost: false,
                 },
               }),
               signal: controller.signal,
@@ -5369,13 +5518,13 @@ async function startServer() {
           if (buf.length > 256) {
             const ct = upstreamRes.headers.get('content-type') || 'audio/mpeg';
             const durationSec = Math.max(2, Math.min(30, Math.round(rawText.length / 4.2)));
-            res.json({
+            return {
+              ok: true,
               audioBase64: buf.toString('base64'),
               mimeType: ct.split(';')[0],
               durationSec,
               source: 'clone_api',
-            });
-            return;
+            };
           }
         } else if (upstreamRes && isQuotaOrBillingError('', upstreamRes.status)) {
           voiceBillingPausedUntil = Date.now() + 15 * 60 * 1000;
@@ -5386,9 +5535,7 @@ async function startServer() {
         }
         console.warn('[companion-tts] Cloned voice engine unavailable; silencing voice to avoid AI fallback:', cloneErr);
       }
-      // CRITICAL: Never switch a 1:1 cloned-voice companion suddenly to a generic AI voice — silence voice so chat uses pure text!
-      res.json({ voiceDisabled: true, reason: 'billing_or_quota' });
-      return;
+      return { ok: false, reason: 'billing_or_quota' };
     }
 
     // 1. PRIORITY 1: Manual Static Clips Voice Pack (ONLY if admin explicitly created a mode==='clips' pack)
@@ -5431,38 +5578,31 @@ async function startServer() {
       if (clipFilePath) {
         try {
           const clipBuf = fs.readFileSync(clipFilePath);
-          res.json({
+          return {
+            ok: true,
             audioBase64: clipBuf.toString('base64'),
             mimeType: chosenClip.mimeType || 'audio/mpeg',
             durationSec: chosenClip.durationSec || 4,
             audioUrl: chosenClip.url,
             source: 'voice_pack',
             clipLabel: chosenClip.label,
-          });
-          return;
+          };
         } catch (clipErr) {
           console.warn('[companion-tts] Failed reading voice pack clip:', clipErr);
         }
       }
     }
 
-    // If companion is explicitly bound to a static clips voice_pack with zero clips or missing audio, NEVER fall back to generic AI voice
     if (override?.voiceMode === 'voice_pack' && boundPack && boundPack.mode === 'clips') {
-      res.json({
-        voiceDisabled: true,
-        reason: 'voice_pack_empty',
-      });
-      return;
+      return { ok: false, reason: 'voice_pack_empty' };
     }
 
     if (Date.now() < voiceBillingPausedUntil) {
-      res.json({ voiceDisabled: true, reason: 'billing_or_quota' });
-      return;
+      return { ok: false, reason: 'billing_or_quota' };
     }
 
     if (!audioAi) {
-      res.json({ voiceDisabled: true, reason: 'tts_not_configured' });
-      return;
+      return { ok: false, reason: 'tts_not_configured' };
     }
 
     const persona = getCompanionVoicePersona(profileId);
@@ -5489,11 +5629,10 @@ async function startServer() {
           ? 'en'
           : lang;
 
-    const cacheKey = `v6:${profileId}:${boundPack?.id || 'none'}:${voice}:${effectiveLang}:${mouthCue}:${mood}:${rawText}`;
+    const cacheKey = `v7:${familiarity}:${profileId}:${boundPack?.id || 'none'}:${voice}:${effectiveLang}:${mouthCue}:${mood}:${rawText}`;
     const cached = ttsAudioCache.get(cacheKey);
     if (cached) {
-      res.json(cached);
-      return;
+      return { ok: true, ...cached };
     }
 
     const locale = langToTtsLocale(effectiveLang);
@@ -5505,10 +5644,18 @@ async function startServer() {
       effectiveLang === 'zh'
         ? customVoiceStyleZh || persona.voiceStyleZh
         : customVoiceStyleEn || customVoiceStyleZh || persona.voiceStyleEn;
+    const acquaintanceVoiceDirectiveZh =
+      familiarity === 'new'
+        ? '【初识分寸与音量要求】两人刚认识不久，保持礼貌淡定与轻微距离感，绝对不要过分热情、甜腻或刻意关心对方；讲话声音一定要轻柔偏低（像安静室内低声近距离私语，绝对不要大声喊、高音亮嗓或饱满用力发声）。'
+        : '【音量与语感】始终保持轻柔偏低的近距离私语音量，稳重平缓，不要大声高亢或用力喊话。';
+    const acquaintanceVoiceDirectiveEn =
+      familiarity === 'new'
+        ? '[FIRST-MEETING POISE & LOW VOLUME] You just met this person — keep calm, understated, polite distance (NEVER overly warm, bubbly, caring, or eager). Speak VERY SOFTLY at low conversational volume, like speaking gently into a phone in a quiet room — NEVER loud or projecting.'
+        : '[SOFT LOW VOLUME] Speak gently at a low, relaxed, intimate close-mic volume — never loud, projecting, or bright.';
     const styleDirective =
       effectiveLang === 'zh'
-        ? `${baseStyle}。本句此刻真实情绪与口部动作状态：${cueDirection}${mood ? `（当前情绪：${mood}）` : ''}。讲话节奏必须像真人微信随手按住说话：句中有自然的思考停顿感、轻微气息起伏、嘴唇开合与松弛尾音，绝对不要一口气匀速念稿或带播音腔。`
-        : `${baseStyle}. Live vocal emotion & mouth/breath cue: ${cueDirection}${mood ? ` (mood: ${mood})` : ''}. CRITICAL DELIVERY: Speak English with an authentic, noticeable Chinese (Mandarin) accent — NOT fluent native American or British speech. Keep a slightly slower, thoughtful non-native rhythm with realistic mid-sentence thinking pauses, softer consonant endings, gentle breath/mouth textures, and candid close-mic phone realism.`;
+        ? `${baseStyle}。${acquaintanceVoiceDirectiveZh} 本句真实神态：${cueDirection}${mood ? `（情绪：${mood}）` : ''}。讲话节奏像真人随手按住语音轻声回一句：带自然停顿与轻微气息感，绝对不要念稿或大声播音。`
+        : `${baseStyle}. ${acquaintanceVoiceDirectiveEn} Vocal cue: ${cueDirection}${mood ? ` (mood: ${mood})` : ''}. CRITICAL DELIVERY: Speak English with an authentic, noticeable Chinese (Mandarin) accent — NOT fluent native American or British speech. Keep a relaxed, slightly slower unhurried rhythm with subtle pauses, soft consonant endings, and quiet phone-mic realism.`;
 
     let audioBase64 = '';
     let mimeType = 'audio/wav';
@@ -5563,28 +5710,28 @@ async function startServer() {
         const fallbackInteraction = await raceTimeout(
           audioAi.interactions.create({
             model: 'gemini-3.8-flash-lite-tts',
-          input: [
-            {
-              type: 'text',
-              text: liteScript || rawText,
-              annotations: [
+            input: [
+              {
+                type: 'text',
+                text: liteScript || rawText,
+                annotations: [
+                  {
+                    type: 'speech_metadata',
+                    style: styleDirective,
+                  } as Record<string, unknown>,
+                ],
+              } as Record<string, unknown>,
+            ] as unknown as string,
+            response_format: { type: 'audio' } as unknown as Record<string, unknown>,
+            generation_config: {
+              speech_config: [
                 {
-                  type: 'speech_metadata',
-                  style: styleDirective,
-                } as Record<string, unknown>,
+                  language: locale,
+                  voice,
+                },
               ],
             } as Record<string, unknown>,
-          ] as unknown as string,
-          response_format: { type: 'audio' } as unknown as Record<string, unknown>,
-          generation_config: {
-            speech_config: [
-              {
-                language: locale,
-                voice,
-              },
-            ],
-          } as Record<string, unknown>,
-          store: false,
+            store: false,
           }),
           11_000,
           'tts:gemini-3.8-flash-lite-tts'
@@ -5605,24 +5752,68 @@ async function startServer() {
     }
 
     if (!audioBase64) {
-      res.json({
-        voiceDisabled: true,
-        reason: quotaHit ? 'billing_or_quota' : 'tts_unavailable',
-      });
-      return;
+      return { ok: false, reason: quotaHit ? 'billing_or_quota' : 'tts_unavailable' };
     }
 
-    const byteLen = Buffer.from(audioBase64, 'base64').length;
-    // Unary Gemini 3.8 TTS WAV is 24kHz mono 16-bit (48,000 bytes/sec after 44-byte header)
+    const gentleGain = familiarity === 'new' ? 0.45 : 0.54;
+    const softenedAudioBase64 = scaleWavPcmVolume(audioBase64, gentleGain);
+    const byteLen = Buffer.from(softenedAudioBase64, 'base64').length;
     const durationSec = Math.max(2, Math.min(28, Math.round(Math.max(0, byteLen - 44) / 48000)));
-
-    const payload = { audioBase64, mimeType, durationSec };
+    const payload = { audioBase64: softenedAudioBase64, mimeType, durationSec };
     if (ttsAudioCache.size >= 40) {
       const oldestKey = ttsAudioCache.keys().next().value;
       if (oldestKey) ttsAudioCache.delete(oldestKey);
     }
     ttsAudioCache.set(cacheKey, payload);
-    res.json(payload);
+    return { ok: true, ...payload };
+  }
+
+  // Authentic 35-40yo mature Chinese woman conversational voice synthesis with quiet restrained delivery
+  app.post('/api/companion-tts', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      userId?: string;
+      text?: string;
+      lang?: string;
+      profileId?: string;
+      profileName?: string;
+      mood?: string;
+      mouthCue?: string;
+      familiarity?: string;
+    };
+    const reqUserId = cleanStr(body.userId, 64);
+    const blockCheck = isClientBlocked(reqUserId || undefined, getClientIp(req));
+    if (blockCheck.blocked) {
+      res.status(403).json({ blocked: true, voiceDisabled: true, blockedReason: blockCheck.reason });
+      return;
+    }
+    const rawText = typeof body.text === 'string' ? body.text.trim().slice(0, 320) : '';
+    if (!rawText) {
+      res.status(400).json({ error: 'Text is required for TTS.' });
+      return;
+    }
+
+    const result = await synthesizeCompanionSpeech({
+      profileId: typeof body.profileId === 'string' ? body.profileId : 'default',
+      text: rawText,
+      lang: typeof body.lang === 'string' ? body.lang : 'zh',
+      mood: typeof body.mood === 'string' ? body.mood : '',
+      mouthCue: body.mouthCue,
+      familiarity: body.familiarity === 'warm' ? 'warm' : 'new',
+    });
+
+    if (!result.ok) {
+      res.json({ voiceDisabled: true, reason: result.reason });
+      return;
+    }
+
+    res.json({
+      audioBase64: result.audioBase64,
+      mimeType: result.mimeType,
+      durationSec: result.durationSec,
+      ...(result.audioUrl ? { audioUrl: result.audioUrl } : {}),
+      ...(result.source ? { source: result.source } : {}),
+      ...(result.clipLabel ? { clipLabel: result.clipLabel } : {}),
+    });
   });
 
   const isProd = process.env.NODE_ENV === 'production';

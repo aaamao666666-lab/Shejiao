@@ -96,7 +96,7 @@ export const zh: Record<string, string> = {
   'chat.interestsBtn': '兴趣',
   'chat.inputPh': '输入文字，或点击右侧麦克风发语音...',
   'chat.send': '发送',
-  'chat.remaining': '认证前剩余 {n} 次免费对话',
+  'chat.remaining': '还可以自由聊 {n} 条，随后需完成真人认证',
   'chat.shareCardFlight': '机票行程卡',
   'chat.shareCardHotel': '酒店预订卡',
   'chat.shareCardDining': '餐饮预约卡',

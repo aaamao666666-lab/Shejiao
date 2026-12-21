@@ -21,6 +21,7 @@ import type { CompanionProfile } from '../catalog/profiles';
 import { EditorialPortrait } from './EditorialPortrait';
 import { TelegramLogo, UrbanCompanionLogo } from './BrandLogos';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';
+import { useMobileViewportLock } from '../hooks/useMobileViewportLock';
 import type { NotificationKind } from './MessageAlertToast';
 import {
   isValidLoggableTelegramHandle,
@@ -72,6 +73,7 @@ export function MembershipGateModal({
     companionName: string;
   } | null>(null);
   const { sheetStyle, handleProps } = useBottomSheetDrag({ onDismiss: onClose });
+  const { viewportStyle } = useMobileViewportLock(context.open);
   const isZh = lang === 'zh';
 
   useEffect(() => {
@@ -236,6 +238,7 @@ export function MembershipGateModal({
 
   return (
     <div
+      style={viewportStyle}
       className="fixed inset-0 z-[75] flex items-center justify-center p-4 bg-[#171614]/60 backdrop-blur-xs"
       onClick={onClose}
     >
@@ -285,7 +288,7 @@ export function MembershipGateModal({
         </div>
 
         {/* Body */}
-        <div className="p-5 bg-white space-y-4 overflow-y-auto">
+        <div className="p-5 bg-white space-y-4 overflow-y-auto overscroll-y-contain">
           {/* Context Companion / Notification Preview if available */}
           {context.profile && (
             <div className="p-3 rounded-xl bg-[#F8F7F4] border border-[#E6E1D8] flex items-center gap-3">

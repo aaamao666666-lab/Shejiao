@@ -223,9 +223,11 @@ export function MessageAlertToast({
 
         {/* Notification Body */}
         <div className="relative z-10 min-w-0 flex-1">
-          <p className="text-[11px] font-semibold text-[#D1FAE5] tracking-wide truncate mb-1 drop-shadow-[0_1px_2px_rgba(0,0,0,0.22)]">
-            {matchHeadline}
-          </p>
+          {kind === 'match' && (
+            <p className="text-[11px] font-semibold text-[#D1FAE5] tracking-wide truncate mb-1 drop-shadow-[0_1px_2px_rgba(0,0,0,0.22)]">
+              {matchHeadline}
+            </p>
+          )}
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white/20 backdrop-blur-sm text-[#ECFDF5] text-[10px] font-semibold tracking-wide shrink-0">
               <BadgeIcon className="w-3 h-3 text-[#A7F3D0]" />

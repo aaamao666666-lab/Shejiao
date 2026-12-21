@@ -204,10 +204,16 @@
     font-family: var(--font-sans);
     background-color: var(--color-canvas);
     color: var(--color-ink);
+    overflow-x: clip;
+    overscroll-behavior-x: none;
+    -webkit-text-size-adjust: 100%;
   }
 
   body {
-    overflow-x: hidden;
+    margin: 0;
+    padding: 0;
+    min-height: 100%;
+    overflow-x: visible;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
@@ -215,6 +221,15 @@
   ::selection {
     background-color: rgba(138, 116, 82, 0.22);
     color: #171614;
+  }
+}
+
+/* Unlayered so it overrides Tailwind text-[12px..14px] utilities and stops iOS focus auto-zoom */
+@media (max-width: 1024px), (pointer: coarse) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
   }
 }
 

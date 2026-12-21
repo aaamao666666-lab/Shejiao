@@ -754,8 +754,8 @@ export function HolographicWeatherStage({
       {panelOpen && (
         <div
           ref={panelRef}
-          className={`fixed z-50 w-[316px] sm:w-[350px] rounded-[26px] overflow-hidden border border-white/22 bg-[#0B1420]/84 backdrop-blur-3xl shadow-[0_30px_84px_rgba(4,12,24,0.52)] text-white animate-modal-in ${
-            dock.side === 'left' ? 'left-3 sm:left-5' : 'right-3 sm:right-5'
+          className={`fixed z-50 inset-x-3 sm:inset-x-auto sm:w-[350px] max-h-[78dvh] overflow-y-auto rounded-[26px] border border-white/22 bg-[#0B1420]/84 backdrop-blur-3xl shadow-[0_30px_84px_rgba(4,12,24,0.52)] text-white animate-modal-in ${
+            dock.side === 'left' ? 'sm:left-5' : 'sm:right-5'
           }`}
           style={{
             top: `${Math.min(
@@ -1092,7 +1092,7 @@ export function HolographicWeatherStage({
         </div>
       )}
 
-      {/* 4. Compact Flush Edge Dock (Always stays small; only opens Weather / Advisor on click) */}
+      {/* 4. Compact Flush Edge Dock (Draggable left/right edge; opens Weather / Advisor on click) */}
       <div
         ref={dockRef}
         onPointerDown={handleDockPointerDown}
