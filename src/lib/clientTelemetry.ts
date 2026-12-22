@@ -19,6 +19,7 @@ export interface TrackUserPayload {
   name?: string;
   email?: string | null;
   telegramHandle?: string | null;
+  whatsapp?: string | null;
   loginProvider?: 'google' | 'telegram' | 'email';
   avatarUrl?: string;
   telegramMessagedSupport?: boolean;
@@ -28,6 +29,7 @@ export interface TrackUserPayload {
   isPhotoVerified?: boolean;
   isCertifiedMember?: boolean;
   messagesSent?: number;
+  activeCompanionId?: string;
   pageViewsDelta?: number;
   orderDelta?: number;
   spentDelta?: number;
@@ -40,8 +42,13 @@ export interface UserSyncSnapshot {
   verificationNote?: string;
   verificationPhotoUrl?: string;
   verifiedRealName?: string;
+  telegramHandle?: string;
+  whatsapp?: string;
   city?: string;
   telegramVerifiedByAdmin?: boolean;
+  maxChatCompanions?: number;
+  vipUnlimited?: boolean;
+  unlockedCompanionIds?: string[];
   isBlocked?: boolean;
   blockedReason?: string;
 }
@@ -79,10 +86,16 @@ export async function trackUserActivity(
   }
 }
 
-export async function fetchMyProfileStatus(): Promise<UserSyncSnapshot | null> {
+export async function fetchMyProfileStatus(
+  telegramHandle?: string | null
+): Promise<UserSyncSnapshot | null> {
   try {
     const userId = getOrCreateClientId();
-    const res = await fetch(`/api/users/me?userId=${encodeURIComponent(userId)}`);
+    const params = new URLSearchParams({ userId });
+    if (telegramHandle && telegramHandle.trim()) {
+      params.set('telegramHandle', telegramHandle.trim());
+    }
+    const res = await fetch(`/api/users/me?${params.toString()}`);
     if (res.status === 403) {
       const blockedData = (await res.json().catch(() => ({}))) as {
         blocked?: boolean;

@@ -1,4 +1,4 @@
-import { Lock, MessageSquare, ShieldAlert, X } from 'lucide-react';
+import { Lock, MessageSquare, ShieldAlert, Sparkles, X } from 'lucide-react';
 import { pickLang, translate, type Lang } from '../catalog/i18n';
 import { profileJob, type CompanionProfile } from '../catalog/profiles';
 import { EditorialPortrait } from './EditorialPortrait';
@@ -8,6 +8,8 @@ import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';
 interface ExclusiveLockModalProps {
   lang: Lang;
   lockedProfile: CompanionProfile | null;
+  unlockedProfiles?: CompanionProfile[];
+  maxChatCompanions?: number;
   attemptedProfile: CompanionProfile | null;
   hardLocked: boolean;
   pendingAdminApproval?: boolean;
@@ -21,18 +23,27 @@ const TELEGRAM_URL = 'https://t.me/Wendy990031';
 export function ExclusiveLockModal({
   lang,
   lockedProfile,
+  unlockedProfiles = [],
+  maxChatCompanions = 1,
   attemptedProfile,
-  hardLocked,
-  pendingAdminApproval = false,
   onClose,
   onContinueLocked,
-  onSwitchExclusive,
 }: ExclusiveLockModalProps) {
   const { sheetStyle, handleProps } = useBottomSheetDrag({ onDismiss: onClose });
-  if (!lockedProfile || !attemptedProfile) return null;
+  const activeUnlocked =
+    unlockedProfiles.length > 0
+      ? unlockedProfiles
+      : lockedProfile
+        ? [lockedProfile]
+        : [];
+  const primaryLocked = activeUnlocked[0] ?? lockedProfile;
+  if (!primaryLocked || !attemptedProfile) return null;
 
   const t = (k: string, vars?: Record<string, string | number>) =>
     translate(lang, k, vars);
+
+  const safeMax = Math.max(1, maxChatCompanions);
+  const activeNames = activeUnlocked.map((p) => p.firstName).join('、');
 
   return (
     <div
@@ -44,7 +55,7 @@ export function ExclusiveLockModal({
         aria-modal="true"
         style={sheetStyle}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[460px] bg-white rounded-2xl border border-[#E6E1D8] p-6 sm:p-7 pt-3 sm:pt-4 shadow-2xl animate-modal-in space-y-5"
+        className="w-full max-w-[470px] bg-white rounded-2xl border border-[#E6E1D8] p-6 sm:p-7 pt-3 sm:pt-4 shadow-2xl animate-modal-in space-y-4.5"
       >
         <div
           {...handleProps}
@@ -52,15 +63,39 @@ export function ExclusiveLockModal({
         >
           <span className="w-10 h-1 rounded-full bg-[#D7D1C6]" />
         </div>
+
         {/* Header */}
-        <div {...handleProps} className="flex items-start justify-between gap-3 cursor-grab active:cursor-grabbing select-none">
+        <div
+          {...handleProps}
+          className="flex items-start justify-between gap-3 cursor-grab active:cursor-grabbing select-none"
+        >
           <div>
             <p className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold tracking-wider text-[#8A7452]">
               <Lock className="w-3.5 h-3.5" />
-              <span>{t('excl.badge')}</span>
+              <span>
+                {pickLang(lang, {
+                  zh: `VIP 聊天名额限制（已用 ${activeUnlocked.length} / ${safeMax} 位）`,
+                  en: `VIP COMPANION LIMIT (${activeUnlocked.length} / ${safeMax})`,
+                  ko: `VIP 대화 인원 제한 (${activeUnlocked.length} / ${safeMax})`,
+                  ja: `VIP チャット上限 (${activeUnlocked.length} / ${safeMax})`,
+                  fr: `LIMITE VIP (${activeUnlocked.length} / ${safeMax})`,
+                })}
+              </span>
             </p>
-            <h3 className="mt-1.5 font-display text-[25px] sm:text-[27px] font-medium leading-tight text-[#171614]">
-              {t('excl.title')}
+            <h3 className="mt-1.5 font-display text-[24px] sm:text-[26px] font-medium leading-tight text-[#171614]">
+              {pickLang(lang, {
+                zh:
+                  safeMax === 1
+                    ? '当前仅限 1 对 1 聊天 · 找客服申请 VIP 免费认证'
+                    : `已达到 ${safeMax} 位聊天上限 · 申请 VIP 免费扩容`,
+                en:
+                  safeMax === 1
+                    ? '1-on-1 Exclusive Active · Apply for Free VIP'
+                    : `Limit of ${safeMax} Companions Reached`,
+                ko: `최대 ${safeMax}명 대화 한도 도달 · VIP 무료 인증 신청`,
+                ja: `チャット上限（${safeMax}名）に達しました`,
+                fr: `Limite de ${safeMax} conversations atteinte`,
+              })}
             </h3>
           </div>
           <button
@@ -74,82 +109,91 @@ export function ExclusiveLockModal({
         </div>
 
         <p className="text-[13.5px] leading-relaxed text-[#4D4943]">
-          {t('excl.desc')}
+          {pickLang(lang, {
+            zh:
+              safeMax === 1
+                ? `您当前已开启与 ${activeNames} 的 1 对 1 专属聊天，无法直接开启与 ${attemptedProfile.firstName} 的新对话。想要与其他人物聊天，请联系官方客服 @Wendy990031 申请 VIP 免费认证，由后台为您开通更多可聊人数后即可解锁。`
+                : `后台当前为您开放了最多与 ${safeMax} 位人物聊天（当前已聊：${activeNames}）。如需继续与 ${attemptedProfile.firstName} 等更多人物聊天，请联系官方客服 @Wendy990031 申请 VIP 免费认证提升人数上限。`,
+            en:
+              safeMax === 1
+                ? `Your account is currently limited to 1-on-1 chat with ${activeNames}. To chat with ${attemptedProfile.firstName} or other companions, please contact concierge @Wendy990031 to apply for free VIP verification and admin unlock.`
+                : `Your account currently allows chatting with up to ${safeMax} companions (${activeNames}). To unlock ${attemptedProfile.firstName}, contact concierge @Wendy990031 to apply for free VIP expansion.`,
+            ko: `현재 계정은 ${safeMax}명(${activeNames})까지 대화 가능하도록 설정되어 있습니다. ${attemptedProfile.firstName}님과 대화하려면 고객센터 @Wendy990031에 VIP 무료 인증을 신청해 주세요.`,
+            ja: `現在の設定では最大${safeMax}名（${activeNames}）までチャット可能です。${attemptedProfile.firstName}と話すには @Wendy990031 へVIP無料認証をご申請ください。`,
+            fr: `Votre compte est limité à ${safeMax} personne(s) (${activeNames}). Contactez @Wendy990031 pour demander la vérification VIP gratuite.`,
+          })}
         </p>
 
-        {/* Currently Locked Exclusive Companion Card */}
-        <div className="p-4 rounded-xl bg-[#F4EFE6] border border-[#8A7452]/40 flex items-center gap-3.5">
-          <div className="w-14 h-16 rounded-xl overflow-hidden shrink-0 border border-[#E6E1D8]">
-            <EditorialPortrait profile={lockedProfile} compact className="w-full h-full" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <p className="text-[11px] font-semibold text-[#8A7452]">
-              {t('excl.currentLabel')}
-            </p>
-            <h4 className="font-display text-[21px] font-medium text-[#171614] leading-tight truncate">
-              {lockedProfile.name}
-            </h4>
-            <p className="text-[12px] text-[#4D4943] truncate">
-              {profileJob(lockedProfile, lang)} · {lockedProfile.city}
-            </p>
-          </div>
+        {/* Currently Unlocked Companion Cards */}
+        <div className="space-y-2 max-h-[210px] overflow-y-auto pr-0.5">
+          {activeUnlocked.map((comp) => (
+            <div
+              key={comp.id}
+              className="p-3.5 rounded-xl bg-[#F4EFE6] border border-[#8A7452]/40 flex items-center justify-between gap-3"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-12 h-14 rounded-xl overflow-hidden shrink-0 border border-[#E6E1D8]">
+                  <EditorialPortrait profile={comp} compact className="w-full h-full" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[10.5px] font-semibold text-[#8A7452]">
+                    {t('excl.currentLabel')}
+                  </p>
+                  <h4 className="font-display text-[19px] font-medium text-[#171614] leading-tight truncate">
+                    {comp.name}
+                  </h4>
+                  <p className="text-[11.5px] text-[#4D4943] truncate">
+                    {profileJob(comp, lang)} · {comp.city}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onContinueLocked(comp)}
+                className="h-9 px-3.5 rounded-lg bg-[#171614] text-white text-[12px] font-semibold hover:bg-[#2E2C28] transition-colors inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+              >
+                <MessageSquare className="w-3.5 h-3.5 text-[#B5A17E]" />
+                <span>{pickLang(lang, { zh: '继续聊', en: 'Continue', ko: '계속', ja: '続ける', fr: 'Continuer' })}</span>
+              </button>
+            </div>
+          ))}
         </div>
 
-        {/* Actions */}
-        <div className="space-y-2.5">
-          <button
-            type="button"
-            onClick={() => onContinueLocked(lockedProfile)}
-            className="w-full h-11 px-4 rounded-xl bg-[#171614] text-white text-[13.5px] font-semibold hover:bg-[#2E2C28] transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
-          >
-            <MessageSquare className="w-4 h-4 text-[#B5A17E]" />
-            <span>{t('excl.continueBtn', { name: lockedProfile.firstName })}</span>
-          </button>
-
+        {/* Apply for VIP Free Verification via Concierge */}
+        <div className="space-y-2.5 pt-1">
           <a
             href={TELEGRAM_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className="w-full h-10 px-4 rounded-xl border border-[#D7D1C6] bg-white text-[13px] font-semibold text-[#171614] hover:border-[#171614] transition-colors inline-flex items-center justify-center gap-2"
+            className="w-full h-11 px-4 rounded-xl bg-[#008069] hover:bg-[#075E54] text-white text-[13.5px] font-semibold transition-colors inline-flex items-center justify-center gap-2 shadow-xs"
           >
             <TelegramLogo size="xs" />
-            <span>{t('excl.csBtn')}</span>
+            <Sparkles className="w-4 h-4 text-[#A7F3D0]" />
+            <span>
+              {pickLang(lang, {
+                zh: '联系客服 @Wendy990031 申请 VIP 免费认证',
+                en: 'Contact @Wendy990031 for Free VIP Verification',
+                ko: '고객센터 @Wendy990031 VIP 무료 인증 신청',
+                ja: 'サポート @Wendy990031 にVIP無料認証を申請',
+                fr: 'Contacter @Wendy990031 pour le VIP gratuit',
+              })}
+            </span>
           </a>
         </div>
 
-        {/* Either Hard-Locked Notice (pending admin approval or post-booking) or Explicit Clear-and-Switch */}
-        {hardLocked || pendingAdminApproval ? (
-          <div className="p-3.5 rounded-xl bg-[#F8F7F4] border border-[#E6E1D8] flex items-start gap-2 text-[12px] leading-relaxed text-[#4D4943]">
-            <ShieldAlert className="w-4 h-4 text-[#8A7452] shrink-0 mt-0.5" />
-            <span>
-              {pendingAdminApproval
-                ? pickLang(lang, {
-                    zh: `您的首次认证尚未通过后台审核，后台同意前仅限与当前 1 位对象（${lockedProfile.firstName}）聊天，无法切换其他对象。`,
-                    en: `Your first-time verification has not been approved by admin yet. Until approved, you can only chat with 1 companion (${lockedProfile.firstName}).`,
-                    ko: `최초 인증이 아직 관리자 승인을 받지 않았습니다. 승인 전까지는 현재 1명(${lockedProfile.firstName})과만 대화할 수 있습니다.`,
-                    ja: `初回認証がまだ管理者により承認されていません。承認されるまでは現在の1名（${lockedProfile.firstName}）とのみチャット可能です。`,
-                    fr: `Votre première vérification n’a pas encore été approuvée par l’administrateur. Avant approbation, vous ne pouvez discuter qu’avec 1 seule personne (${lockedProfile.firstName}).`,
-                  })
-                : t('excl.lockedHardNote', { name: lockedProfile.firstName })}
-            </span>
-          </div>
-        ) : (
-          <div className="pt-2 border-t border-[#EFECE6] space-y-1.5 text-center">
-            <button
-              type="button"
-              onClick={() => onSwitchExclusive(attemptedProfile)}
-              className="text-[12.5px] font-medium text-[#7C766D] hover:text-[#171614] underline underline-offset-2 cursor-pointer"
-            >
-              {t('excl.switchBtn', {
-                current: lockedProfile.firstName,
-                next: attemptedProfile.firstName,
-              })}
-            </button>
-            <p className="text-[11px] text-[#7C766D] leading-relaxed">
-              {t('excl.switchNote')}
-            </p>
-          </div>
-        )}
+        {/* Admin-controlled lock notice */}
+        <div className="p-3.5 rounded-xl bg-[#F8F7F4] border border-[#E6E1D8] flex items-start gap-2 text-[12px] leading-relaxed text-[#4D4943]">
+          <ShieldAlert className="w-4 h-4 text-[#8A7452] shrink-0 mt-0.5" />
+          <span>
+            {pickLang(lang, {
+              zh: '仅当后台系统为您开启多人聊天权限并设置可聊人数后，页面才会自动解锁更多人物对话窗。',
+              en: 'Additional companion chats unlock automatically only after an administrator updates your VIP companion limit in the backend.',
+              ko: '관리자가 백엔드에서 회원님의 대화 가능 인원수를 상향 설정하면 자동으로 잠금이 해제됩니다.',
+              ja: '管理者がバックエンドでチャット可能人数を設定した場合のみ、他の相手とのチャットが自動解放されます。',
+              fr: 'Les conversations supplémentaires ne se débloquent qu’après validation de votre quota VIP par l’administrateur.',
+            })}
+          </span>
+        </div>
       </div>
     </div>
   );

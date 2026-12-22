@@ -8,6 +8,7 @@ import { getOrCreateClientId } from '../lib/clientTelemetry';
 import {
   isValidLoggableTelegramHandle,
   normalizeTelegramHandle,
+  normalizeWhatsappContact,
 } from '../lib/telegramAuth';
 
 interface LoginModalProps {
@@ -19,7 +20,7 @@ interface LoginModalProps {
   onSignIn: (email: string) => void;
   onSignInTelegram: (
     handle: string,
-    meta?: { supportMessage?: string; userId?: string }
+    meta?: { supportMessage?: string; userId?: string; whatsapp?: string }
   ) => void;
   onSignInGoogle?: (payload: {
     email: string;
@@ -60,6 +61,7 @@ export function LoginModal({
 }: LoginModalProps) {
   const [tab, setTab] = useState<LoginTab>('telegram');
   const [tgInput, setTgInput] = useState(currentTelegram ?? '');
+  const [whatsappInput, setWhatsappInput] = useState('');
   const [supportMsgInput, setSupportMsgInput] = useState('');
   const [messagedSupport, setMessagedSupport] = useState(false);
   const [tgSubmitting, setTgSubmitting] = useState(false);
@@ -83,6 +85,7 @@ export function LoginModal({
     if (open) {
       setTab('telegram');
       setTgInput(currentTelegram ?? '');
+      setWhatsappInput('');
       setSupportMsgInput('');
       setMessagedSupport(false);
       setTgError('');
@@ -237,6 +240,7 @@ export function LoginModal({
       return;
     }
 
+    const cleanWhatsapp = normalizeWhatsappContact(whatsappInput);
     setTgError('');
     setTgSubmitting(true);
     try {
@@ -246,6 +250,7 @@ export function LoginModal({
         body: JSON.stringify({
           userId: getOrCreateClientId(),
           telegramHandle: normalized,
+          whatsapp: cleanWhatsapp || undefined,
           supportMessage: cleanSupportMsg,
           hasMessagedSupport: true,
           lang,
@@ -255,7 +260,7 @@ export function LoginModal({
         ok?: boolean;
         error?: string;
         userId?: string;
-        user?: { telegramHandle?: string };
+        user?: { telegramHandle?: string; whatsapp?: string };
       };
       if (!res.ok || !data.ok) {
         setTgError(data.error || t('login.tgErr'));
@@ -264,6 +269,7 @@ export function LoginModal({
       onSignInTelegram(data.user?.telegramHandle || normalized, {
         supportMessage: cleanSupportMsg,
         userId: data.userId,
+        whatsapp: data.user?.whatsapp || cleanWhatsapp || undefined,
       });
       onClose();
     } catch {
@@ -470,6 +476,25 @@ export function LoginModal({
                   placeholder={isZh ? '例如 @alex_chen（5-32位字母开头）' : 'e.g. @alex_chen'}
                   autoFocus={requireTelegram}
                   className="w-full h-10 px-3.5 rounded-xl border border-[#E6E1D8] bg-[#F8F7F4] text-[13.5px] text-[#171614] placeholder:text-[#8D867B] focus:outline-none focus:border-[#171614] focus:bg-white transition-colors"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="loginWhatsapp"
+                  className="block text-[12px] font-medium text-[#4D4943] mb-1.5"
+                >
+                  {isZh
+                    ? 'WhatsApp 联系方式（附加信息，选填可不填）'
+                    : 'WhatsApp Contact (Optional)'}
+                </label>
+                <input
+                  id="loginWhatsapp"
+                  type="text"
+                  value={whatsappInput}
+                  onChange={(e) => setWhatsappInput(e.target.value)}
+                  placeholder={isZh ? '例如 +1 555-0199（认证以飞机为主，可不填）' : 'e.g. +1 555-0199 (Optional)'}
+                  className="w-full h-9.5 px-3.5 rounded-xl border border-[#E6E1D8] bg-[#F8F7F4] text-[13px] text-[#171614] placeholder:text-[#8D867B] focus:outline-none focus:border-[#171614] focus:bg-white transition-colors"
                 />
               </div>
 

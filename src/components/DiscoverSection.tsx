@@ -16,6 +16,10 @@ interface DiscoverSectionProps {
   lang: Lang;
   savedIds: string[];
   exclusiveCompanionId: string | null;
+  unlockedCompanionIds?: string[];
+  maxChatCompanions?: number;
+  vipUnlimited?: boolean;
+  isAdminApproved?: boolean;
   onToggleSave: (id: string) => void;
   onViewProfile: (profile: CompanionProfile) => void;
   onStartChat: (profile: CompanionProfile) => void;
@@ -30,6 +34,10 @@ export function DiscoverSection({
   lang,
   savedIds,
   exclusiveCompanionId,
+  unlockedCompanionIds = [],
+  maxChatCompanions = 1,
+  vipUnlimited = false,
+  isAdminApproved = false,
   onToggleSave,
   onViewProfile,
   onStartChat,
@@ -154,10 +162,18 @@ export function DiscoverSection({
           </div>
         </div>
 
-        {/* Active 1-on-1 Exclusive Companion Banner */}
-        {exclusiveCompanionId && (() => {
-          const lockedProfile = PROFILES.find((p) => p.id === exclusiveCompanionId);
+        {/* Active Companion Quota / 1-on-1 Policy Banner */}
+        {!vipUnlimited && (exclusiveCompanionId || unlockedCompanionIds.length > 0) && (() => {
+          const activeIds =
+            unlockedCompanionIds.length > 0
+              ? unlockedCompanionIds
+              : exclusiveCompanionId
+                ? [exclusiveCompanionId]
+                : [];
+          const primaryId = activeIds[0] ?? exclusiveCompanionId;
+          const lockedProfile = primaryId ? PROFILES.find((p) => p.id === primaryId) : null;
           if (!lockedProfile) return null;
+          const safeMax = Math.max(1, maxChatCompanions);
           return (
             <div className="mb-7 p-4 rounded-2xl bg-[#F4EFE6] border border-[#8A7452]/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
@@ -166,7 +182,13 @@ export function DiscoverSection({
                 </div>
                 <p className="text-[13px] font-medium text-[#171614] leading-snug">
                   <Lock className="w-3.5 h-3.5 text-[#8A7452] inline mr-1.5 -mt-0.5" />
-                  {t('excl.banner', { name: lockedProfile.name })}
+                  {safeMax === 1
+                    ? lang === 'zh'
+                      ? `${isAdminApproved ? '1 对 1 认证已解锁' : '当前 1 对 1 对话'}（${lockedProfile.name} · 1/1）。如需与其他人物聊天，请联系客服 @Wendy990031 申请 VIP 免费认证。`
+                      : t('excl.banner', { name: lockedProfile.name })
+                    : lang === 'zh'
+                      ? `VIP 聊天名额：当前已解锁 ${activeIds.length} / ${safeMax} 位人物（${activeIds.map((id) => PROFILES.find((p) => p.id === id)?.firstName || id).join('、')}）。如需增加人数，请联系客服 @Wendy990031。`
+                      : `VIP Quota: ${activeIds.length} / ${safeMax} companions unlocked. Contact @Wendy990031 to expand.`}
                 </p>
               </div>
               <button
@@ -275,16 +297,25 @@ export function DiscoverSection({
                         {t('disc.view')}
                       </button>
                       {(() => {
-                        const isExclusive = exclusiveCompanionId === profile.id;
-                        const isBlockedByOther =
-                          Boolean(exclusiveCompanionId) && !isExclusive;
+                        const activeIds =
+                          unlockedCompanionIds.length > 0
+                            ? unlockedCompanionIds
+                            : exclusiveCompanionId
+                              ? [exclusiveCompanionId]
+                              : [];
+                        const safeMax = Math.max(1, maxChatCompanions);
+                        const isUnlockedSlot = vipUnlimited || activeIds.includes(profile.id);
+                        const hasFreeSlot = vipUnlimited || activeIds.length < safeMax;
+                        const isBlockedByOther = !isUnlockedSlot && !hasFreeSlot;
+                        const isActiveInSingleMode =
+                          !vipUnlimited && activeIds.includes(profile.id);
                         return (
                           <button
                             type="button"
                             {...getWabotChatAttrs(profile, overrides)}
                             onClick={() => onStartChat(profile)}
                             className={`h-10 px-3 rounded-lg text-[13px] font-semibold transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                              isExclusive
+                              isActiveInSingleMode
                                 ? 'bg-[#8A7452] text-white hover:bg-[#766242]'
                                 : isBlockedByOther
                                   ? 'bg-[#EFECE6] text-[#4D4943] hover:bg-[#E6E1D8]'
@@ -293,10 +324,16 @@ export function DiscoverSection({
                           >
                             {isBlockedByOther && <Lock className="w-3.5 h-3.5 shrink-0" />}
                             <span>
-                              {isExclusive
-                                ? t('excl.cardActive')
+                              {isActiveInSingleMode
+                                ? isAdminApproved
+                                  ? lang === 'zh'
+                                    ? '已解锁继续聊'
+                                    : 'Unlocked Chat'
+                                  : t('excl.cardActive')
                                 : isBlockedByOther
-                                  ? t('excl.cardLocked')
+                                  ? lang === 'zh'
+                                    ? 'VIP 认证解锁'
+                                    : 'VIP Unlock'
                                   : t('disc.chat')}
                             </span>
                           </button>

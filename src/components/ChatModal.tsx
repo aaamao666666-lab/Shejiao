@@ -66,6 +66,7 @@ import { getOrCreateClientId } from '../lib/clientTelemetry';
 import {
   isValidLoggableTelegramHandle,
   normalizeTelegramHandle,
+  normalizeWhatsappContact,
 } from '../lib/telegramAuth';
 
 interface ChatModalProps {
@@ -74,6 +75,7 @@ interface ChatModalProps {
   thread: ChatThread | undefined;
   lastOrder: SavedOrder | null;
   telegramAccount: string | null;
+  whatsappAccount?: string;
   isCertifiedMember?: boolean;
   christmasMode?: boolean;
   verifiedRealName?: string;
@@ -84,6 +86,7 @@ interface ChatModalProps {
   onCompleteChatIdentity?: (payload: {
     realName: string;
     city?: string;
+    whatsapp?: string;
     photoDataUrl: string;
     method: 'camera' | 'upload';
   }) => Promise<{ ok: boolean; error?: string }>;
@@ -100,6 +103,7 @@ interface ChatModalProps {
     meta?: {
       supportMessage?: string;
       hasMessagedSupport?: boolean;
+      whatsapp?: string;
       source?: 'application' | 'chat';
     }
   ) => Promise<{
@@ -726,6 +730,7 @@ export function ChatModal({
   thread,
   lastOrder,
   telegramAccount,
+  whatsappAccount = '',
   isCertifiedMember = false,
   christmasMode = true,
   verifiedRealName = '',
@@ -754,6 +759,7 @@ export function ChatModal({
   // In-chat Name Remark + Real-Person Camera / Selfie Verification state
   const [entryName, setEntryName] = useState(verifiedRealName);
   const [entryCity, setEntryCity] = useState(verifiedCity);
+  const [entryWhatsapp, setEntryWhatsapp] = useState(whatsappAccount);
   const [entryCamState, setEntryCamState] = useState<'idle' | 'loading' | 'live' | 'captured' | 'denied'>('idle');
   const [entryPreviewUrl, setEntryPreviewUrl] = useState('');
   const [entryMethod, setEntryMethod] = useState<'camera' | 'upload'>('camera');
@@ -769,6 +775,7 @@ export function ChatModal({
   const [applyBarOpen, setApplyBarOpen] = useState(false);
   const [applyingTg, setApplyingTg] = useState(false);
   const [contactInput, setContactInput] = useState(telegramAccount ?? '');
+  const [whatsappInput, setWhatsappInput] = useState(whatsappAccount);
   const [supportMessage, setSupportMessage] = useState('');
   const [messagedSupport, setMessagedSupport] = useState(Boolean(telegramAccount));
   const [tgErr, setTgErr] = useState('');
@@ -875,7 +882,9 @@ export function ChatModal({
   useEffect(() => {
     setEntryName(verifiedRealName || '');
     setEntryCity(verifiedCity || '');
-  }, [verifiedRealName, verifiedCity, profile?.id]);
+    setEntryWhatsapp(whatsappAccount || '');
+    setWhatsappInput((prev) => prev || whatsappAccount || '');
+  }, [verifiedRealName, verifiedCity, whatsappAccount, profile?.id]);
 
   // Seed initial system-framed dual-conversation guide if no thread exists yet
   useEffect(() => {
@@ -911,6 +920,7 @@ export function ChatModal({
     setShowLeaveForm(false);
     setApplyBarOpen(false);
     setContactInput(telegramAccount ?? '');
+    setWhatsappInput(whatsappAccount || '');
     setSupportMessage(
       lang === 'zh'
         ? `你好客服 @Wendy990031，我已登录飞机号申请添加 ${profile.firstName}`
@@ -1005,11 +1015,34 @@ export function ChatModal({
     };
   }, [profile?.id, messages.length]);
 
-  const hasCompletedIdentityCheck = Boolean(isIdentityVerified || isCertifiedMember);
+  const hasCompletedIdentityCheck = Boolean(
+    isIdentityVerified || isCertifiedMember || verificationStatus === 'approved'
+  );
   const entryNeedsIdentity =
     Boolean(onCompleteChatIdentity) && !hasCompletedIdentityCheck && userCount >= GATE_LIMIT;
   const gateReached = !hasCompletedIdentityCheck && !telegramAccount && userCount >= GATE_LIMIT;
   const remaining = Math.max(0, GATE_LIMIT - userCount);
+
+  const prevIdentityUnlockedRef = useRef<boolean>(hasCompletedIdentityCheck);
+  useEffect(() => {
+    const wasUnlocked = prevIdentityUnlockedRef.current;
+    prevIdentityUnlockedRef.current = hasCompletedIdentityCheck;
+    if (hasCompletedIdentityCheck) {
+      setShowLeaveForm(false);
+      setApplyBarOpen(false);
+      setTgErr('');
+      setGateFeedback('');
+      if (!wasUnlocked && profile) {
+        setShareToast(
+          lang === 'zh'
+            ? `认证已通过 · 与 ${profile.firstName} 的 1 对 1 聊天已自动解锁，可继续自由聊天`
+            : `Verified · Your 1-on-1 chat with ${profile.firstName} is now unlocked!`
+        );
+        const timer = window.setTimeout(() => setShareToast(null), 5000);
+        return () => window.clearTimeout(timer);
+      }
+    }
+  }, [hasCompletedIdentityCheck, profile?.id, lang]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -1112,6 +1145,7 @@ export function ChatModal({
       const res = await onCompleteChatIdentity({
         realName: cleanName,
         city: entryCity.trim() || undefined,
+        whatsapp: normalizeWhatsappContact(entryWhatsapp) || undefined,
         photoDataUrl,
         method,
       });
@@ -2574,10 +2608,17 @@ export function ChatModal({
                   ·
                 </span>
 
-                <span className="hidden sm:inline-flex items-center gap-1 text-[11.5px] text-[#667781] whitespace-nowrap shrink-0">
-                  <Lock className="w-3 h-3 shrink-0" />
-                  <span>{t('chat.exclusiveTag')}</span>
-                </span>
+                {hasCompletedIdentityCheck ? (
+                  <span className="hidden sm:inline-flex items-center gap-1 text-[11.5px] font-medium text-[#059669] whitespace-nowrap shrink-0">
+                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                    <span>{lang === 'zh' ? '已认证 · 1对1聊天已解锁' : 'Verified · Unlocked'}</span>
+                  </span>
+                ) : (
+                  <span className="hidden sm:inline-flex items-center gap-1 text-[11.5px] text-[#667781] whitespace-nowrap shrink-0">
+                    <Lock className="w-3 h-3 shrink-0" />
+                    <span>{t('chat.exclusiveTag')}</span>
+                  </span>
+                )}
 
                 {!entryNeedsIdentity && verifiedRealName && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#E7F8F0] border border-[#B7E6D0] text-[11px] font-semibold text-[#065F46] whitespace-nowrap max-w-[140px] truncate">
@@ -2591,12 +2632,13 @@ export function ChatModal({
                 type="button"
                 onClick={() => {
                   setContactInput((prev) => prev || telegramAccount || '');
+                  setWhatsappInput((prev) => prev || whatsappAccount || '');
                   setApplyBarOpen((prev) => !prev);
                 }}
                 className="h-7 px-2.5 rounded-md bg-[#E7F8F0] hover:bg-[#D5F3E5] border border-[#B7E6D0] text-[11.5px] font-semibold text-[#075E54] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <TelegramLogo size="xs" />
-                <span>{lang === 'zh' ? '申请加飞机号' : 'Apply Telegram'}</span>
+                <span>{lang === 'zh' ? '加飞机 / WhatsApp' : 'Add Contacts'}</span>
               </button>
             </div>
           </div>
@@ -2615,7 +2657,7 @@ export function ChatModal({
             </div>
           )}
 
-          {/* Inline Concierge Telegram Application Strip (Requires Loggable Handle + Support Message Proof) */}
+          {/* Inline Concierge Telegram Application Strip (Telegram Required for Verification; WhatsApp Optional) */}
           {applyBarOpen && (
             <div className="bg-[#ECFDF5] border-b border-[#A7F3D0] px-3.5 sm:px-5 py-3 shrink-0 animate-modal-in">
               <form
@@ -2640,20 +2682,22 @@ export function ChatModal({
                     return;
                   }
                   if (applyingTg || !onSubmitTelegramApplication) return;
+                  const cleanWhatsapp = normalizeWhatsappContact(whatsappInput);
                   setTgErr('');
                   setApplyingTg(true);
                   try {
                     const res = await onSubmitTelegramApplication(normalized, profile, {
                       supportMessage: cleanMsg,
                       hasMessagedSupport: true,
+                      whatsapp: cleanWhatsapp || undefined,
                       source: 'chat',
                     });
                     if (res.ok) {
                       onUnlockExclusiveTelegram(profile.id);
                       setGateFeedback(
                         lang === 'zh'
-                          ? `已向客服 @Wendy990031 提交申请，可登录飞机号 ${res.normalizedHandle || normalized} 已直接发送给 ${profile.firstName} 并同步后台！`
-                          : `Application submitted to @Wendy990031 — ${res.normalizedHandle || normalized} sent to ${profile.firstName} & synced!`
+                          ? `已向客服 @Wendy990031 提交认证申请，可登录飞机号 ${res.normalizedHandle || normalized}${cleanWhatsapp ? `（附加 WhatsApp：${cleanWhatsapp}）` : ''} 已发送给 ${profile.firstName} 并同步后台！`
+                          : `Submitted to @Wendy990031 — ${res.normalizedHandle || normalized}${cleanWhatsapp ? ` (WhatsApp: ${cleanWhatsapp})` : ''} sent to ${profile.firstName} & synced!`
                       );
                       setApplyBarOpen(false);
                     } else {
@@ -2675,8 +2719,8 @@ export function ChatModal({
                     <TelegramLogo size="xs" />
                     <span>
                       {lang === 'zh'
-                        ? `申请添加 ${profile.firstName} 飞机号（须用可登录账号并已给客服 @Wendy990031 发过消息）：`
-                        : `Send your loggable Telegram to ${profile.firstName} (must have messaged @Wendy990031):`}
+                        ? `申请添加 ${profile.firstName}（飞机号用于认证必填 · WhatsApp 为附加信息可不填）：`
+                        : `Send contacts to ${profile.firstName} (Telegram required for verification · WhatsApp optional):`}
                     </span>
                   </span>
                   <a
@@ -2698,9 +2742,22 @@ export function ChatModal({
                       if (tgErr) setTgErr('');
                     }}
                     placeholder={
-                      lang === 'zh' ? '输入可登录飞机号，如 @username' : 'Loggable @username'
+                      lang === 'zh' ? '必填：可登录飞机号，如 @username' : 'Required: Telegram @username'
                     }
-                    className="sm:col-span-4 h-8.5 px-3 rounded-lg border border-[#6EE7B7] bg-white text-[12.5px] text-[#171614] focus:outline-none focus:border-[#059669]"
+                    className="sm:col-span-3 h-8.5 px-3 rounded-lg border border-[#6EE7B7] bg-white text-[12.5px] text-[#171614] focus:outline-none focus:border-[#059669]"
+                  />
+                  <input
+                    type="text"
+                    value={whatsappInput}
+                    onChange={(e) => {
+                      setWhatsappInput(e.target.value);
+                    }}
+                    placeholder={
+                      lang === 'zh'
+                        ? 'WhatsApp（选填，可不填）'
+                        : 'WhatsApp (Optional)'
+                    }
+                    className="sm:col-span-3 h-8.5 px-3 rounded-lg border border-[#A7F3D0] bg-white text-[12px] text-[#171614] focus:outline-none focus:border-[#059669]"
                   />
                   <input
                     type="text"
@@ -2711,17 +2768,17 @@ export function ChatModal({
                     }}
                     placeholder={
                       lang === 'zh'
-                        ? '填写你给客服 @Wendy990031 发送的消息内容'
+                        ? '给客服 @Wendy990031 发过的消息内容'
                         : 'Message sent to @Wendy990031'
                     }
-                    className="sm:col-span-5 h-8.5 px-3 rounded-lg border border-[#6EE7B7] bg-white text-[12px] text-[#171614] focus:outline-none focus:border-[#059669]"
+                    className="sm:col-span-4 h-8.5 px-3 rounded-lg border border-[#6EE7B7] bg-white text-[12px] text-[#171614] focus:outline-none focus:border-[#059669]"
                   />
                   <button
                     type="submit"
                     disabled={applyingTg || !contactInput.trim()}
-                    className="sm:col-span-3 h-8.5 px-3.5 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[12px] font-semibold whitespace-nowrap disabled:opacity-50 cursor-pointer"
+                    className="sm:col-span-2 h-8.5 px-3 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[12px] font-semibold whitespace-nowrap disabled:opacity-50 cursor-pointer"
                   >
-                    {lang === 'zh' ? '核验并发送给对方' : 'Verify & Send'}
+                    {lang === 'zh' ? '核验并发送' : 'Verify & Send'}
                   </button>
                 </div>
                 <label className="flex items-center gap-2 text-[11.5px] text-[#065F46] cursor-pointer select-none">
@@ -3344,6 +3401,24 @@ export function ChatModal({
                       />
                     </div>
                   </div>
+                  <div>
+                    <label className="block text-[11.5px] font-semibold text-[#3B4A54] mb-1">
+                      {lang === 'zh'
+                        ? 'WhatsApp 联系方式（附加信息，选填可不填）'
+                        : 'WhatsApp Contact (Optional)'}
+                    </label>
+                    <input
+                      type="text"
+                      value={entryWhatsapp}
+                      onChange={(e) => setEntryWhatsapp(e.target.value)}
+                      placeholder={
+                        lang === 'zh'
+                          ? '例如 +1 555-0199（认证以飞机为主，此项可留空）'
+                          : 'e.g. +1 555-0199 (Optional — leave blank if none)'
+                      }
+                      className="w-full h-10 px-3 rounded-xl border border-[#CFE4D9] bg-[#F7FAF8] text-[13px] text-[#111B21] focus:outline-none focus:border-[#008069] focus:bg-white"
+                    />
+                  </div>
 
                   {entryError && (
                     <p className="text-[12px] font-medium text-[#DC2626]">{entryError}</p>
@@ -3539,20 +3614,22 @@ export function ChatModal({
                         return;
                       }
                       if (applyingTg || !onSubmitTelegramApplication) return;
+                      const cleanWhatsapp = normalizeWhatsappContact(whatsappInput);
                       setTgErr('');
                       setApplyingTg(true);
                       try {
                         const res = await onSubmitTelegramApplication(normalized, profile, {
                           supportMessage: cleanMsg,
                           hasMessagedSupport: true,
+                          whatsapp: cleanWhatsapp || undefined,
                           source: 'chat',
                         });
                         if (res.ok) {
                           onUnlockExclusiveTelegram(profile.id);
                           setGateFeedback(
                             lang === 'zh'
-                              ? `已向客服提交申请，可登录飞机号 ${res.normalizedHandle || normalized} 已发送给 ${profile.firstName}！`
-                              : `Applied via Support — sent ${res.normalizedHandle || normalized} to ${profile.firstName}!`
+                              ? `已向客服提交认证申请，可登录飞机号 ${res.normalizedHandle || normalized}${cleanWhatsapp ? `（附加 WhatsApp：${cleanWhatsapp}）` : ''} 已发送给 ${profile.firstName}！`
+                              : `Applied via Support — sent ${res.normalizedHandle || normalized}${cleanWhatsapp ? ` (WhatsApp: ${cleanWhatsapp})` : ''} to ${profile.firstName}!`
                           );
                         } else {
                           setTgErr(
@@ -3579,6 +3656,19 @@ export function ChatModal({
                         placeholder={t('gate.contactPh')}
                         className="flex-1 h-9 px-3 rounded-lg border border-[#D7D1C6] bg-white text-[12.5px] text-[#171614] focus:outline-none focus:border-[#059669]"
                       />
+                      <input
+                        type="text"
+                        value={whatsappInput}
+                        onChange={(e) => setWhatsappInput(e.target.value)}
+                        placeholder={
+                          lang === 'zh'
+                            ? '附加 WhatsApp（选填，可不填）'
+                            : 'WhatsApp (Optional)'
+                        }
+                        className="flex-1 h-9 px-3 rounded-lg border border-[#D7D1C6] bg-white text-[12px] text-[#171614] focus:outline-none focus:border-[#059669]"
+                      />
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-2">
                       <input
                         type="text"
                         value={supportMessage}
@@ -3649,6 +3739,7 @@ export function ChatModal({
                         setShowLeaveForm(false);
                         setTgErr('');
                         if (onSubmitTelegramApplication && telegramAccount) {
+                          const cleanWhatsapp = normalizeWhatsappContact(whatsappInput);
                           setApplyingTg(true);
                           try {
                             const cleanMsg =
@@ -3659,13 +3750,14 @@ export function ChatModal({
                             const res = await onSubmitTelegramApplication(telegramAccount, profile, {
                               supportMessage: cleanMsg,
                               hasMessagedSupport: true,
+                              whatsapp: cleanWhatsapp || undefined,
                               source: 'chat',
                             });
                             if (res.ok) {
                               onUnlockExclusiveTelegram(profile.id);
                               setGateFeedback(
                                 lang === 'zh'
-                                  ? `已向客服 @Wendy990031 提交联系申请，您的飞机号 ${res.normalizedHandle || telegramAccount} 已发送给 ${profile.firstName}！`
+                                  ? `已向客服 @Wendy990031 提交联系申请，您的飞机号 ${res.normalizedHandle || telegramAccount}${cleanWhatsapp ? `（附加 WhatsApp：${cleanWhatsapp}）` : ''} 已发送给 ${profile.firstName}！`
                                   : `Applied via @Wendy990031 — sent ${res.normalizedHandle || telegramAccount} to ${profile.firstName}!`
                               );
                             } else {
@@ -3692,6 +3784,7 @@ export function ChatModal({
                       type="button"
                       onClick={() => {
                         setContactInput(telegramAccount);
+                        setWhatsappInput((prev) => prev || whatsappAccount || '');
                         setShowLeaveForm(true);
                         setGateFeedback('');
                         setTgErr('');
@@ -3716,6 +3809,7 @@ export function ChatModal({
                           return;
                         }
                         if (applyingTg) return;
+                        const cleanWhatsapp = normalizeWhatsappContact(whatsappInput);
                         if (onSubmitTelegramApplication) {
                           setApplyingTg(true);
                           try {
@@ -3727,13 +3821,14 @@ export function ChatModal({
                             const res = await onSubmitTelegramApplication(normalized, profile, {
                               supportMessage: cleanMsg,
                               hasMessagedSupport: true,
+                              whatsapp: cleanWhatsapp || undefined,
                               source: 'chat',
                             });
                             if (res.ok) {
                               onUnlockExclusiveTelegram(profile.id);
                               setGateFeedback(
                                 lang === 'zh'
-                                  ? `已通过客服提交添加申请，您的飞机号 ${res.normalizedHandle || normalized} 已发送给 ${profile.firstName}！`
+                                  ? `已通过客服提交添加申请，您的飞机号 ${res.normalizedHandle || normalized}${cleanWhatsapp ? `（附加 WhatsApp：${cleanWhatsapp}）` : ''} 已发送给 ${profile.firstName}！`
                                   : t('gate.success', { tg: res.normalizedHandle || normalized, name: profile.firstName })
                               );
                               setShowLeaveForm(false);
@@ -3751,7 +3846,7 @@ export function ChatModal({
                       }}
                       className="mt-2.5 space-y-2"
                     >
-                      <div className="flex gap-2">
+                      <div className="flex flex-col sm:flex-row gap-2">
                         <input
                           type="text"
                           value={contactInput}
@@ -3759,10 +3854,19 @@ export function ChatModal({
                           placeholder={t('gate.contactPh')}
                           className="flex-1 h-9.5 px-3 rounded-lg border border-[#D7D1C6] bg-white text-[13px] text-[#171614] focus:outline-none focus:border-[#171614]"
                         />
+                        <input
+                          type="text"
+                          value={whatsappInput}
+                          onChange={(e) => setWhatsappInput(e.target.value)}
+                          placeholder={
+                            lang === 'zh' ? 'WhatsApp（选填，可不填）' : 'WhatsApp (Optional)'
+                          }
+                          className="flex-1 h-9.5 px-3 rounded-lg border border-[#D7D1C6] bg-white text-[12.5px] text-[#171614] focus:outline-none focus:border-[#171614]"
+                        />
                         <button
                           type="submit"
                           disabled={applyingTg}
-                          className="h-9.5 px-4 rounded-lg bg-[#171614] text-white text-[13px] font-semibold cursor-pointer disabled:opacity-50"
+                          className="h-9.5 px-4 rounded-lg bg-[#171614] text-white text-[13px] font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
                         >
                           {t('gate.submit')}
                         </button>

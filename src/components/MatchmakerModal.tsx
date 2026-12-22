@@ -41,7 +41,7 @@ const PURPOSES = [
   { key: 'travel', en: 'Travel together', zh: '一起旅游', tags: ['Travel', 'Resort Suites', 'Scenic'] },
   { key: 'assistant', en: 'Private assistant', zh: '私人助理', tags: ['Fine Dining', 'Shopping', 'Heels'] },
   { key: 'hiring', en: 'Event & salon', zh: '沙龙聚会', tags: ['Afternoon Tea', 'Art', 'Fine Dining'] },
-  { key: 'friend', en: 'Relaxed company', zh: '轻松交友', tags: ['Pets', 'Cooking', 'Afternoon Tea'] },
+  { key: 'friend', en: 'Find a confidant', zh: '轻松找知己', tags: ['Pets', 'Cooking', 'Afternoon Tea'] },
 ];
 
 export function MatchmakerModal({

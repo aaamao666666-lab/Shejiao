@@ -30,3 +30,12 @@ export function getTelegramUrlForHandle(normalized: string): string | null {
   }
   return null;
 }
+
+export function normalizeWhatsappContact(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .replace(/^https?:\/\/(wa\.me|api\.whatsapp\.com\/send\?phone=)\/?/i, '')
+    .replace(/\s+/g, ' ')
+    .slice(0, 48);
+  return cleaned;
+}

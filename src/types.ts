@@ -38,6 +38,7 @@ export interface BackendOrderRecord extends SharedOrderCardData {
   profileId: string;
   profileName: string;
   userTelegram?: string;
+  userWhatsapp?: string;
   userId?: string;
   source?: 'chat' | 'travel_cart' | 'booking';
   itemCount?: number;
@@ -56,6 +57,7 @@ export interface AdminUserRecord {
   verifiedRealName?: string;
   email?: string;
   telegramHandle?: string;
+  whatsapp?: string;
   loginProvider?: 'google' | 'telegram' | 'email';
   avatarUrl?: string;
   verificationPhotoUrl?: string;
@@ -83,6 +85,9 @@ export interface AdminUserRecord {
   createdAt: number;
   isValidUser: boolean;
   customerQuality?: CustomerQuality;
+  maxChatCompanions?: number;
+  vipUnlimited?: boolean;
+  unlockedCompanionIds?: string[];
   isBlocked?: boolean;
   blockedAt?: number;
   blockedReason?: string;
@@ -94,6 +99,7 @@ export interface TelegramSubmissionRecord {
   submissionId: string;
   userId: string;
   telegramHandle: string;
+  whatsapp?: string;
   supportMessage: string;
   hasMessagedSupport: boolean;
   canLogin: boolean;
@@ -238,6 +244,7 @@ export interface ThreadUserMeta {
   userId?: string;
   name?: string;
   telegramHandle?: string;
+  whatsapp?: string;
   avatarUrl?: string;
   isPhotoVerified?: boolean;
   isCertifiedMember?: boolean;

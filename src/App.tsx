@@ -124,6 +124,9 @@ export default function App() {
   const [telegramAccount, setTelegramAccount] = useState<string | null>(() =>
     readStorage<string | null>('uc_telegram_account', null)
   );
+  const [whatsappAccount, setWhatsappAccount] = useState<string>(() =>
+    readStorage<string>('uc_whatsapp_contact', '')
+  );
   const [loginProvider, setLoginProvider] = useState<'google' | 'telegram' | 'email' | null>(() =>
     readStorage<'google' | 'telegram' | 'email' | null>('uc_login_provider', null)
   );
@@ -214,6 +217,15 @@ export default function App() {
   );
   const [verifiedCity, setVerifiedCity] = useState<string>(() =>
     readStorage<string>('uc_verified_city', '')
+  );
+  const [maxChatCompanions, setMaxChatCompanions] = useState<number>(() =>
+    Math.max(1, Number(readStorage<number>('uc_max_chat_companions', 1)) || 1)
+  );
+  const [vipUnlimited, setVipUnlimited] = useState<boolean>(() =>
+    readStorage<boolean>('uc_vip_unlimited', false)
+  );
+  const [unlockedCompanionIds, setUnlockedCompanionIds] = useState<string[]>(() =>
+    readStorage<string[]>('uc_unlocked_companions', [])
   );
   const [platformBlocked, setPlatformBlocked] = useState<boolean>(false);
   const [platformBlockReason, setPlatformBlockReason] = useState<string>('');
@@ -361,6 +373,65 @@ export default function App() {
         }
       }
     }
+    if (typeof u.maxChatCompanions === 'number' && Number.isFinite(u.maxChatCompanions)) {
+      const nextMax = Math.max(1, Math.min(50, Math.round(u.maxChatCompanions)));
+      setMaxChatCompanions(nextMax);
+      try {
+        localStorage.setItem('uc_max_chat_companions', JSON.stringify(nextMax));
+      } catch {
+        // ignore
+      }
+    }
+    if (typeof u.vipUnlimited === 'boolean') {
+      setVipUnlimited(u.vipUnlimited);
+      try {
+        localStorage.setItem('uc_vip_unlimited', JSON.stringify(u.vipUnlimited));
+      } catch {
+        // ignore
+      }
+    }
+    if (Array.isArray(u.unlockedCompanionIds)) {
+      const cleanedIds = u.unlockedCompanionIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
+      setUnlockedCompanionIds((prev) => {
+        const merged = Array.from(new Set([...cleanedIds, ...prev]));
+        try {
+          localStorage.setItem('uc_unlocked_companions', JSON.stringify(merged));
+        } catch {
+          // ignore
+        }
+        return merged;
+      });
+    }
+    if (
+      u.isCertifiedMember === true ||
+      u.verificationStatus === 'approved' ||
+      u.vipUnlimited === true ||
+      (u.maxChatCompanions ?? 1) > 1
+    ) {
+      setExclusiveHardLocked(false);
+      setExclusiveConflictProfile(null);
+      try {
+        localStorage.setItem('uc_exclusive_hard_locked', 'false');
+      } catch {
+        // ignore
+      }
+    }
+    if (u.telegramHandle && !telegramAccount) {
+      setTelegramAccount(u.telegramHandle);
+      try {
+        localStorage.setItem('uc_telegram_account', JSON.stringify(u.telegramHandle));
+      } catch {
+        // ignore
+      }
+    }
+    if (u.whatsapp) {
+      setWhatsappAccount(u.whatsapp);
+      try {
+        localStorage.setItem('uc_whatsapp_contact', JSON.stringify(u.whatsapp));
+      } catch {
+        // ignore
+      }
+    }
     setVerificationNote(u.verificationNote || '');
     if (u.verificationPhotoUrl) setVerificationPhotoUrl(u.verificationPhotoUrl);
     if (u.verifiedRealName) {
@@ -379,7 +450,7 @@ export default function App() {
         // ignore
       }
     }
-  }, []);
+  }, [telegramAccount]);
 
   useEffect(() => {
     void refreshCompanionOverrides();
@@ -392,6 +463,7 @@ export default function App() {
       userId: getOrCreateClientId(),
       email: userEmail,
       telegramHandle: telegramAccount,
+      whatsapp: whatsappAccount || undefined,
       loginProvider: loginProvider ?? undefined,
       avatarUrl: userAvatarUrl ?? undefined,
       lang,
@@ -402,12 +474,25 @@ export default function App() {
       applyServerUserSnapshot(u);
     });
 
+    const refreshStatus = () => {
+      void fetchMyProfileStatus(telegramAccount).then((u) => applyServerUserSnapshot(u));
+    };
+    const onVisibility = () => {
+      if (!document.hidden) refreshStatus();
+    };
+    window.addEventListener('focus', refreshStatus);
+    document.addEventListener('visibilitychange', onVisibility);
+    const pollMs = chatProfile || exclusiveConflictProfile || verifyPromptOpen ? 2500 : 5000;
     const syncInterval = window.setInterval(() => {
-      void fetchMyProfileStatus().then((u) => applyServerUserSnapshot(u));
+      refreshStatus();
       void refreshCompanionOverrides();
-    }, 6000);
-    return () => window.clearInterval(syncInterval);
-  }, [isAdminRoute, applyServerUserSnapshot]);
+    }, pollMs);
+    return () => {
+      window.removeEventListener('focus', refreshStatus);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(syncInterval);
+    };
+  }, [isAdminRoute, applyServerUserSnapshot, telegramAccount, Boolean(chatProfile), Boolean(exclusiveConflictProfile), verifyPromptOpen]);
 
   useEffect(() => {
     return () => {
@@ -685,6 +770,7 @@ export default function App() {
             telegramAccount ||
             (userEmail ? userEmail.split('@')[0] : undefined),
           telegramHandle: telegramAccount ?? undefined,
+          whatsapp: whatsappAccount || undefined,
           avatarUrl: userAvatarUrl ?? verificationPhotoUrl ?? undefined,
           isPhotoVerified: verifiedAt > 0 || Boolean(verificationPhotoUrl),
           isCertifiedMember,
@@ -730,6 +816,7 @@ export default function App() {
     [
       verifiedRealName,
       telegramAccount,
+      whatsappAccount,
       userEmail,
       userAvatarUrl,
       verificationPhotoUrl,
@@ -741,10 +828,10 @@ export default function App() {
 
   const handleLockExclusiveCompanion = useCallback((profileId: string, hardLock = false) => {
     setExclusiveCompanionId((prev) => prev ?? profileId);
-    if (hardLock) {
+    if (hardLock && !isCertifiedMember && verificationStatus !== 'approved') {
       setExclusiveHardLocked(true);
     }
-  }, []);
+  }, [isCertifiedMember, verificationStatus]);
 
   const requestCameraVerification = useCallback(
     (targetName?: string): Promise<boolean> => {
@@ -763,39 +850,73 @@ export default function App() {
     [verifiedAt]
   );
 
-  const isAdminApproved = isCertifiedMember || verificationStatus === 'approved';
+  const isAdminApproved =
+    isCertifiedMember ||
+    verificationStatus === 'approved' ||
+    vipUnlimited ||
+    maxChatCompanions > 1;
+
+  const effectiveUnlockedIds = useMemo(() => {
+    const activeThreadIds = Object.keys(chatThreads).filter((id) => (chatThreads[id]?.userCount ?? 0) > 0);
+    const combined = [
+      ...unlockedCompanionIds,
+      ...(exclusiveCompanionId ? [exclusiveCompanionId] : []),
+      ...activeThreadIds,
+    ];
+    return Array.from(new Set(combined));
+  }, [unlockedCompanionIds, exclusiveCompanionId, chatThreads]);
+
+  const allowedCompanionLimit = vipUnlimited ? Infinity : Math.max(1, maxChatCompanions);
+
+  const canChatWithProfile = useCallback(
+    (profileId: string) => {
+      if (vipUnlimited) return true;
+      if (effectiveUnlockedIds.includes(profileId)) return true;
+      return effectiveUnlockedIds.length < allowedCompanionLimit;
+    },
+    [vipUnlimited, effectiveUnlockedIds, allowedCompanionLimit]
+  );
 
   const openChatForProfile = (profile: CompanionProfile) => {
-    if (!isAdminApproved && exclusiveCompanionId && exclusiveCompanionId !== profile.id) {
+    void fetchMyProfileStatus(telegramAccount).then((u) => applyServerUserSnapshot(u));
+    if (!canChatWithProfile(profile.id)) {
       setExclusiveConflictProfile(profile);
       return;
     }
-    if (!exclusiveCompanionId || isAdminApproved) {
+    setUnlockedCompanionIds((prev) => {
+      if (prev.includes(profile.id)) return prev;
+      const next = [...prev, profile.id];
+      try {
+        localStorage.setItem('uc_unlocked_companions', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    if (!exclusiveCompanionId) {
       setExclusiveCompanionId(profile.id);
     }
+    void trackUserActivity({
+      userId: getOrCreateClientId(),
+      telegramHandle: telegramAccount,
+      activeCompanionId: profile.id,
+    });
     setFloatingAlert(null);
     setUnreadCount(0);
     setChatProfile(profile);
   };
 
   const handleRequestChat = (profile: CompanionProfile) => {
-    if (!isAdminApproved && exclusiveCompanionId && exclusiveCompanionId !== profile.id) {
-      setExclusiveConflictProfile(profile);
-      return;
-    }
-    if (exclusiveHardLocked && exclusiveCompanionId && exclusiveCompanionId !== profile.id) {
+    if (!canChatWithProfile(profile.id)) {
       setExclusiveConflictProfile(profile);
       return;
     }
     openChatForProfile(profile);
   };
 
-  const handleSwitchExclusive = (nextProfile: CompanionProfile) => {
-    if (exclusiveHardLocked || !isAdminApproved) return;
-    setChatThreads({});
-    setExclusiveCompanionId(nextProfile.id);
-    setExclusiveConflictProfile(null);
-    openChatForProfile(nextProfile);
+  const handleSwitchExclusive = (_nextProfile: CompanionProfile) => {
+    // Switching / unlocking extra companions is exclusively controlled by Admin VIP quota
+    return;
   };
 
   const handleSignIn = (email: string) => {
@@ -843,12 +964,20 @@ export default function App() {
 
   const handleSignInTelegram = (
     handle: string,
-    meta?: { supportMessage?: string; userId?: string }
+    meta?: { supportMessage?: string; userId?: string; whatsapp?: string }
   ) => {
     setTelegramAccount(handle);
     if (!userEmail) {
       setUserEmail(handle);
       setLoginProvider('telegram');
+    }
+    if (meta?.whatsapp) {
+      setWhatsappAccount(meta.whatsapp);
+      try {
+        localStorage.setItem('uc_whatsapp_contact', JSON.stringify(meta.whatsapp));
+      } catch {
+        // ignore
+      }
     }
     if (meta?.userId) {
       try {
@@ -869,6 +998,7 @@ export default function App() {
     void trackUserActivity({
       userId: meta?.userId || getOrCreateClientId(),
       telegramHandle: handle,
+      whatsapp: meta?.whatsapp || whatsappAccount || undefined,
       email: userEmail || handle,
       loginProvider: loginProvider ?? 'telegram',
       telegramMessagedSupport: true,
@@ -879,11 +1009,13 @@ export default function App() {
   const handleSignOut = () => {
     setUserEmail(null);
     setTelegramAccount(null);
+    setWhatsappAccount('');
     setLoginProvider(null);
     setUserAvatarUrl(null);
     try {
       localStorage.removeItem('uc_member_email');
       localStorage.removeItem('uc_telegram_account');
+      localStorage.removeItem('uc_whatsapp_contact');
       localStorage.removeItem('uc_login_provider');
       localStorage.removeItem('uc_avatar_url');
     } catch {
@@ -896,7 +1028,7 @@ export default function App() {
     setLoginOpen(true);
   };
 
-  // Customer service Telegram application -> requires loggable handle & Support message proof, syncs to backend & companion
+  // Customer service Telegram application -> requires loggable handle & Support message proof, optional WhatsApp, syncs to backend & companion
   const handleSubmitTelegramApplication = useCallback(
     async (
       rawTelegram: string,
@@ -904,6 +1036,7 @@ export default function App() {
       meta?: {
         supportMessage?: string;
         hasMessagedSupport?: boolean;
+        whatsapp?: string;
         source?: 'application' | 'chat';
       }
     ): Promise<{
@@ -927,6 +1060,7 @@ export default function App() {
               : 'Camera identity verification is required before adding a friend on Telegram.',
         };
       }
+      const cleanWhatsapp = (meta?.whatsapp ?? whatsappAccount ?? '').trim().slice(0, 48);
       try {
         const res = await fetch('/api/telegram-applications', {
           method: 'POST',
@@ -934,6 +1068,7 @@ export default function App() {
           body: JSON.stringify({
             userId: getOrCreateClientId(),
             userTelegram: rawTelegram,
+            whatsapp: cleanWhatsapp || undefined,
             profileId: target.id,
             profileName: target.name,
             email: userEmail ?? undefined,
@@ -946,6 +1081,7 @@ export default function App() {
           ok?: boolean;
           error?: string;
           userTelegram?: string;
+          userWhatsapp?: string;
           thread?: ChatThread;
         };
         if (!res.ok || !data.ok || !data.userTelegram) {
@@ -955,12 +1091,19 @@ export default function App() {
           };
         }
         const normalized = data.userTelegram;
+        const savedWhatsapp = data.userWhatsapp || cleanWhatsapp;
         setTelegramAccount(normalized);
+        if (savedWhatsapp) {
+          setWhatsappAccount(savedWhatsapp);
+        }
         if (!loginProvider) {
           setLoginProvider('telegram');
         }
         try {
           localStorage.setItem('uc_telegram_account', JSON.stringify(normalized));
+          if (savedWhatsapp) {
+            localStorage.setItem('uc_whatsapp_contact', JSON.stringify(savedWhatsapp));
+          }
           if (!loginProvider) {
             localStorage.setItem('uc_login_provider', JSON.stringify('telegram'));
           }
@@ -972,8 +1115,8 @@ export default function App() {
           sender: 'bot' as const,
           text:
             lang === 'zh'
-              ? `收到客服转交的你的飞机号 ${normalized} 啦！我这就去 Telegram 添加你为好友，一会我们直接在飞机上私聊～`
-              : `Just received your Telegram handle (${normalized}) from Support! Adding you on Telegram right away~`,
+              ? `收到客服转交的你的飞机号 ${normalized}${savedWhatsapp ? `（以及附加 WhatsApp：${savedWhatsapp}）` : ''} 啦！我这就去 Telegram 添加你为好友，一会我们直接在飞机上私聊～`
+              : `Just received your Telegram handle (${normalized}${savedWhatsapp ? ` and WhatsApp ${savedWhatsapp}` : ''}) from Support! Adding you on Telegram right away~`,
           ts: Date.now() + 2,
         };
         const baseMessages = data.thread?.messages ?? chatThreadsRef.current[target.id]?.messages ?? [];
@@ -1012,7 +1155,7 @@ export default function App() {
         };
       }
     },
-    [exclusiveCompanionId, lang, userEmail, telegramAccount, loginProvider, requestCameraVerification]
+    [exclusiveCompanionId, lang, userEmail, telegramAccount, whatsappAccount, loginProvider, requestCameraVerification]
   );
 
   // Guard dog catches user stealing crops -> seeds companion chat message and immediately pops open chat dialog
@@ -1223,7 +1366,7 @@ export default function App() {
           if (alert.source !== 'sports' && chatProfile?.id === alert.profile.id) {
             return;
           }
-          if (!isCertifiedMember) {
+          if (!isAdminApproved) {
             setMembershipGate({
               open: true,
               kind: alert.kind ?? (alert.source === 'sports' ? 'cinema' : 'message'),
@@ -1262,6 +1405,10 @@ export default function App() {
             lang={lang}
             savedIds={savedIds}
             exclusiveCompanionId={exclusiveCompanionId}
+            unlockedCompanionIds={effectiveUnlockedIds}
+            maxChatCompanions={maxChatCompanions}
+            vipUnlimited={vipUnlimited}
+            isAdminApproved={isAdminApproved}
             onToggleSave={handleToggleSave}
             onViewProfile={(profile) => setDetailProfile(profile)}
             onStartChat={handleRequestChat}
@@ -1272,7 +1419,7 @@ export default function App() {
           <TravelPlanSection
             lang={lang}
             telegramAccount={telegramAccount}
-            isCertifiedMember={isCertifiedMember}
+            isCertifiedMember={isAdminApproved}
             onOrderConfirmed={handleOrderConfirmed}
           />
         )}
@@ -1311,6 +1458,10 @@ export default function App() {
             savedIds={savedIds}
             chatThreads={chatThreads}
             exclusiveCompanionId={exclusiveCompanionId}
+            unlockedCompanionIds={effectiveUnlockedIds}
+            maxChatCompanions={maxChatCompanions}
+            vipUnlimited={vipUnlimited}
+            isAdminApproved={isAdminApproved}
             lastOrder={lastOrder}
             onSelectProfile={(profile) => setDetailProfile(profile)}
             onStartChat={handleRequestChat}
@@ -1349,7 +1500,7 @@ export default function App() {
             >
               <UrbanCompanionLogo size="sm" />
               <span className="font-display text-[19px] font-semibold tracking-tight">
-                City Life
+                {lang === 'zh' ? '知己' : 'City Life'}
               </span>
             </button>
             <p className="mt-2 text-[12px] text-[#7C766D]">{t('foot.rights')}</p>
@@ -1425,6 +1576,7 @@ export default function App() {
           (userEmail ? userEmail.split('@')[0] : '')
         }
         defaultCity={verifiedCity}
+        defaultWhatsapp={whatsappAccount}
         verificationStatus={verificationStatus}
         verificationNote={verificationNote}
         existingPhotoUrl={verificationPhotoUrl}
@@ -1438,6 +1590,7 @@ export default function App() {
         onVerified={async (payload: VerifyIdentityPayload) => {
           const now = Date.now();
           setVerifiedAt(now);
+          const cleanWhatsapp = payload.whatsapp?.trim() || '';
           try {
             localStorage.setItem('uc_verified_at', JSON.stringify(now));
             if (payload.realName) {
@@ -1447,6 +1600,10 @@ export default function App() {
             if (payload.city) {
               setVerifiedCity(payload.city);
               localStorage.setItem('uc_verified_city', JSON.stringify(payload.city));
+            }
+            if (cleanWhatsapp) {
+              setWhatsappAccount(cleanWhatsapp);
+              localStorage.setItem('uc_whatsapp_contact', JSON.stringify(cleanWhatsapp));
             }
           } catch {
             // ignore
@@ -1461,6 +1618,7 @@ export default function App() {
                 realName: payload.realName,
                 city: payload.city,
                 telegramHandle: telegramAccount ?? undefined,
+                whatsapp: cleanWhatsapp || undefined,
                 email: userEmail ?? undefined,
                 ageConfirmed: true,
               }),
@@ -1473,6 +1631,7 @@ export default function App() {
             // fall back to basic telemetry ping
             void trackUserActivity({
               userId: getOrCreateClientId(),
+              whatsapp: cleanWhatsapp || undefined,
               isPhotoVerified: true,
             });
           }
@@ -1490,26 +1649,27 @@ export default function App() {
         thread={chatProfile ? chatThreads[chatProfile.id] : undefined}
         lastOrder={lastOrder}
         telegramAccount={telegramAccount}
-        isCertifiedMember={isCertifiedMember}
+        whatsappAccount={whatsappAccount}
+        isCertifiedMember={isAdminApproved}
         christmasMode={weather.christmasMode}
         verifiedRealName={verifiedRealName}
         verifiedCity={verifiedCity}
         verificationStatus={verificationStatus}
         verificationPhotoUrl={verificationPhotoUrl}
         isIdentityVerified={Boolean(
-          verifiedRealName.trim() &&
-            (verifiedAt > 0 ||
-              Boolean(verificationPhotoUrl) ||
-              verificationStatus === 'approved' ||
-              verificationStatus === 'pending_review')
+          isAdminApproved ||
+            ((verifiedAt > 0 || Boolean(verificationPhotoUrl)) &&
+              (Boolean(verifiedRealName.trim()) || verificationStatus === 'pending_review'))
         )}
-        onCompleteChatIdentity={async ({ realName, city, photoDataUrl }) => {
+        onCompleteChatIdentity={async ({ realName, city, whatsapp, photoDataUrl }) => {
           const cleanName = realName.trim();
           const cleanCity = city?.trim() || '';
+          const cleanWhatsapp = whatsapp?.trim() || '';
           const now = Date.now();
           setVerifiedAt(now);
           if (cleanName) setVerifiedRealName(cleanName);
           if (cleanCity) setVerifiedCity(cleanCity);
+          if (cleanWhatsapp) setWhatsappAccount(cleanWhatsapp);
           if (photoDataUrl) setVerificationPhotoUrl(photoDataUrl);
           try {
             localStorage.setItem('uc_verified_at', JSON.stringify(now));
@@ -1518,6 +1678,9 @@ export default function App() {
             }
             if (cleanCity) {
               localStorage.setItem('uc_verified_city', JSON.stringify(cleanCity));
+            }
+            if (cleanWhatsapp) {
+              localStorage.setItem('uc_whatsapp_contact', JSON.stringify(cleanWhatsapp));
             }
           } catch {
             // ignore
@@ -1533,6 +1696,7 @@ export default function App() {
                 realName: cleanName,
                 city: cleanCity || undefined,
                 telegramHandle: telegramAccount ?? undefined,
+                whatsapp: cleanWhatsapp || undefined,
                 email: userEmail ?? undefined,
                 ageConfirmed: true,
               }),
@@ -1546,6 +1710,7 @@ export default function App() {
             void trackUserActivity({
               userId: getOrCreateClientId(),
               name: cleanName,
+              whatsapp: cleanWhatsapp || undefined,
               isPhotoVerified: true,
             });
           }
@@ -1563,6 +1728,7 @@ export default function App() {
                   userId: getOrCreateClientId(),
                   name: cleanName || existing.userMeta?.name,
                   telegramHandle: telegramAccount ?? existing.userMeta?.telegramHandle,
+                  whatsapp: cleanWhatsapp || existing.userMeta?.whatsapp || whatsappAccount || undefined,
                   avatarUrl: nextAvatar ?? existing.userMeta?.avatarUrl,
                   isPhotoVerified: true,
                   isCertifiedMember: syncedUser?.isCertifiedMember ?? isCertifiedMember,
@@ -1640,8 +1806,12 @@ export default function App() {
       <ExclusiveLockModal
         lang={lang}
         lockedProfile={lockedProfile}
+        unlockedProfiles={effectiveUnlockedIds
+          .map((id) => PROFILES.find((p) => p.id === id))
+          .filter((p): p is CompanionProfile => Boolean(p))}
+        maxChatCompanions={maxChatCompanions}
         attemptedProfile={exclusiveConflictProfile}
-        hardLocked={exclusiveHardLocked || !isAdminApproved}
+        hardLocked
         pendingAdminApproval={!isAdminApproved}
         onClose={() => setExclusiveConflictProfile(null)}
         onContinueLocked={(profile) => {

@@ -60,7 +60,7 @@ export const PROFILES: CompanionProfile[] = [
     about:
       'Leads brand marketing for cultural clients in Chicago. Calm, observant, and fond of downtown galleries, jazz evenings, and unhurried dinners.',
     aboutZh:
-      '在芝加哥为文化与生活方式品牌担任营销总监。喜欢画廊、爵士乐和市中心的安静晚餐，期待在同城遇见轻松、相互尊重的陪伴。',
+      '在芝加哥为文化与生活方式品牌担任营销总监。喜欢画廊、爵士乐和市中心的安静晚餐，期待在同城遇见轻松、相互尊重的知己。',
     greeting:
       "Hi, I'm glad to connect. Feel free to tell me what kind of relaxed afternoon tea or dinner meetup you're looking for.",
     greetingZh: '你好，很高兴认识你。可以聊聊你想在这座城市安排怎样轻松的下午茶或晚餐见面。',
@@ -143,7 +143,7 @@ export const PROFILES: CompanionProfile[] = [
         location: 'Malibu Coast, CA',
         days: 5,
         en: 'Sunset dinner by the water, grateful for easy company.',
-        zh: '水边的日落晚餐，感谢轻松投缘的陪伴。',
+        zh: '水边的日落晚餐，感谢轻松投缘的知心好友。',
       },
     ],
     comments: [

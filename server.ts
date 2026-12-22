@@ -378,7 +378,13 @@ type CompanionVoiceName =
   | 'Aoede'
   | 'Leda'
   | 'Kore'
-  | 'Zephyr';
+  | 'Zephyr'
+  | 'Autonoe'
+  | 'Callirrhoe'
+  | 'Erinome'
+  | 'Gacrux'
+  | 'Laomedeia'
+  | 'Achernar';
 
 type DynamicVoiceCue =
   | 'exhale'
@@ -462,92 +468,92 @@ interface CompanionVoicePersona {
 
 const COMPANION_VOICE_PERSONAS: Record<string, CompanionVoicePersona> = {
   p1: {
-    voice: 'Sulafat',
+    voice: 'Vindemiatrix',
     ageLabel: '38岁',
     personalityZh: '38岁在美华人熟女，性格独立慢热、淡定随和，刚认识时礼貌有分寸，不装熟不刻意热情，聊熟了才慢慢自然放松。',
     personalityEn: '38-year-old overseas Chinese woman — poised, calm, reserved with new acquaintances, warms up gradually only after rapport builds, speaks English with a Mandarin accent.',
-    voiceStyleZh: '38岁成熟华人女性用手机轻声发微信语音，中低声线柔和偏轻、音量小而稳重，像在安静房间里低声开口，说话有自然停顿，绝不大声或播音腔',
-    voiceStyleEn: '38-year-old Mandarin-native Chinese woman speaking softly in English — quiet low-volume mature voice, calm poised tone, noticeable authentic Chinese English accent, slightly slower thoughtful rhythm, never loud',
+    voiceStyleZh: '38岁成熟华人女性用手机轻声发微信语音，温柔气声偏轻柔和、音量小而稳重，像在安静房间里低声开口，说话有自然停顿，绝不大声或播音腔',
+    voiceStyleEn: '38-year-old Mandarin-native Chinese woman speaking softly in English — delicate airy low-volume mature voice, calm poised tone, noticeable authentic Chinese English accent, slightly slower thoughtful rhythm, never loud',
   },
   p2: {
     voice: 'Aoede',
     ageLabel: '36岁',
     personalityZh: '36岁从容淡雅的华人女性，有自己主见与生活节奏，初识客气微淡、言简意赅，不会一上来就热情寒暄或过度关心。',
     personalityEn: '36-year-old poised, independent Chinese woman — polite yet measured at first, concise, speaks calm Chinese-accented English without forced cheeriness.',
-    voiceStyleZh: '36岁华人轻熟女低声发私聊语音，声线温润平稳、音量柔和偏低，带一点南方松弛慢语感，绝不亢奋大声',
-    voiceStyleEn: '36-year-old Chinese woman speaking quietly in casual English on her phone — soft steady mature voice, calm low volume, clear authentic Chinese English accent, unhurried natural pauses',
+    voiceStyleZh: '36岁南方沿海华人轻熟女低声发私聊语音，声线清润柔和、音量偏低松弛，带一点海边慢语感与温和笑意，绝不亢奋大声',
+    voiceStyleEn: '36-year-old Chinese woman speaking quietly in casual English on her phone — soft coastal mature voice, calm low volume, clear authentic Chinese English accent, unhurried natural pauses',
   },
   p3: {
-    voice: 'Vindemiatrix',
+    voice: 'Gacrux',
     ageLabel: '40岁',
     personalityZh: '40岁沉稳真实的华人熟女，话不多但有分寸，刚认识时客气寡淡、不爱说客套废话，语气平实轻缓。',
     personalityEn: '40-year-old grounded, understated Chinese woman — concise, reserved early on, speaks unhurried soft Chinese-accented English with calm pauses.',
-    voiceStyleZh: '40岁成熟华人女性低声发私人语音，声音偏低轻柔有阅历感，音量克制偏小、语速偏慢，咬字自然随性不播音',
-    voiceStyleEn: '40-year-old mature Mandarin-speaking woman talking quietly in English — soft low velvety timbre, distinct authentic Chinese accent, unhurried calm cadence at low volume',
+    voiceStyleZh: '40岁知性端庄的华人熟女低声发私人语音，声音醇厚舒缓带书卷气，音量克制偏小、语速从容不迫，咬字温雅自然不播音',
+    voiceStyleEn: '40-year-old scholarly Mandarin-speaking woman talking quietly in English — rich warm poised low timbre, distinct authentic Chinese accent, unhurried calm cadence at low volume',
   },
   p4: {
     voice: 'Despina',
     ageLabel: '35岁',
     personalityZh: '35岁知性独立的都会华人女性，干练从容、边界感清晰，刚认识时礼貌微冷，熟了才会偶尔开句小玩笑。',
     personalityEn: '35-year-old poised urban Chinese woman — composed, selective, polite distance at first, speaks quiet everyday Chinese-accented English.',
-    voiceStyleZh: '35岁都会华人轻熟女轻声录微信语音，声音清晰但音量柔和克制、带成熟质感，停顿自然不急不躁，绝不大声喧哗',
-    voiceStyleEn: '35-year-old urban Chinese woman sending a quiet English voice note — soft mature feminine tone at gentle low volume, authentic noticeable Chinese accent, calm mid-phrase pauses',
+    voiceStyleZh: '35岁都会华人轻熟女轻声录微信语音，声线清亮干练但音量柔和克制，语速利落有都市节奏、停顿自然，绝不大声喧哗',
+    voiceStyleEn: '35-year-old urban Chinese woman sending a quiet English voice note — crisp yet soft mature feminine tone at gentle low volume, authentic noticeable Chinese accent, calm mid-phrase pauses',
   },
   p5: {
     voice: 'Leda',
     ageLabel: '37岁',
     personalityZh: '37岁爱安静生活的华人女性，口吻平实接地气，刚认识时像平常点头之交般客气随和，不主动套近乎。',
     personalityEn: '37-year-old down-to-earth Chinese woman — quiet, unhurried, casually polite with strangers rather than overly warm, speaks soft Chinese-accented English.',
-    voiceStyleZh: '37岁华人熟女居家轻声录的手机语音，嗓音柔和音量低缓、带轻微松弛呼吸感，不刻意高声热情',
-    voiceStyleEn: '37-year-old Chinese woman chatting quietly from home in English — soft low-volume everyday voice, distinct gentle Mandarin accent, natural unhurried pauses',
+    voiceStyleZh: '37岁华人熟女在画室窗边轻声录的手机语音，嗓音细腻柔和音量低缓、带轻微松弛呼吸感与恬静气质，不刻意高声热情',
+    voiceStyleEn: '37-year-old Chinese woman chatting quietly from her studio in English — gentle airy low-volume everyday voice, distinct gentle Mandarin accent, natural unhurried pauses',
   },
   p6: {
     voice: 'Kore',
     ageLabel: '39岁',
     personalityZh: '39岁大方沉静的华人熟女，说话实在不矫情，初聊保持礼貌克制的分寸感，不刻意迎合或假装很熟。',
     personalityEn: '39-year-old candid, composed Chinese woman — direct yet restrained with new contacts, speaks calm everyday Chinese-accented English.',
-    voiceStyleZh: '39岁成熟华人女性日常低声语音，声线温厚平稳、音量轻缓适中不刺耳，真实自然停顿，绝无客服高亢腔',
-    voiceStyleEn: '39-year-old Chinese woman sending a calm English voice message — steady warm-low tone at soft volume, noticeable Mandarin-native English accent, unhurried pauses',
+    voiceStyleZh: '39岁成熟华人女性日常低声语音，声线温厚饱满且略带从容大方质感，音量轻缓适中不刺耳，真实自然停顿，绝无客服高亢腔',
+    voiceStyleEn: '39-year-old Chinese woman sending a calm English voice message — steady warm-low resonant tone at soft volume, noticeable Mandarin-native English accent, unhurried pauses',
   },
   p7: {
-    voice: 'Vindemiatrix',
+    voice: 'Autonoe',
     ageLabel: '40岁',
     personalityZh: '40岁细腻慢热的华人熟女，语调轻柔偏低，喜欢用简短平淡的句子礼貌回应，保持舒适的私人距离。',
     personalityEn: '40-year-old gentle, slow-to-warm Chinese woman — soft short understated replies, keeps comfortable distance early on, speaks quiet Chinese-accented English.',
-    voiceStyleZh: '40岁成熟华人女性轻声贴近手机录语音，嗓音温润微哑、音量轻低柔和，不急不躁、不刻意工整',
-    voiceStyleEn: '40-year-old Chinese woman speaking quietly in English — soft slightly husky low-volume timbre, gentle authentic Chinese English accent, slow unhurried phrasing',
+    voiceStyleZh: '40岁成熟华人女性在山间工作室贴近手机轻声录语音，嗓音沉静温润微哑、音量轻低柔和，语速偏慢有留白，不刻意工整',
+    voiceStyleEn: '40-year-old Chinese woman speaking quietly in English — soft slightly husky intimate low-volume timbre, gentle authentic Chinese English accent, slow unhurried phrasing',
   },
   p8: {
     voice: 'Zephyr',
     ageLabel: '35岁',
     personalityZh: '35岁随性慢热的华人轻熟女，平时宅家安静刷手机，初识回话简短淡定，不爱一上来就过度寒暄关心。',
     personalityEn: '35-year-old relaxed, slow-to-warm Chinese woman — short understated replies at first, speaks soft slightly hesitant Chinese-accented English.',
-    voiceStyleZh: '35岁华人轻熟女窝在沙发里轻声发语音，声音轻软音量偏小、带成熟女人味与松弛感，绝不大声或播音腔',
-    voiceStyleEn: '35-year-old Chinese woman lounging quietly on her couch recording a soft English voice note — gentle low-volume tone, authentic Chinese accent with relaxed pauses',
+    voiceStyleZh: '35岁华人轻熟女窝在沙发里轻声发语音，声音轻软微带慵懒女人味、音量偏小带轻微尾音，松弛自然绝不大声或播音腔',
+    voiceStyleEn: '35-year-old Chinese woman lounging quietly on her couch recording a soft English voice note — gentle velvety low-volume tone, authentic Chinese accent with relaxed pauses',
   },
   p9: {
-    voice: 'Sulafat',
+    voice: 'Callirrhoe',
     ageLabel: '38岁',
     personalityZh: '38岁佛系淡定的华人女性，随和但不殷勤，刚认识时礼貌平淡聊两句，熟悉了才会话多些。',
     personalityEn: '38-year-old chill, unhurried Chinese woman — casually polite yet understated with someone new, speaks soft Chinese-accented English.',
-    voiceStyleZh: '38岁华人熟女随口轻声录的语音，声音松弛低暖、音量柔和偏小、语调平实不亢奋',
-    voiceStyleEn: '38-year-old chill Chinese woman speaking softly in English — warm lower casual register at gentle low volume, authentic Mandarin-accented English, effortless pauses',
+    voiceStyleZh: '38岁爱植物散步的华人熟女随口轻声录语音，声音清浅温柔自然、音量柔和偏小、像老朋友在公园树荫下平实聊天',
+    voiceStyleEn: '38-year-old chill Chinese woman speaking softly in English — clear soft lower casual register at gentle low volume, authentic Mandarin-accented English, effortless pauses',
   },
   p10: {
-    voice: 'Despina',
+    voice: 'Erinome',
     ageLabel: '39岁',
     personalityZh: '39岁实在干练的华人熟女，说话精炼有礼、分寸清楚，初聊不啰嗦不套近乎，语气淡定从容。',
     personalityEn: '39-year-old pragmatic, composed Chinese woman — concise, polite, measured distance early on, speaks calm Mandarin-accented English.',
-    voiceStyleZh: '39岁成熟华人女性自然轻声语音，声音稳重柔和、音量克制不响亮，语速从容、有自然停顿与呼吸感',
-    voiceStyleEn: '39-year-old grounded Chinese woman speaking softly in English — steady mature low-volume tone, authentic Chinese English accent, calm thoughtful pauses',
+    voiceStyleZh: '39岁温柔稳重的华人女性自然轻声语音，声音温雅柔平、音量克制不响亮，语速从容带轻微呼吸停顿感',
+    voiceStyleEn: '39-year-old grounded Chinese woman speaking softly in English — gentle steady mature low-volume tone, authentic Chinese English accent, calm thoughtful pauses',
   },
   p11: {
-    voice: 'Kore',
+    voice: 'Sulafat',
     ageLabel: '40岁',
     personalityZh: '40岁有气场且沉稳的成熟华人女性，说话精炼克制，初识礼貌从容不热情过头，自带过来人的分寸感。',
     personalityEn: '40-year-old poised, understated Chinese woman — concise, calm, restrained warmth on first meeting, speaks soft low Chinese-accented English.',
-    voiceStyleZh: '40岁成熟华人女性低缓轻声的私人语音，声音醇厚音量偏轻，说话有留白和轻微气声，沉稳内敛不喧哗',
-    voiceStyleEn: '40-year-old poised Chinese woman speaking quietly in English — soft slightly husky mature tone at low volume, authentic noticeable Chinese accent, unhurried close-mic realism',
+    voiceStyleZh: '40岁成熟华人女性低缓轻声的私人语音，声音低暖磁性微低语感、音量偏轻，说话有留白和轻微气声，沉稳内敛不喧哗',
+    voiceStyleEn: '40-year-old poised Chinese woman speaking quietly in English — low velvety hushed mature tone at low volume, authentic noticeable Chinese accent, unhurried close-mic realism',
   },
 };
 
@@ -1455,6 +1461,7 @@ async function startServer() {
     note?: string;
     telegramHandle: string;
     userTelegram?: string;
+    userWhatsapp?: string;
     userId?: string;
     source?: 'chat' | 'travel_cart' | 'booking';
     itemCount?: number;
@@ -1473,6 +1480,7 @@ async function startServer() {
       | 'profileId'
       | 'profileName'
       | 'userTelegram'
+      | 'userWhatsapp'
       | 'userId'
       | 'source'
       | 'itemCount'
@@ -1500,6 +1508,7 @@ async function startServer() {
     userId?: string;
     name?: string;
     telegramHandle?: string;
+    whatsapp?: string;
     avatarUrl?: string;
     isPhotoVerified?: boolean;
     isCertifiedMember?: boolean;
@@ -1531,6 +1540,7 @@ async function startServer() {
     verifiedRealName?: string;
     email?: string;
     telegramHandle?: string;
+    whatsapp?: string;
     loginProvider?: 'google' | 'telegram' | 'email';
     avatarUrl?: string;
     verificationPhotoUrl?: string;
@@ -1558,6 +1568,9 @@ async function startServer() {
     createdAt: number;
     isValidUser: boolean;
     customerQuality?: 'high' | 'normal' | 'useless';
+    maxChatCompanions?: number;
+    vipUnlimited?: boolean;
+    unlockedCompanionIds?: string[];
     isBlocked?: boolean;
     blockedAt?: number;
     blockedReason?: string;
@@ -1569,6 +1582,7 @@ async function startServer() {
     submissionId: string;
     userId: string;
     telegramHandle: string;
+    whatsapp?: string;
     supportMessage: string;
     hasMessagedSupport: boolean;
     canLogin: boolean;
@@ -1658,6 +1672,7 @@ async function startServer() {
     companionOverrides: Record<string, CompanionOverrideRecord>;
     voicePacks: Record<string, StoredVoicePack>;
     seededVoicePacksInitialized?: boolean;
+    seededUniqueChineseVoicesV3?: boolean;
     voiceCloneConfig: StoredVoiceCloneConfig;
     botConfig: StoredBotConfig;
     autoReplySettings: StoredAutoReplySettings;
@@ -1971,34 +1986,79 @@ async function startServer() {
     }
 
     if (!target.seededVoicePacksInitialized) {
-      const primaryProfiles = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8'];
-      const secondaryProfiles = ['p9', 'p10', 'p11'];
-
-      for (const pid of primaryProfiles) {
-        const existing = target.companionOverrides[pid];
-        if (!existing?.voiceMode || existing.voiceMode === 'default') {
-          target.companionOverrides[pid] = {
-            ...(existing ?? {}),
-            voiceMode: 'voice_pack',
-            voicePackId: primaryId,
-            updatedAt: now,
-          };
-          changed = true;
-        }
+      const existingP1 = target.companionOverrides.p1;
+      if (!existingP1?.voiceMode || existingP1.voiceMode === 'default') {
+        target.companionOverrides.p1 = {
+          ...(existingP1 ?? {}),
+          voiceMode: 'voice_pack',
+          voicePackId: primaryId,
+          updatedAt: now,
+        };
+        changed = true;
       }
-      for (const pid of secondaryProfiles) {
-        const existing = target.companionOverrides[pid];
-        if (!existing?.voiceMode || existing.voiceMode === 'default') {
-          target.companionOverrides[pid] = {
-            ...(existing ?? {}),
-            voiceMode: 'voice_pack',
-            voicePackId: secondaryId,
-            updatedAt: now,
-          };
-          changed = true;
-        }
+      const existingP11 = target.companionOverrides.p11;
+      if (!existingP11?.voiceMode || existingP11.voiceMode === 'default') {
+        target.companionOverrides.p11 = {
+          ...(existingP11 ?? {}),
+          voiceMode: 'voice_pack',
+          voicePackId: secondaryId,
+          updatedAt: now,
+        };
+        changed = true;
       }
       target.seededVoicePacksInitialized = true;
+      changed = true;
+    }
+
+    // Ensure every companion (p1..p11) has a distinct Chinese female voice:
+    // p1 keeps primary uploaded model voice (vp-en-soft-female);
+    // p11 keeps secondary uploaded model voice (vp-en-story-female);
+    // p2..p10 each receive a unique Chinese female Gemini voice persona.
+    if (!target.seededUniqueChineseVoicesV3) {
+      const distinctPids = ['p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p9', 'p10'];
+      for (const pid of distinctPids) {
+        const cur = target.companionOverrides[pid];
+        const isUnsetOrLegacySharedSeed =
+          !cur ||
+          !cur.voiceMode ||
+          cur.voiceMode === 'default' ||
+          (cur.voiceMode === 'voice_pack' &&
+            (cur.voicePackId === primaryId || cur.voicePackId === secondaryId) &&
+            !cur.externalVoiceId);
+        if (isUnsetOrLegacySharedSeed) {
+          const p = COMPANION_VOICE_PERSONAS[pid];
+          if (p) {
+            target.companionOverrides[pid] = {
+              ...(cur ?? {}),
+              voiceMode: 'gemini',
+              voicePackId: undefined,
+              geminiVoice: p.voice,
+              voiceStyleZh: p.voiceStyleZh,
+              updatedAt: now,
+            };
+            changed = true;
+          }
+        }
+      }
+      if (!target.companionOverrides.p1?.voiceMode || target.companionOverrides.p1.voiceMode === 'default') {
+        target.companionOverrides.p1 = {
+          ...(target.companionOverrides.p1 ?? {}),
+          voiceMode: 'voice_pack',
+          voicePackId: primaryId,
+          updatedAt: now,
+        };
+        changed = true;
+      }
+      if (!target.companionOverrides.p11?.voiceMode || target.companionOverrides.p11.voiceMode === 'default') {
+        target.companionOverrides.p11 = {
+          ...(target.companionOverrides.p11 ?? {}),
+          voiceMode: 'voice_pack',
+          voicePackId: secondaryId,
+          updatedAt: now,
+        };
+        changed = true;
+      }
+      target.seededUniqueChineseVoicesV3 = true;
       changed = true;
     }
 
@@ -2206,6 +2266,9 @@ async function startServer() {
           voicePacks:
             parsed.voicePacks && typeof parsed.voicePacks === 'object' ? parsed.voicePacks : {},
           seededVoicePacksInitialized: Boolean(parsed.seededVoicePacksInitialized),
+          seededUniqueChineseVoicesV3: Boolean(
+            (parsed as Partial<ConciergeStore>).seededUniqueChineseVoicesV3
+          ),
           voiceCloneConfig: rawVoiceClone
             ? {
                 enabled: Boolean(rawVoiceClone.enabled),
@@ -2274,6 +2337,7 @@ async function startServer() {
       companionOverrides: {},
       voicePacks: {},
       seededVoicePacksInitialized: false,
+      seededUniqueChineseVoicesV3: false,
       voiceCloneConfig: fallbackVoiceClone,
       botConfig: fallbackBot,
       autoReplySettings: defaultAutoReplySettings(),
@@ -2448,6 +2512,7 @@ async function startServer() {
   function upsertTelegramSubmission(params: {
     userId: string;
     telegramHandle: string;
+    whatsapp?: string;
     supportMessage: string;
     hasMessagedSupport: boolean;
     targetProfileId?: string;
@@ -2460,11 +2525,13 @@ async function startServer() {
       (s) => s.telegramHandle.toLowerCase() === lowerHandle && s.userId === params.userId
     );
     const existing = existingIdx >= 0 ? store.telegramSubmissions[existingIdx] : null;
+    const cleanWhatsapp = params.whatsapp ? cleanStr(params.whatsapp, 48) : undefined;
     const record: TelegramSubmissionRecord = {
       submissionId:
         existing?.submissionId || `tgsub-${now}-${crypto.randomBytes(2).toString('hex')}`,
       userId: params.userId,
       telegramHandle: params.telegramHandle,
+      whatsapp: cleanWhatsapp || existing?.whatsapp,
       supportMessage: params.supportMessage || existing?.supportMessage || '',
       hasMessagedSupport: params.hasMessagedSupport || Boolean(existing?.hasMessagedSupport),
       canLogin: true,
@@ -2488,6 +2555,7 @@ async function startServer() {
       name?: string;
       email?: string;
       telegramHandle?: string;
+      whatsapp?: string;
       loginProvider?: 'google' | 'telegram' | 'email';
       avatarUrl?: string;
       telegramMessagedSupport?: boolean;
@@ -2499,6 +2567,7 @@ async function startServer() {
       lastIp?: string;
       deviceLabel?: string;
       chattedProfileId?: string;
+      unlockedCompanionId?: string;
       lastChatAt?: number;
       isPhotoVerified?: boolean;
       isCertifiedMember?: boolean;
@@ -2515,6 +2584,9 @@ async function startServer() {
       name: 'Guest Member',
       isPhotoVerified: false,
       isCertifiedMember: false,
+      maxChatCompanions: 1,
+      vipUnlimited: false,
+      unlockedCompanionIds: [],
       messagesSent: 0,
       ordersCount: 0,
       totalSpent: 0,
@@ -2528,6 +2600,9 @@ async function startServer() {
     const nextTg = patch.telegramHandle
       ? cleanStr(patch.telegramHandle, 64)
       : existing.telegramHandle;
+    const nextWhatsapp = patch.whatsapp
+      ? cleanStr(patch.whatsapp, 48)
+      : existing.whatsapp;
     const nextProvider = patch.loginProvider ?? existing.loginProvider;
     const nextAvatar = patch.avatarUrl ? cleanSafeImageUrl(patch.avatarUrl) : existing.avatarUrl;
     const nextName =
@@ -2538,11 +2613,28 @@ async function startServer() {
       ? Array.from(new Set([...(existing.chattedProfiles ?? []), patch.chattedProfileId])).slice(0, 20)
       : existing.chattedProfiles;
 
+    const currentMax = Math.max(1, Number(existing.maxChatCompanions) || 1);
+    const isUnlimited = Boolean(existing.vipUnlimited);
+    const candidateCompanionId = cleanStr(patch.unlockedCompanionId || patch.chattedProfileId, 32);
+    let nextUnlockedCompanions = Array.isArray(existing.unlockedCompanionIds)
+      ? [...existing.unlockedCompanionIds]
+      : [];
+    if (
+      candidateCompanionId &&
+      /^[a-zA-Z0-9_-]+$/.test(candidateCompanionId) &&
+      !nextUnlockedCompanions.includes(candidateCompanionId)
+    ) {
+      if (isUnlimited || nextUnlockedCompanions.length < currentMax) {
+        nextUnlockedCompanions.push(candidateCompanionId);
+      }
+    }
+
     const updated: StoredUserRecord = {
       ...existing,
       name: nextName || existing.name,
       email: nextEmail,
       telegramHandle: nextTg,
+      whatsapp: nextWhatsapp,
       loginProvider: nextProvider,
       avatarUrl: nextAvatar,
       telegramMessagedSupport:
@@ -2562,6 +2654,9 @@ async function startServer() {
       lastIp: patch.lastIp ? cleanStr(patch.lastIp, 64) : existing.lastIp,
       deviceLabel: patch.deviceLabel ? cleanStr(patch.deviceLabel, 64) : existing.deviceLabel,
       chattedProfiles: nextChattedProfiles,
+      maxChatCompanions: currentMax,
+      vipUnlimited: isUnlimited,
+      unlockedCompanionIds: nextUnlockedCompanions,
       lastChatAt: patch.lastChatAt ?? existing.lastChatAt,
       isPhotoVerified:
         typeof patch.isPhotoVerified === 'boolean'
@@ -2584,6 +2679,39 @@ async function startServer() {
     updated.isValidUser = computeIsValidUser(updated);
     store.users[userId] = updated;
     return updated;
+  }
+
+  function syncUserMetaAcrossThreads(userId: string, updated: StoredUserRecord) {
+    const resolvedAvatar = updated.avatarUrl || updated.verificationPhotoUrl;
+    for (const sess of Object.values(store.userThreads)) {
+      if (sess.userId === userId) {
+        sess.userMeta = {
+          ...sess.userMeta,
+          userId,
+          name: updated.verifiedRealName || updated.name || sess.userMeta?.name,
+          telegramHandle: updated.telegramHandle || sess.userMeta?.telegramHandle,
+          whatsapp: updated.whatsapp || sess.userMeta?.whatsapp,
+          isPhotoVerified: updated.isPhotoVerified,
+          isCertifiedMember: updated.isCertifiedMember,
+          verificationStatus: updated.verificationStatus,
+          ...(resolvedAvatar ? { avatarUrl: sess.userMeta?.avatarUrl || resolvedAvatar } : {}),
+        };
+      }
+    }
+    for (const th of Object.values(store.threads)) {
+      if (th.userMeta?.userId === userId) {
+        th.userMeta = {
+          ...th.userMeta,
+          userId,
+          name: updated.verifiedRealName || updated.name || th.userMeta?.name,
+          telegramHandle: updated.telegramHandle || th.userMeta?.telegramHandle,
+          whatsapp: updated.whatsapp || th.userMeta?.whatsapp,
+          isPhotoVerified: updated.isPhotoVerified,
+          isCertifiedMember: updated.isCertifiedMember,
+          verificationStatus: updated.verificationStatus,
+        };
+      }
+    }
   }
 
   // Admin auth status
@@ -2749,6 +2877,10 @@ async function startServer() {
         cleanStr(rawMeta?.telegramHandle, 64) ||
         prevMeta?.telegramHandle ||
         store.users[userId]?.telegramHandle,
+      whatsapp:
+        cleanStr(rawMeta?.whatsapp, 48) ||
+        prevMeta?.whatsapp ||
+        store.users[userId]?.whatsapp,
       avatarUrl:
         cleanSafeImageUrl(rawMeta?.avatarUrl) ||
         prevMeta?.avatarUrl ||
@@ -2799,6 +2931,7 @@ async function startServer() {
       upsertUserRecord(userId, {
         name: nextUserMeta.name,
         telegramHandle: nextUserMeta.telegramHandle,
+        whatsapp: nextUserMeta.whatsapp,
         avatarUrl: nextUserMeta.avatarUrl,
         lastIp: clientIp,
         deviceLabel: parseDeviceLabel(req.headers['user-agent']),
@@ -3131,6 +3264,7 @@ async function startServer() {
       existingByTg?.telegramSupportMessage ||
       existingSubmission?.supportMessage ||
       `已使用飞机号 ${normalizedTg} 登录并联系客服 @Wendy990031`;
+    const optionalWhatsapp = cleanStr(b.whatsapp, 48) || undefined;
     const now = Date.now();
     const targetUserId = existingByTg?.userId || userId;
 
@@ -3138,6 +3272,7 @@ async function startServer() {
       name: normalizedTg,
       email: existingByTg?.email || normalizedTg,
       telegramHandle: normalizedTg,
+      whatsapp: optionalWhatsapp,
       loginProvider: 'telegram',
       telegramMessagedSupport: true,
       telegramSupportMessage: effectiveMsg,
@@ -3149,6 +3284,7 @@ async function startServer() {
     const submission = upsertTelegramSubmission({
       userId: targetUserId,
       telegramHandle: normalizedTg,
+      whatsapp: optionalWhatsapp,
       supportMessage: effectiveMsg,
       hasMessagedSupport: true,
       source: 'login',
@@ -3212,6 +3348,7 @@ async function startServer() {
     const profileId = cleanStr(b.profileId, 32) || 'evelyn';
     const profileName = cleanStr(b.profileName, 80) || 'Companion';
     const email = cleanStr(b.email, 120) || undefined;
+    const whatsapp = cleanStr(b.whatsapp, 48) || undefined;
     const effectiveMsg =
       supportMessage ||
       existingByTg?.telegramSupportMessage ||
@@ -3221,16 +3358,19 @@ async function startServer() {
 
     const user = upsertUserRecord(userId, {
       telegramHandle: normalizedTg,
+      whatsapp,
       loginProvider: store.users[userId]?.loginProvider ?? 'telegram',
       telegramMessagedSupport: true,
       telegramSupportMessage: effectiveMsg,
       telegramSubmittedAt: now,
+      unlockedCompanionId: profileId,
       email,
     });
 
     const submission = upsertTelegramSubmission({
       userId,
       telegramHandle: normalizedTg,
+      whatsapp,
       supportMessage: effectiveMsg,
       hasMessagedSupport: true,
       targetProfileId: profileId,
@@ -3238,6 +3378,7 @@ async function startServer() {
       source: b.source === 'chat' ? 'chat' : 'application',
     });
 
+    const whatsappNoteZh = whatsapp ? `（附加 WhatsApp：${whatsapp}）` : '';
     const existingThread = store.threads[profileId] ?? {
       messages: [],
       userCount: 0,
@@ -3246,13 +3387,13 @@ async function startServer() {
     const appMsg: StoredChatMessage = {
       id: `tg-app-${now}`,
       sender: 'user',
-      text: `[飞机号添加申请] 我已用可登录飞机号 ${normalizedTg} 给客服 @Wendy990031 发消息（「${effectiveMsg}」），并将我的飞机号发送给 ${profileName}：${normalizedTg}`,
+      text: `[飞机号添加申请] 我已用可登录飞机号 ${normalizedTg} 给客服 @Wendy990031 发消息（「${effectiveMsg}」），并将我的飞机号发送给 ${profileName}：${normalizedTg}${whatsappNoteZh}`,
       ts: now,
     };
     const sysMsg: StoredChatMessage = {
       id: `tg-ack-${now + 1}`,
       sender: 'system',
-      text: `客服登记成功：已核验您的飞机号 ${normalizedTg}（已给客服发过消息）并同步发送给 ${profileName}，后台已记录本次联系申请。`,
+      text: `客服登记成功：已核验您的飞机号 ${normalizedTg}（已给客服发过消息）并同步发送给 ${profileName}${whatsapp ? `，已记录附加 WhatsApp：${whatsapp}` : ''}，后台已记录本次联系申请。`,
       ts: now + 1,
     };
     const nextThread: StoredChatThread = {
@@ -3261,6 +3402,7 @@ async function startServer() {
       updatedAt: now,
     };
     store.threads[profileId] = nextThread;
+    syncUserMetaAcrossThreads(userId, user);
 
     const orderRecord: StoredOrderRecord = {
       orderId: `tg-${now}-${crypto.randomBytes(2).toString('hex')}`,
@@ -3273,8 +3415,8 @@ async function startServer() {
       status: 'pending',
       titleEn: `Telegram Contact Application · ${profileName}`,
       titleZh: `申请联系添加飞机号 · ${profileName}`,
-      subtitleEn: `Sent ${normalizedTg} to ${profileName}`,
-      subtitleZh: `已提交飞机号 ${normalizedTg}（已联系客服）并发送给 ${profileName}`,
+      subtitleEn: `Sent ${normalizedTg}${whatsapp ? ` · WhatsApp ${whatsapp}` : ''} to ${profileName}`,
+      subtitleZh: `已提交飞机号 ${normalizedTg}${whatsapp ? ` · WhatsApp ${whatsapp}` : ''}（已联系客服）并发送给 ${profileName}`,
       city: 'Concierge Desk',
       dateLabel: new Date(now).toISOString().slice(0, 16).replace('T', ' '),
       originalPrice: 1,
@@ -3282,9 +3424,10 @@ async function startServer() {
       splitBill: false,
       perPersonPrice: 1,
       provider: 'Telegram Concierge',
-      note: `客服消息记录: ${effectiveMsg}`,
+      note: `客服消息记录: ${effectiveMsg}${whatsapp ? ` · WhatsApp: ${whatsapp}` : ''}`,
       telegramHandle: '@Wendy990031',
       userTelegram: normalizedTg,
+      userWhatsapp: whatsapp,
       userId,
       source: 'booking',
       itemCount: 1,
@@ -3297,6 +3440,7 @@ async function startServer() {
     res.status(201).json({
       ok: true,
       userTelegram: normalizedTg,
+      userWhatsapp: whatsapp,
       companionTelegram: '@Wendy990031',
       user,
       submission,
@@ -3328,6 +3472,7 @@ async function startServer() {
       name: typeof b.name === 'string' ? b.name : undefined,
       email: typeof b.email === 'string' ? b.email : undefined,
       telegramHandle: typeof b.telegramHandle === 'string' ? b.telegramHandle : undefined,
+      whatsapp: typeof b.whatsapp === 'string' ? b.whatsapp : undefined,
       loginProvider:
         b.loginProvider === 'google' || b.loginProvider === 'telegram' || b.loginProvider === 'email'
           ? b.loginProvider
@@ -3345,6 +3490,10 @@ async function startServer() {
         typeof b.isPhotoVerified === 'boolean' ? b.isPhotoVerified : undefined,
       isCertifiedMember:
         typeof b.isCertifiedMember === 'boolean' ? b.isCertifiedMember : undefined,
+      unlockedCompanionId:
+        typeof b.activeCompanionId === 'string' && /^[a-zA-Z0-9_-]{1,32}$/.test(b.activeCompanionId)
+          ? b.activeCompanionId
+          : undefined,
       messagesSent: typeof b.messagesSent === 'number' ? b.messagesSent : undefined,
       pageViewsDelta: typeof b.pageViewsDelta === 'number' ? b.pageViewsDelta : 0,
     });
@@ -3374,6 +3523,7 @@ async function startServer() {
     const city = cleanStr(b.city, 80);
     const email = cleanStr(b.email, 120) || undefined;
     const telegramHandle = cleanStr(b.telegramHandle, 64) || undefined;
+    const whatsapp = cleanStr(b.whatsapp, 48) || undefined;
     const photoDataUrl = typeof b.photoDataUrl === 'string' ? b.photoDataUrl.trim() : '';
 
     let verificationPhotoUrl: string | undefined;
@@ -3395,6 +3545,7 @@ async function startServer() {
       name: realName || undefined,
       email,
       telegramHandle,
+      whatsapp,
       city: city || undefined,
       isPhotoVerified: true,
     });
@@ -3411,34 +3562,8 @@ async function startServer() {
     updated.isValidUser = computeIsValidUser(updated);
     store.users[userId] = updated;
 
-    // Sync remarked name and verification badge into any existing chat sessions for this user
-    for (const sess of Object.values(store.userThreads)) {
-      if (sess.userId === userId) {
-        sess.userMeta = {
-          ...sess.userMeta,
-          userId,
-          name: updated.verifiedRealName || updated.name,
-          isPhotoVerified: updated.isPhotoVerified,
-          isCertifiedMember: updated.isCertifiedMember,
-          verificationStatus: updated.verificationStatus,
-          ...(updated.avatarUrl || updated.verificationPhotoUrl
-            ? { avatarUrl: sess.userMeta?.avatarUrl || updated.avatarUrl || updated.verificationPhotoUrl }
-            : {}),
-        };
-      }
-    }
-    for (const th of Object.values(store.threads)) {
-      if (th.userMeta?.userId === userId) {
-        th.userMeta = {
-          ...th.userMeta,
-          userId,
-          name: updated.verifiedRealName || updated.name,
-          isPhotoVerified: updated.isPhotoVerified,
-          isCertifiedMember: updated.isCertifiedMember,
-          verificationStatus: updated.verificationStatus,
-        };
-      }
-    }
+    // Sync remarked name, WhatsApp, and verification badge into any existing chat sessions for this user
+    syncUserMetaAcrossThreads(userId, updated);
 
     persistStore();
     res.status(201).json({ ok: true, user: updated });
@@ -3465,7 +3590,54 @@ async function startServer() {
       });
       return;
     }
-    const u = store.users[userId];
+    const tgQuery = cleanStr(req.query.telegramHandle, 64).toLowerCase();
+    let u = store.users[userId];
+
+    // If userId wasn't directly flagged yet (e.g. session switched or matched by Telegram handle),
+    // also merge approval/VIP settings from any matching Telegram user record or verified submission.
+    const lookupTg = (u?.telegramHandle || tgQuery).trim().toLowerCase();
+    if (lookupTg) {
+      const matchedUsers = Object.values(store.users).filter(
+        (other) =>
+          other.userId !== userId &&
+          (other.telegramHandle || '').trim().toLowerCase() === lookupTg &&
+          (other.isCertifiedMember ||
+            other.verificationStatus === 'approved' ||
+            other.vipUnlimited ||
+            (other.maxChatCompanions ?? 1) > 1)
+      );
+      const matchedApprovedSub = store.telegramSubmissions.find(
+        (s) => s.telegramHandle.trim().toLowerCase() === lookupTg && s.verifiedByAdmin
+      );
+      if (matchedUsers.length > 0 || matchedApprovedSub) {
+        if (!u) {
+          u = upsertUserRecord(userId, { telegramHandle: tgQuery });
+        }
+        for (const m of matchedUsers) {
+          if (m.isCertifiedMember) u.isCertifiedMember = true;
+          if (m.isPhotoVerified) u.isPhotoVerified = true;
+          if (m.verificationStatus === 'approved') u.verificationStatus = 'approved';
+          if (m.telegramVerifiedByAdmin) u.telegramVerifiedByAdmin = true;
+          if (m.vipUnlimited) u.vipUnlimited = true;
+          if ((m.maxChatCompanions ?? 1) > (u.maxChatCompanions ?? 1)) {
+            u.maxChatCompanions = m.maxChatCompanions;
+          }
+          if (Array.isArray(m.unlockedCompanionIds)) {
+            u.unlockedCompanionIds = Array.from(
+              new Set([...(u.unlockedCompanionIds ?? []), ...m.unlockedCompanionIds])
+            );
+          }
+        }
+        if (matchedApprovedSub) {
+          u.telegramVerifiedByAdmin = true;
+          u.isCertifiedMember = true;
+          u.isPhotoVerified = true;
+          u.verificationStatus = 'approved';
+        }
+        u.isValidUser = computeIsValidUser(u);
+      }
+    }
+
     if (!u) {
       res.json({ user: null });
       return;
@@ -3475,6 +3647,8 @@ async function startServer() {
         userId: u.userId,
         name: u.name,
         verifiedRealName: u.verifiedRealName,
+        telegramHandle: u.telegramHandle,
+        whatsapp: u.whatsapp,
         city: u.city,
         isPhotoVerified: u.isPhotoVerified,
         isCertifiedMember: u.isCertifiedMember,
@@ -3482,6 +3656,9 @@ async function startServer() {
         verificationNote: u.verificationNote,
         verificationPhotoUrl: u.verificationPhotoUrl,
         telegramVerifiedByAdmin: u.telegramVerifiedByAdmin,
+        maxChatCompanions: Math.max(1, Number(u.maxChatCompanions) || 1),
+        vipUnlimited: Boolean(u.vipUnlimited),
+        unlockedCompanionIds: Array.isArray(u.unlockedCompanionIds) ? u.unlockedCompanionIds : [],
         isBlocked: false,
       },
     });
@@ -3703,13 +3880,26 @@ async function startServer() {
     if (typeof b.verifiedByAdmin === 'boolean') {
       sub.verifiedByAdmin = b.verifiedByAdmin;
       sub.updatedAt = Date.now();
-      const linkedUser = store.users[sub.userId];
-      if (linkedUser) {
-        linkedUser.telegramVerifiedByAdmin = b.verifiedByAdmin;
-        if (b.verifiedByAdmin) {
-          linkedUser.isCertifiedMember = true;
+      const targetUserIds = new Set<string>([sub.userId]);
+      const lowerSubTg = sub.telegramHandle.trim().toLowerCase();
+      for (const candidate of Object.values(store.users)) {
+        if ((candidate.telegramHandle || '').trim().toLowerCase() === lowerSubTg) {
+          targetUserIds.add(candidate.userId);
         }
-        linkedUser.isValidUser = computeIsValidUser(linkedUser);
+      }
+      for (const uid of targetUserIds) {
+        const linkedUser = store.users[uid];
+        if (linkedUser) {
+          linkedUser.telegramVerifiedByAdmin = b.verifiedByAdmin;
+          if (b.verifiedByAdmin) {
+            linkedUser.isCertifiedMember = true;
+            linkedUser.isPhotoVerified = true;
+            linkedUser.verificationStatus = 'approved';
+            linkedUser.verificationReviewedAt = Date.now();
+          }
+          linkedUser.isValidUser = computeIsValidUser(linkedUser);
+          syncUserMetaAcrossThreads(uid, linkedUser);
+        }
       }
     }
     persistStore();
@@ -3730,7 +3920,7 @@ async function startServer() {
     res.json({ ok: true, submissionId });
   });
 
-  // Admin Backend: Update user profile / certification status / concierge notes
+  // Admin Backend: Update user profile / certification status / VIP companion quota / concierge notes
   app.patch('/api/admin/users/:userId', requireAdminAuth, (req, res) => {
     const userId = cleanStr(req.params.userId, 64);
     const existing = store.users[userId];
@@ -3739,11 +3929,19 @@ async function startServer() {
       return;
     }
     const b = (req.body ?? {}) as Record<string, unknown>;
-    if (typeof b.isCertifiedMember === 'boolean') {
-      existing.isCertifiedMember = b.isCertifiedMember;
-    }
     if (typeof b.isPhotoVerified === 'boolean') {
       existing.isPhotoVerified = b.isPhotoVerified;
+    }
+    if (typeof b.isCertifiedMember === 'boolean') {
+      existing.isCertifiedMember = b.isCertifiedMember;
+      if (b.isCertifiedMember) {
+        existing.isPhotoVerified = true;
+        existing.verificationStatus = 'approved';
+        existing.verificationReviewedAt = Date.now();
+      } else if (existing.verificationStatus === 'approved') {
+        existing.verificationStatus = existing.isPhotoVerified ? 'pending_review' : 'unverified';
+        existing.verificationReviewedAt = Date.now();
+      }
     }
     if (
       b.verificationStatus === 'approved' ||
@@ -3761,14 +3959,45 @@ async function startServer() {
         existing.isCertifiedMember = false;
       }
     }
+    if (typeof b.maxChatCompanions === 'number' && Number.isFinite(b.maxChatCompanions)) {
+      const clamped = Math.max(1, Math.min(50, Math.round(b.maxChatCompanions)));
+      existing.maxChatCompanions = clamped;
+      if (clamped > 1) {
+        existing.isCertifiedMember = true;
+        existing.isPhotoVerified = true;
+        existing.verificationStatus = 'approved';
+        existing.verificationReviewedAt = Date.now();
+      }
+    }
+    if (typeof b.vipUnlimited === 'boolean') {
+      existing.vipUnlimited = b.vipUnlimited;
+      if (b.vipUnlimited) {
+        existing.isCertifiedMember = true;
+        existing.isPhotoVerified = true;
+        existing.verificationStatus = 'approved';
+        existing.verificationReviewedAt = Date.now();
+      }
+    }
+    if (b.resetUnlockedCompanions === true) {
+      existing.unlockedCompanionIds = [];
+    }
     if (typeof b.verificationNote === 'string') {
       existing.verificationNote = cleanStr(b.verificationNote, 300);
     }
     if (typeof b.verifiedRealName === 'string' && b.verifiedRealName.trim()) {
       existing.verifiedRealName = cleanStr(b.verifiedRealName, 80);
     }
+    if (typeof b.whatsapp === 'string') {
+      existing.whatsapp = cleanStr(b.whatsapp, 48) || undefined;
+    }
     if (typeof b.telegramVerifiedByAdmin === 'boolean') {
       existing.telegramVerifiedByAdmin = b.telegramVerifiedByAdmin;
+      if (b.telegramVerifiedByAdmin) {
+        existing.isCertifiedMember = true;
+        existing.isPhotoVerified = true;
+        existing.verificationStatus = 'approved';
+        existing.verificationReviewedAt = Date.now();
+      }
       store.telegramSubmissions.forEach((s) => {
         if (s.userId === userId) {
           s.verifiedByAdmin = Boolean(b.telegramVerifiedByAdmin);
@@ -3816,6 +4045,7 @@ async function startServer() {
       }
     }
     existing.isValidUser = computeIsValidUser(existing);
+    syncUserMetaAcrossThreads(userId, existing);
     persistStore();
     res.json({ user: existing });
   });
@@ -3992,6 +4222,12 @@ async function startServer() {
     'Leda',
     'Kore',
     'Zephyr',
+    'Autonoe',
+    'Callirrhoe',
+    'Erinome',
+    'Gacrux',
+    'Laomedeia',
+    'Achernar',
   ]);
   const lastClipIndexByProfile = new Map<string, number>();
 
@@ -4136,13 +4372,19 @@ async function startServer() {
       },
       overrides: store.companionOverrides,
       builtinVoices: [
-        { id: 'Sulafat', labelZh: 'Sulafat · 温润低缓微哑 (默认Vivian)', labelEn: 'Sulafat · Warm Slightly Husky' },
-        { id: 'Aoede', labelZh: 'Aoede · 爽朗轻熟自然 (默认Serena)', labelEn: 'Aoede · Bright Breezy Mature' },
-        { id: 'Vindemiatrix', labelZh: 'Vindemiatrix · 低柔沉稳御姐 (默认Diana)', labelEn: 'Vindemiatrix · Velvety Calm' },
-        { id: 'Despina', labelZh: 'Despina · 干脆灵动都会 (默认Michelle)', labelEn: 'Despina · Crisp Expressive' },
-        { id: 'Leda', labelZh: 'Leda · 居家柔和松弛 (默认Grace)', labelEn: 'Leda · Soft Relaxed' },
-        { id: 'Kore', labelZh: 'Kore · 饱满磁性大方 (默认Sophia)', labelEn: 'Kore · Rich Magnetic' },
-        { id: 'Zephyr', labelZh: 'Zephyr · 慵懒轻软娇嗔 (默认Natalie)', labelEn: 'Zephyr · Soft Playful' },
+        { id: 'Vindemiatrix', labelZh: 'Vindemiatrix · 温柔气声熟女（Vivian 默认）', labelEn: 'Vindemiatrix · Airy Soft (Vivian)' },
+        { id: 'Aoede', labelZh: 'Aoede · 南方清润松弛华人女声（Serena 默认）', labelEn: 'Aoede · Coastal Gentle (Serena)' },
+        { id: 'Gacrux', labelZh: 'Gacrux · 醇厚书卷熟女华人女声（Diana 默认）', labelEn: 'Gacrux · Poised Scholarly (Diana)' },
+        { id: 'Despina', labelZh: 'Despina · 都会干练利落华人女声（Michelle 默认）', labelEn: 'Despina · Crisp Urban (Michelle)' },
+        { id: 'Leda', labelZh: 'Leda · 恬静居家气声华人女声（Grace 默认）', labelEn: 'Leda · Soft Studio (Grace)' },
+        { id: 'Kore', labelZh: 'Kore · 温厚大方磁性华人女声（Sophia 默认）', labelEn: 'Kore · Warm Rich (Sophia)' },
+        { id: 'Autonoe', labelZh: 'Autonoe · 沉静微哑山居华人女声（Isabella 默认）', labelEn: 'Autonoe · Calm Husky (Isabella)' },
+        { id: 'Zephyr', labelZh: 'Zephyr · 轻软慵懒华人女声（Natalie 默认）', labelEn: 'Zephyr · Soft Velvety (Natalie)' },
+        { id: 'Callirrhoe', labelZh: 'Callirrhoe · 清浅温和邻家华人女声（Hazel 默认）', labelEn: 'Callirrhoe · Gentle Natural (Hazel)' },
+        { id: 'Erinome', labelZh: 'Erinome · 温雅从容华人女声（Chloe 默认）', labelEn: 'Erinome · Composed Mild (Chloe)' },
+        { id: 'Sulafat', labelZh: 'Sulafat · 低暖低语熟女（Audrey 默认）', labelEn: 'Sulafat · Hushed Warm (Audrey)' },
+        { id: 'Laomedeia', labelZh: 'Laomedeia · 清柔明媚华人女声', labelEn: 'Laomedeia · Soft Bright' },
+        { id: 'Achernar', labelZh: 'Achernar · 恬淡温柔华人女声', labelEn: 'Achernar · Mild Poised' },
       ],
     });
   });

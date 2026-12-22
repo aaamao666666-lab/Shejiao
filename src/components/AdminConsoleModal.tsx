@@ -259,6 +259,7 @@ export function AdminConsoleModal({
   const [cityDraft, setCityDraft] = useState('');
   const [noteDraft, setNoteDraft] = useState('');
   const [savingUserId, setSavingUserId] = useState<string | null>(null);
+  const [quotaInputDrafts, setQuotaInputDrafts] = useState<Record<string, string>>({});
 
   // Orders filter & search
   const [orderSearch, setOrderSearch] = useState('');
@@ -332,7 +333,7 @@ export function AdminConsoleModal({
     if (u.customerQuality === 'high' || u.isCertifiedMember || u.isPhotoVerified || u.ordersCount > 0) {
       return false;
     }
-    return !u.telegramHandle && !u.email && u.messagesSent <= 1;
+    return !u.telegramHandle && !u.whatsapp && !u.email && u.messagesSent <= 1;
   }, []);
 
   // All independent customer chat sessions for the currently selected companion
@@ -369,7 +370,9 @@ export function AdminConsoleModal({
       const uRec = usersById.get(sess.userId);
       const isCert = Boolean(uRec?.isCertifiedMember || sess.userMeta?.isCertifiedMember);
       const isBlk = Boolean(uRec?.isBlocked);
-      const isUseless = uRec ? isUserLowQuality(uRec) : sess.userCount <= 1 && !sess.userMeta?.telegramHandle;
+      const isUseless = uRec
+        ? isUserLowQuality(uRec)
+        : sess.userCount <= 1 && !sess.userMeta?.telegramHandle && !sess.userMeta?.whatsapp;
       if (chatCustomerFilter === 'today') {
         return (sess.lastUserMessageAt ?? sess.updatedAt) >= dayAgo;
       }
@@ -736,6 +739,7 @@ export function AdminConsoleModal({
         (u.verifiedRealName || '').toLowerCase().includes(q) ||
         u.userId.toLowerCase().includes(q) ||
         (u.telegramHandle || '').toLowerCase().includes(q) ||
+        (u.whatsapp || '').toLowerCase().includes(q) ||
         (u.telegramSupportMessage || '').toLowerCase().includes(q) ||
         (u.email || '').toLowerCase().includes(q) ||
         (u.lastIp || '').toLowerCase().includes(q) ||
@@ -752,6 +756,7 @@ export function AdminConsoleModal({
     return telegramSubmissions.filter(
       (s) =>
         s.telegramHandle.toLowerCase().includes(q) ||
+        (s.whatsapp || '').toLowerCase().includes(q) ||
         (s.supportMessage || '').toLowerCase().includes(q) ||
         (s.targetProfileName || '').toLowerCase().includes(q) ||
         s.userId.toLowerCase().includes(q)
@@ -774,6 +779,7 @@ export function AdminConsoleModal({
         o.city.toLowerCase().includes(q) ||
         o.profileName.toLowerCase().includes(q) ||
         (o.userTelegram || '').toLowerCase().includes(q) ||
+        (o.userWhatsapp || '').toLowerCase().includes(q) ||
         (o.userId || '').toLowerCase().includes(q)
       );
     });
@@ -917,6 +923,152 @@ export function AdminConsoleModal({
     } finally {
       setSavingUserId(null);
     }
+  };
+
+  const handleUpdateUserQuota = async (
+    u: AdminUserRecord,
+    opts: {
+      maxChatCompanions?: number;
+      vipUnlimited?: boolean;
+      resetUnlockedCompanions?: boolean;
+    }
+  ) => {
+    if (!token) return;
+    setSavingUserId(u.userId);
+    try {
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(u.userId)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(opts),
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { user: AdminUserRecord };
+      setUsers((prev) => prev.map((x) => (x.userId === u.userId ? data.user : x)));
+      if (typeof data.user.maxChatCompanions === 'number') {
+        setQuotaInputDrafts((prev) => ({
+          ...prev,
+          [u.userId]: String(data.user.maxChatCompanions),
+        }));
+      }
+      void fetchOverview(token, true);
+    } finally {
+      setSavingUserId(null);
+    }
+  };
+
+  const renderUserQuotaControls = (u: AdminUserRecord, compact = false) => {
+    const currentLimit = u.maxChatCompanions ?? 1;
+    const isUnlimited = Boolean(u.vipUnlimited);
+    const unlockedCount = u.unlockedCompanionIds?.length ?? 0;
+    const draftVal = quotaInputDrafts[u.userId] ?? String(currentLimit);
+
+    return (
+      <div
+        className={`rounded-xl border border-[#E6E1D8] bg-[#FAF9F6] ${
+          compact ? 'px-2.5 py-2' : 'px-3 py-2.5'
+        } space-y-1.5`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold text-[#171614] inline-flex items-center gap-1.5">
+            <Users className="w-3.5 h-3.5 text-[#8A7452]" />
+            <span>
+              {isZh
+                ? isUnlimited
+                  ? `VIP 可聊人数：不限对象（已聊 ${unlockedCount} 位）`
+                  : `VIP 可聊人数上限：${currentLimit} 位（已占用 ${unlockedCount}/${currentLimit}）`
+                : isUnlimited
+                  ? `VIP Chat Quota: Unlimited (${unlockedCount} active)`
+                  : `Chat Quota: ${currentLimit} companion${currentLimit > 1 ? 's' : ''} (${unlockedCount}/${currentLimit})`}
+            </span>
+          </span>
+          {unlockedCount > 0 && (
+            <button
+              type="button"
+              disabled={savingUserId === u.userId}
+              onClick={() => void handleUpdateUserQuota(u, { resetUnlockedCompanions: true })}
+              className="text-[10.5px] font-semibold text-[#0369A1] hover:underline cursor-pointer disabled:opacity-50"
+            >
+              {isZh ? '清空已绑对象' : 'Reset slots'}
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1">
+          {[1, 2, 3, 5].map((preset) => {
+            const active = !isUnlimited && currentLimit === preset;
+            return (
+              <button
+                key={preset}
+                type="button"
+                disabled={savingUserId === u.userId}
+                onClick={() =>
+                  void handleUpdateUserQuota(u, {
+                    maxChatCompanions: preset,
+                    vipUnlimited: false,
+                  })
+                }
+                className={`h-6.5 px-2 rounded-md text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50 ${
+                  active
+                    ? 'bg-[#171614] text-white'
+                    : 'bg-white border border-[#D7D1C6] text-[#4D4943] hover:border-[#171614]'
+                }`}
+              >
+                {isZh ? (preset === 1 ? '仅1位' : `${preset}位`) : `${preset}`}
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            disabled={savingUserId === u.userId}
+            onClick={() => void handleUpdateUserQuota(u, { vipUnlimited: true })}
+            className={`h-6.5 px-2 rounded-md text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50 ${
+              isUnlimited
+                ? 'bg-[#059669] text-white'
+                : 'bg-white border border-[#A7F3D0] text-[#065F46] hover:bg-[#ECFDF5]'
+            }`}
+          >
+            {isZh ? 'VIP不限人数' : 'VIP Unlimited'}
+          </button>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const parsed = Math.max(1, Math.min(50, Math.round(Number(draftVal) || 1)));
+              void handleUpdateUserQuota(u, {
+                maxChatCompanions: parsed,
+                vipUnlimited: false,
+              });
+            }}
+            className="inline-flex items-center gap-1 ml-auto"
+          >
+            <input
+              type="number"
+              min={1}
+              max={50}
+              value={draftVal}
+              onChange={(e) =>
+                setQuotaInputDrafts((prev) => ({
+                  ...prev,
+                  [u.userId]: e.target.value,
+                }))
+              }
+              className="w-12 h-6.5 px-1.5 rounded-md border border-[#D7D1C6] bg-white text-[11px] text-center font-mono-tabular text-[#171614] focus:outline-none focus:border-[#171614]"
+            />
+            <button
+              type="submit"
+              disabled={savingUserId === u.userId}
+              className="h-6.5 px-2 rounded-md bg-[#8A7452] hover:bg-[#735F42] text-white text-[10.5px] font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+            >
+              {isZh ? '设人数' : 'Set'}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
   };
 
   const handleSaveUserProfile = async (u: AdminUserRecord) => {
@@ -2073,6 +2225,22 @@ export function AdminConsoleModal({
                                   · {isZh ? '已实拍核验' : 'Photo Verified'}
                                 </span>
                               )}
+                              <span
+                                className={`text-[11px] font-semibold ${
+                                  u.vipUnlimited || (u.maxChatCompanions ?? 1) > 1
+                                    ? 'text-[#8A7452]'
+                                    : 'text-[#7C766D]'
+                                }`}
+                              >
+                                ·{' '}
+                                {u.vipUnlimited
+                                  ? isZh
+                                    ? 'VIP不限人物'
+                                    : 'VIP Unlimited'
+                                  : isZh
+                                    ? `可聊 ${u.maxChatCompanions ?? 1} 位`
+                                    : `${u.maxChatCompanions ?? 1} slot${(u.maxChatCompanions ?? 1) > 1 ? 's' : ''}`}
+                              </span>
                             </div>
                             <p className="text-[11.5px] text-[#7C766D] font-mono-tabular truncate mt-0.5">
                               ID: {u.userId}
@@ -2082,20 +2250,29 @@ export function AdminConsoleModal({
                               {u.lastIp ? ` · IP: ${u.lastIp}` : ''}
                               {u.deviceLabel ? ` · ${u.deviceLabel}` : ''}
                             </p>
-                            {u.telegramHandle && (
-                              <p className="mt-1 text-[11.5px] text-[#0369A1] font-mono-tabular font-medium">
-                                {isZh ? '飞机号：' : 'Telegram: '}
-                                {u.telegramHandle}
-                                {u.telegramMessagedSupport
-                                  ? isZh
-                                    ? ' · 已联系客服'
-                                    : ' · Messaged Support'
-                                  : ''}
-                                {u.telegramVerifiedByAdmin
-                                  ? isZh
-                                    ? ' · 核验通过'
-                                    : ' · Verified'
-                                  : ''}
+                            {(u.telegramHandle || u.whatsapp) && (
+                              <p className="mt-1 text-[11.5px] font-mono-tabular font-medium flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                {u.telegramHandle && (
+                                  <span className="text-[#0369A1]">
+                                    {isZh ? '飞机号：' : 'Telegram: '}
+                                    {u.telegramHandle}
+                                    {u.telegramMessagedSupport
+                                      ? isZh
+                                        ? ' · 已联系客服'
+                                        : ' · Messaged Support'
+                                      : ''}
+                                    {u.telegramVerifiedByAdmin
+                                      ? isZh
+                                        ? ' · 核验通过'
+                                        : ' · Verified'
+                                      : ''}
+                                  </span>
+                                )}
+                                {u.whatsapp && (
+                                  <span className="text-[#047857]">
+                                    WhatsApp：{u.whatsapp}
+                                  </span>
+                                )}
                               </p>
                             )}
                             {chattedNames.length > 0 && (
@@ -2113,6 +2290,8 @@ export function AdminConsoleModal({
                             )}
                           </div>
                         </div>
+
+                        {renderUserQuotaControls(u)}
 
                         <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
                           <button
@@ -2532,14 +2711,23 @@ export function AdminConsoleModal({
                                 {u.email && u.email !== u.telegramHandle ? ` · ${u.email}` : ''}
                               </p>
 
-                              {u.telegramHandle && (
-                                <p className="text-[12px] text-[#0369A1] font-mono-tabular">
-                                  Telegram: {u.telegramHandle}
-                                  {u.telegramMessagedSupport
-                                    ? isZh
-                                      ? '（已联系客服）'
-                                      : ' (Messaged Support)'
-                                    : ''}
+                              {(u.telegramHandle || u.whatsapp) && (
+                                <p className="text-[12px] font-mono-tabular flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                  {u.telegramHandle && (
+                                    <span className="text-[#0369A1]">
+                                      Telegram: {u.telegramHandle}
+                                      {u.telegramMessagedSupport
+                                        ? isZh
+                                          ? '（已联系客服）'
+                                          : ' (Messaged Support)'
+                                        : ''}
+                                    </span>
+                                  )}
+                                  {u.whatsapp && (
+                                    <span className="text-[#047857]">
+                                      WhatsApp: {u.whatsapp}
+                                    </span>
+                                  )}
                                 </p>
                               )}
 
@@ -2586,6 +2774,8 @@ export function AdminConsoleModal({
                               </button>
                             </div>
                           </div>
+
+                          {renderUserQuotaControls(u, true)}
                         </div>
                       );
                     })}
@@ -2677,6 +2867,11 @@ export function AdminConsoleModal({
                             <span className="px-2.5 py-1 rounded-lg bg-[#E0F2FE] border border-[#7DD3FC] text-[#0369A1] font-mono-tabular text-[13.5px] font-bold">
                               {sub.telegramHandle}
                             </span>
+                            {sub.whatsapp && (
+                              <span className="px-2.5 py-1 rounded-lg bg-[#ECFDF5] border border-[#A7F3D0] text-[#047857] font-mono-tabular text-[12.5px] font-semibold">
+                                WhatsApp: {sub.whatsapp}
+                              </span>
+                            )}
                             {tgLink && (
                               <a
                                 href={tgLink}
@@ -2934,6 +3129,7 @@ export function AdminConsoleModal({
                             <span className="line-through text-[#8D867B]">${order.originalPrice}</span>{' '}
                             <strong className="text-[#8A7452]">${order.discountedPrice}</strong>
                             {order.userTelegram ? ` · TG: ${order.userTelegram}` : ''}
+                            {order.userWhatsapp ? ` · WA: ${order.userWhatsapp}` : ''}
                             {order.userId ? ` · ID: ${order.userId}` : ''}
                           </p>
                         </div>
@@ -3171,6 +3367,14 @@ export function AdminConsoleModal({
                                 </span>
                               </>
                             )}
+                            {(uRec?.whatsapp || sess.userMeta?.whatsapp) && (
+                              <>
+                                <span className="text-[#D7D1C6]">·</span>
+                                <span className="text-[#047857] truncate">
+                                  WA: {uRec?.whatsapp || sess.userMeta?.whatsapp}
+                                </span>
+                              </>
+                            )}
                           </div>
                           {lastMsg && (
                             <p className="mt-1 text-[11.5px] text-[#6B655D] truncate">
@@ -3303,6 +3507,12 @@ export function AdminConsoleModal({
                                 · {activeChatUserRecord?.telegramHandle || activeSession.userMeta?.telegramHandle}
                               </span>
                             )}
+                            {(activeChatUserRecord?.whatsapp ||
+                              activeSession.userMeta?.whatsapp) && (
+                              <span className="font-mono-tabular text-[#047857] font-medium">
+                                · WhatsApp: {activeChatUserRecord?.whatsapp || activeSession.userMeta?.whatsapp}
+                              </span>
+                            )}
                             {activeChatUserRecord?.email && (
                               <span className="text-[#5C564E]">· {activeChatUserRecord.email}</span>
                             )}
@@ -3319,7 +3529,8 @@ export function AdminConsoleModal({
                       </div>
 
                       {activeChatUserRecord && (
-                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <div className="flex flex-col items-end gap-1.5 shrink-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
                             disabled={savingUserId === activeChatUserRecord.userId}
@@ -3398,6 +3609,8 @@ export function AdminConsoleModal({
                                   : 'Block Access'}
                             </span>
                           </button>
+                          </div>
+                          {renderUserQuotaControls(activeChatUserRecord, true)}
                         </div>
                       )}
                     </div>

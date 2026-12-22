@@ -20,6 +20,7 @@ export interface VerifyIdentityPayload {
   photoDataUrl?: string;
   realName?: string;
   city?: string;
+  whatsapp?: string;
   method: 'camera' | 'upload' | 'confirm';
 }
 
@@ -29,6 +30,7 @@ interface VerifyModalProps {
   targetName?: string | null;
   defaultName?: string;
   defaultCity?: string;
+  defaultWhatsapp?: string;
   verificationStatus?: VerificationStatus;
   verificationNote?: string;
   existingPhotoUrl?: string;
@@ -79,6 +81,7 @@ export function VerifyModal({
   targetName,
   defaultName = '',
   defaultCity = '',
+  defaultWhatsapp = '',
   verificationStatus = 'unverified',
   verificationNote,
   existingPhotoUrl,
@@ -95,6 +98,7 @@ export function VerifyModal({
   const [camAttempt, setCamAttempt] = useState(0);
   const [realName, setRealName] = useState(defaultName);
   const [city, setCity] = useState(defaultCity);
+  const [whatsapp, setWhatsapp] = useState(defaultWhatsapp);
   const [capturedPreviewUrl, setCapturedPreviewUrl] = useState<string>('');
   const [capturedMethod, setCapturedMethod] = useState<'camera' | 'upload'>('camera');
   const [nameError, setNameError] = useState('');
@@ -117,12 +121,13 @@ export function VerifyModal({
     if (open) {
       setRealName(defaultName || '');
       setCity(defaultCity || '');
+      setWhatsapp(defaultWhatsapp || '');
       setCapturedPreviewUrl('');
       setCapturedMethod('camera');
       setNameError('');
       setSubmitting(false);
     }
-  }, [open, defaultName, defaultCity]);
+  }, [open, defaultName, defaultCity, defaultWhatsapp]);
 
   useEffect(() => {
     if (!open) {
@@ -199,6 +204,7 @@ export function VerifyModal({
         photoDataUrl: photoDataUrl || undefined,
         realName: trimmedName,
         city: city.trim() || undefined,
+        whatsapp: whatsapp.trim() || undefined,
         method,
       });
     }, 450);
@@ -389,6 +395,19 @@ export function VerifyModal({
                 className="w-full h-9 px-3 rounded-lg border border-[#E6E1D8] bg-[#F8F7F4] text-[12.5px] text-[#171614] focus:outline-none focus:border-[#171614] focus:bg-white"
               />
             </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-medium text-[#5C564E] mb-1">
+              {isZh ? 'WhatsApp 联系方式（附加信息，选填可不填）' : 'WhatsApp Contact (Optional)'}
+            </label>
+            <input
+              type="text"
+              value={whatsapp}
+              onChange={(e) => setWhatsapp(e.target.value)}
+              placeholder={isZh ? '例如 +1 555-0199（可留空）' : 'e.g. +1 555-0199 (Optional)'}
+              className="w-full h-9 px-3 rounded-lg border border-[#E6E1D8] bg-[#F8F7F4] text-[12.5px] text-[#171614] focus:outline-none focus:border-[#171614] focus:bg-white"
+            />
           </div>
 
           {nameError && (
