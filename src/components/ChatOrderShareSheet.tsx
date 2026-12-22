@@ -745,11 +745,11 @@ export function ChatOrderShareSheet({
                 <span>
                   {category === 'restaurant'
                     ? lang === 'zh'
-                      ? '一起吃饭 (共同分担)'
-                      : 'Dine Together (Split)'
+                      ? '一起吃饭 (AA 算花费)'
+                      : 'Dine Together (Split Est.)'
                     : lang === 'zh'
-                      ? '一起买单 (AA)'
-                      : 'Split Bill (50/50)'}
+                      ? 'AA 预算估算'
+                      : 'Split Cost Est. (50/50)'}
                 </span>
               </button>
               <button
@@ -765,11 +765,11 @@ export function ChatOrderShareSheet({
                 <span>
                   {category === 'restaurant'
                     ? lang === 'zh'
-                      ? '我来请客赠送'
-                      : 'My Treat'
+                      ? '全额花费估算'
+                      : 'Full Cost Estimate'
                     : lang === 'zh'
-                      ? '赠送给她 (我买单)'
-                      : 'Gift to Her'}
+                      ? '礼物预算估算'
+                      : 'Gift Cost Estimate'}
                 </span>
               </button>
             </div>
@@ -812,6 +812,12 @@ export function ChatOrderShareSheet({
             />
           </div>
 
+          <div className="px-2.5 py-1.5 rounded-lg bg-[#FFFBEB] border border-[#F59E0B]/40 text-[11px] font-medium text-[#92400E] leading-snug">
+            {lang === 'zh'
+              ? '禁止资金交易 · 此处仅用于计算礼物/聚餐预估花费，站内无任何充值、扣款或资金交易。'
+              : 'No financial transactions · Calculates estimated gift/outing expenses only — no payments processed.'}
+          </div>
+
           {/* Summary + CTA */}
           <div className="flex items-center justify-between gap-2 pt-0.5">
             <div className="min-w-0">
@@ -827,7 +833,7 @@ export function ChatOrderShareSheet({
               </div>
               {selected && (
                 <p className="text-[12.5px] font-bold text-[#171614] font-mono-tabular truncate">
-                  ${selected.discountedPrice}{' '}
+                  {lang === 'zh' ? '预估 ' : 'Est. '}${selected.discountedPrice}{' '}
                   <span
                     className={`text-[11px] font-medium ${
                       isFlower ? 'text-[#8F4A56]' : 'text-[#8A7452]'
@@ -835,14 +841,14 @@ export function ChatOrderShareSheet({
                   >
                     {isFlower
                       ? lang === 'zh'
-                        ? '· 鲜花赠送 8折'
-                        : '· Flower Gift 20% OFF'
+                        ? '· 鲜花预算 8折（仅计算花费）'
+                        : '· Flower Estimate 20% OFF'
                       : mode === 'gift'
                         ? lang === 'zh'
-                          ? '· 我来请客'
-                          : '· My Treat'
+                          ? '· 全额预估花费'
+                          : '· Full Est.'
                         : lang === 'zh'
-                          ? `· AA 每人 $${perPerson}`
+                          ? `· AA 预估 $${perPerson}/人`
                           : `· ~$${perPerson}/ea`}
                   </span>
                 </p>
@@ -871,20 +877,20 @@ export function ChatOrderShareSheet({
               <span>
                 {isSantaGift
                   ? lang === 'zh'
-                    ? '圣诞老人立即代送'
-                    : 'Send with Santa'
+                    ? '发送圣诞礼物预算卡'
+                    : 'Send Holiday Estimate'
                   : isFlower
                     ? lang === 'zh'
-                      ? '确认赠送鲜花'
-                      : 'Send Flower Gift'
+                      ? '发送鲜花预算卡'
+                      : 'Send Flower Estimate'
                     : category === 'restaurant' && mode === 'split'
                       ? lang === 'zh'
-                        ? '发出一起吃饭邀请'
-                        : 'Send Dinner Invite'
+                        ? '发出吃饭预算邀请'
+                        : 'Send Dinner Estimate'
                       : mode === 'gift'
                         ? lang === 'zh'
-                          ? '立即赠送发送'
-                          : 'Send Gift Order'
+                          ? '发送礼物预算卡'
+                          : 'Send Gift Estimate'
                         : t('chat.shareSendBtn')}
               </span>
             </button>

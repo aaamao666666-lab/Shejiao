@@ -2423,30 +2423,30 @@ export function ChatModal({
         case 'verification_required':
           return '需要会员验证 · 请联系客服核验';
         case 'accepted_split':
-          return '已同意一起买单 (AA)';
+          return '已确认 AA 预估花费';
         case 'accepted_full':
-          return '已由男方全额买单';
+          return '已按全额预算估算';
         case 'confirmed':
-          return '后台客服已确认接单';
+          return '后台已记录预算参考';
         case 'paid':
-          return '订单已支付完成';
+          return '花费预算已核对（无线上交易）';
         default:
-          return isCertifiedMember ? '待确认 · 平台 8 折' : '需要会员验证 · 暂未认证';
+          return isCertifiedMember ? '花费计算参考 · 8折估算' : '需要会员验证 · 暂未认证';
       }
     }
     switch (status) {
       case 'verification_required':
         return 'Verification Required · Contact Support';
       case 'accepted_split':
-        return 'Agreed to Split (50/50)';
+        return 'AA Estimate Agreed (50/50)';
       case 'accepted_full':
-        return 'Covered in Full';
+        return 'Full Cost Estimate';
       case 'confirmed':
-        return 'Confirmed by Concierge';
+        return 'Logged by Concierge';
       case 'paid':
-        return 'Paid & Scheduled';
+        return 'Estimate Verified (No Payment)';
       default:
-        return isCertifiedMember ? 'Pending · 20% OFF' : 'Verification Required';
+        return isCertifiedMember ? 'Cost Estimate · 20% OFF' : 'Verification Required';
     }
   };
 
@@ -2972,8 +2972,8 @@ export function ChatModal({
                               ? t('chat.sharePerPerson', { price: card.perPersonPrice })
                               : isGift
                                 ? lang === 'zh'
-                                  ? '已选全额赠送（对方免付）'
-                                  : 'Full Gift (Complimentary)'
+                                  ? '礼物/全额花费估算'
+                                  : 'Full Gift Cost Estimate'
                                 : t('chat.shareFullTreat')}
                           </p>
                           <p
@@ -3003,13 +3003,19 @@ export function ChatModal({
                         </div>
                       </div>
 
+                      <div className="px-2.5 py-1.5 rounded-lg bg-[#FFFBEB] border border-[#F59E0B]/35 text-[10.5px] font-medium text-[#92400E]">
+                        {lang === 'zh'
+                          ? '禁止资金交易 · 以上金额仅用于计算参考花费，无线上付款或转账'
+                          : 'No financial transactions · Reference cost calculation only'}
+                      </div>
+
                       {(card.status === 'verification_required' ||
                         (!isCertifiedMember && card.status === 'pending')) && (
                         <div className="p-2.5 rounded-xl bg-[#FFFBEB] border border-[#F59E0B]/40 flex items-center justify-between gap-2">
                           <p className="text-[11px] leading-snug text-[#92400E] font-medium">
                             {lang === 'zh'
-                              ? '订单显示需要会员验证，请联系客服开通并核验。'
-                              : 'Order requires member verification via Support.'}
+                              ? '记录显示需要会员验证，请联系客服开通并核验。'
+                              : 'Requires member verification via Support.'}
                           </p>
                           <button
                             type="button"
@@ -3018,8 +3024,8 @@ export function ChatModal({
                                 'partner_chat',
                                 profile,
                                 lang === 'zh'
-                                  ? `订单「${cardTitle}」（${card.orderNo}）需要验证会员权限，请联系客服 @Wendy990031 核验开通。`
-                                  : `Order "${cardTitle}" (${card.orderNo}) requires verification via Support @Wendy990031.`
+                                  ? `预算单「${cardTitle}」（${card.orderNo}）需要验证会员权限，请联系客服 @Wendy990031 核验开通。`
+                                  : `Estimate "${cardTitle}" (${card.orderNo}) requires verification via Support @Wendy990031.`
                               )
                             }
                             className="h-7 px-2.5 rounded-lg bg-[#171614] text-white text-[10.5px] font-semibold whitespace-nowrap shrink-0 cursor-pointer hover:bg-[#2E2C28]"
@@ -3035,7 +3041,7 @@ export function ChatModal({
                         </p>
                       )}
 
-                      {/* Interactive Accept Buttons when Companion Sends a Dining / Shared Order */}
+                      {/* Interactive Accept Buttons when Companion Sends a Dining / Shared Cost Estimate */}
                       {isCompanionInvite && !isResolved ? (
                         <div className="grid grid-cols-2 gap-2 pt-1">
                           <button
@@ -3050,11 +3056,11 @@ export function ChatModal({
                             <span>
                               {card.category === 'restaurant'
                                 ? lang === 'zh'
-                                  ? '一起吃饭 (AA)'
-                                  : 'Join · Split'
+                                  ? '一起吃饭 (AA算花费)'
+                                  : 'Join · Split Est.'
                                 : lang === 'zh'
-                                  ? '同意一起买单'
-                                  : 'Split 50/50'}
+                                  ? '按 AA 计算花费'
+                                  : 'Split 50/50 Est.'}
                             </span>
                           </button>
                           <button
@@ -3066,7 +3072,7 @@ export function ChatModal({
                             className="h-9 px-2.5 rounded-lg bg-[#075E54] hover:bg-[#064E46] text-white text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
                           >
                             <Gift className="w-3.5 h-3.5" />
-                            <span>{lang === 'zh' ? '我来请客' : 'My Treat'}</span>
+                            <span>{lang === 'zh' ? '按全额预算计算' : 'Full Cost Est.'}</span>
                           </button>
                         </div>
                       ) : (

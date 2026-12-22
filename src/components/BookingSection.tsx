@@ -87,7 +87,7 @@ export function BookingSection({
         city: city.trim(),
         meetingTime: meetingTime.replace('T', ' '),
         method: 'telegram',
-        amount: lang === 'zh' ? '双方共同支付账单' : 'Shared Mutual Bill',
+        amount: lang === 'zh' ? '仅计算预估花费（禁止资金交易）' : 'Expense Estimate Only (No Transactions)',
         discountLabel: lang === 'zh' ? '平台预订享 8 折' : '20% OFF Bookings',
         companionId: activeCompanion.id,
         companionName: activeCompanion.name,

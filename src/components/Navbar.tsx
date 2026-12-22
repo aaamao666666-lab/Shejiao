@@ -103,7 +103,7 @@ export function Navbar({
         >
           <UrbanCompanionLogo size="md" />
           <span className="font-display text-[20px] sm:text-[22px] font-semibold tracking-tight leading-none">
-            {lang === 'zh' ? '知己' : 'City Life'}
+            {lang === 'zh' ? '知己' : 'Confidant'}
           </span>
           {christmasMode && (
             <LuxuryChristmasTreeSvg className="w-5 h-5.5 -ml-0.5 shrink-0 drop-shadow-[0_1px_2px_rgba(15,61,46,0.2)]" />

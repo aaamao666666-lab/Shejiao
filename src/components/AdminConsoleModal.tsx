@@ -1620,13 +1620,13 @@ export function AdminConsoleModal({
         cls: 'bg-[#FEF3C7] text-[#B45309]',
       },
       accepted_split: {
-        zh: '已同意一起买单',
-        en: 'Agreed AA',
+        zh: '已按 AA 估算',
+        en: 'AA Estimate',
         cls: 'bg-[#D1FAE5] text-[#065F46]',
       },
-      accepted_full: { zh: '全额买单', en: 'Covered Full', cls: 'bg-[#E0F2FE] text-[#075985]' },
-      confirmed: { zh: '客服已确认', en: 'Confirmed', cls: 'bg-[#EDE9FE] text-[#5B21B6]' },
-      paid: { zh: '已支付完成', en: 'Paid', cls: 'bg-[#10B981] text-white' },
+      accepted_full: { zh: '全额估算', en: 'Full Estimate', cls: 'bg-[#E0F2FE] text-[#075985]' },
+      confirmed: { zh: '客服已记录', en: 'Logged', cls: 'bg-[#EDE9FE] text-[#5B21B6]' },
+      paid: { zh: '已核对预算', en: 'Verified', cls: 'bg-[#10B981] text-white' },
     };
     const item = map[status] ?? map.pending;
     return (
@@ -3166,7 +3166,7 @@ export function AdminConsoleModal({
                           className="h-8.5 px-3 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[12px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>{isZh ? '标记已支付' : 'Paid'}</span>
+                          <span>{isZh ? '标记已核对' : 'Mark Verified'}</span>
                         </button>
                         <button
                           type="button"

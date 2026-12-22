@@ -140,8 +140,8 @@ export function MatchmakerModal({
 
     const replyText =
       lang === 'zh'
-        ? `已收到您的留言：「${cleaned}」。我们已为您记录需求，并优先列出当前最契合的本地人选；如需直接人工协调行程、安排 8 折机票酒店或付款结算，请随时联系专属接待客服 ${TELEGRAM_HANDLE}。`
-        : `Noted your request: "${cleaned}". Here are compatible members matching your inquiry. For live itinerary setup, 20% OFF bookings, or payment help, contact reception customer service ${TELEGRAM_HANDLE} directly.`;
+        ? `已收到您的留言：「${cleaned}」。我们已为您记录需求，并优先列出当前最契合的本地人选；如需人工协调行程或预算花费参考（平台禁止资金交易），请随时联系专属接待客服 ${TELEGRAM_HANDLE}。`
+        : `Noted your request: "${cleaned}". Here are compatible members matching your inquiry. For live itinerary setup or cost estimates (no financial transactions on platform), contact reception customer service ${TELEGRAM_HANDLE} directly.`;
 
     setMessages((prev) => [
       ...prev,

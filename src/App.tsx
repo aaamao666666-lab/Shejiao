@@ -1500,7 +1500,7 @@ export default function App() {
             >
               <UrbanCompanionLogo size="sm" />
               <span className="font-display text-[19px] font-semibold tracking-tight">
-                {lang === 'zh' ? '知己' : 'City Life'}
+                {lang === 'zh' ? '知己' : 'Confidant'}
               </span>
             </button>
             <p className="mt-2 text-[12px] text-[#7C766D]">{t('foot.rights')}</p>

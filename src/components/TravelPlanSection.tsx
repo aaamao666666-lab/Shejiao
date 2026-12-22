@@ -1356,6 +1356,12 @@ export function TravelPlanSection({
                     )}
                   </div>
 
+                  <div className="px-3 py-2 rounded-xl bg-[#FFFBEB] border border-[#F59E0B]/40 text-[11.5px] font-medium text-[#92400E] leading-relaxed">
+                    {lang === 'zh'
+                      ? '禁止资金交易 · 以上清单仅用于计算预估花费与 AA 分摊，站内不进行任何扣款、收款或转账交易。'
+                      : 'No financial transactions · This calculator only estimates expenses — no payments or transfers occur.'}
+                  </div>
+
                   <button
                     type="button"
                     onClick={handleSubmitCartOrder}
@@ -1689,11 +1695,11 @@ export function TravelPlanSection({
                               >
                                 {qty > 0
                                   ? lang === 'zh'
-                                    ? `已选 (${qty}) · 去付款`
-                                    : `In Cart (${qty}) · Pay`
+                                    ? `已入预算 (${qty}) · 查看计算`
+                                    : `In Calc (${qty}) · View`
                                   : lang === 'zh'
-                                    ? '选择并回平台付款 (8折)'
-                                    : 'Select & Pay (20% OFF)'}
+                                    ? '加入花费计算 (8折)'
+                                    : 'Add to Estimate (20% OFF)'}
                               </button>
                             </div>
                           </div>
@@ -1879,11 +1885,11 @@ export function TravelPlanSection({
                           >
                             {qty > 0
                               ? lang === 'zh'
-                                ? `已选 (${qty}) · 去付款`
-                                : `In Cart (${qty}) · Pay`
+                                ? `已入预算 (${qty}) · 查看计算`
+                                : `In Calc (${qty}) · View`
                               : lang === 'zh'
-                                ? '选择并付款 (8折)'
-                                : 'Select & Pay (20% OFF)'}
+                                ? '加入花费计算 (8折)'
+                                : 'Add to Estimate (20% OFF)'}
                           </button>
                         </div>
                       </div>
@@ -1894,6 +1900,11 @@ export function TravelPlanSection({
             </div>
 
             <div className="px-4 sm:px-6 py-3 bg-white border-t border-[#E6E1D8] flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+              <span className="text-[11.5px] sm:text-[12px] font-medium text-[#92400E] bg-[#FFFBEB] border border-[#F59E0B]/40 px-2.5 py-1 rounded-lg">
+                {lang === 'zh'
+                  ? '禁止资金交易 · 仅用于计算花费'
+                  : 'No financial transactions · Cost estimate only'}
+              </span>
               <span className="text-[12px] sm:text-[12.5px] text-[#7C766D]">
                 {t('travel.tgLabel')}:{' '}
                 <a
