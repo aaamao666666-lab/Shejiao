@@ -236,10 +236,10 @@ export function AdminConsoleModal({
   const [overrides, setOverrides] = useState<CompanionOverridesMap>({});
   const [autoReplySettings, setAutoReplySettings] = useState<AutoReplySettings>({
     autoReplyEnabled: true,
-    minDelaySec: 30,
-    maxDelaySec: 55,
-    maxRepliesPerMinute: 2,
-    maxRepliesPerSession: 8,
+    minDelaySec: 8,
+    maxDelaySec: 12,
+    maxRepliesPerMinute: 6,
+    maxRepliesPerSession: 24,
     updatedAt: 0,
   });
   const [loadingData, setLoadingData] = useState(false);

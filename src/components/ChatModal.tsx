@@ -482,58 +482,108 @@ function createVoiceWaveform(seed: number, bars = 16): number[] {
   });
 }
 
+function cleanChatDotsAndLength(raw: string, lang: Lang): string {
+  return (raw || '')
+    .trim()
+    .replace(/[…]+/g, '，')
+    .replace(/\.{2,}/g, lang === 'zh' || lang === 'ja' || lang === 'ko' ? '，' : ', ')
+    .replace(/([，,。.!?！？])\s*[，,]+/g, '$1')
+    .replace(/^[，,\s]+|[，,\s]+$/g, '')
+    .trim();
+}
+
+function splitIntoSequentialTextBubbles(text: string): string[] {
+  const cleaned = text.trim();
+  if (!cleaned) return [];
+  const sentences = cleaned
+    .split(/(?<=[。！？!?])\s*/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (sentences.length <= 1) return [cleaned];
+  if (sentences.length === 2 && sentences[0].length + sentences[1].length <= 18) {
+    return [cleaned];
+  }
+  const first = sentences[0];
+  const rest = sentences.slice(1).join(' ');
+  return rest ? [first, rest] : [first];
+}
+
 function generateCompanionVoiceReply(
   profile: CompanionProfile,
   lang: Lang,
-  turnIndex: number
+  turnIndex: number,
+  hasUserAudio = false
 ): string {
   const localHour = getUsCityLocalHour(`${profile.city} ${profile.state}`);
   const isLateNight = localHour >= 22 || localHour < 6;
-  const isMorning = localHour >= 6 && localHour < 12;
 
-  const zhPool = isLateNight
+  const zhPool = hasUserAudio
     ? [
-        `你好，刚才没看手机，这会儿已经准备休息了。`,
-        `嗯，这会外面安静下来了，平时这个点不太看消息。`,
-        `对了，这里通知经常延迟，方便的话可以加下私人联系方式。`,
+        `语音我听到了，平时这里声音听着挺清楚的，你现在方便打字还是发语音？`,
+        `收到你的语音了，这边通知偶尔慢一点，慢慢聊就好。`,
+        `要是聊得合拍，认证完也可以再加个联系方式。`,
       ]
-    : isMorning
+    : isLateNight
       ? [
-          `早，刚忙完早上的事，才听见你的语音。`,
-          `嗯，平时早上事情比较多，这会儿刚好闲下来。`,
-          `对了，这里通知经常延迟，方便的话可以加下私人联系方式。`,
+          `你好，还没休息呀，很高兴认识你。`,
+          `我平时晚上也不太刷消息，刚好看见你在。`,
+          `要是聊得合拍，认证完也可以再加个联系方式。`,
         ]
       : [
-          `你好，刚才手头有点事，刚听见你发的语音。`,
-          `嗯，我平时不太常看这个页面，刚好上线看到消息。`,
-          `对了，这里通知经常延迟，方便的话可以加下私人联系方式。`,
+          `你好呀，很高兴认识你，今天过得怎么样？`,
+          `我平时不怎么常看这里，刚好上线看见你的消息。`,
+          `要是聊得合拍，认证完也可以再加个联系方式。`,
         ];
-  const enPool = isLateNight
+  const enPool = hasUserAudio
     ? [
-        `Hi, just saw your voice note — getting late over here, winding down for the night.`,
-        `It's pretty quiet out here now, I usually don't check messages this late.`,
-        `By the way, notifications here lag a bit — feel free to add my private contact if you prefer.`,
+        `Got your voice message — feel free to text or send voice whenever works for you.`,
+        `Heard your message; notifications here lag a bit sometimes, no rush at all.`,
+        `If we click, we can also swap contact info once verified.`,
+      ]
+    : isLateNight
+      ? [
+          `Hi there, nice to meet you — hope your evening is going calmly.`,
+          `I don't check messages here too often, just happened to see yours.`,
+          `If we click, feel free to exchange contact info later on.`,
+        ]
+      : [
+          `Hi there, nice to meet you. How is your day going?`,
+          `I don't check this page very often, just happened to be online now.`,
+          `If we click, we can also swap contact info once verified.`,
+        ];
+  const koPool = hasUserAudio
+    ? [
+        `음성 메시지 잘 들었어요. 편한 방식으로 이야기 나눠요.`,
+        `여기는 알림이 가끔 늦게 와서 천천히 답장하셔도 괜찮아요.`,
+        `이야기가 잘 통하면 인증 후 연락처도 나눌 수 있어요.`,
       ]
     : [
-        `Hi there, I was tied up with something earlier and just heard your voice note.`,
-        `I don't check this page very often, just happened to be online now.`,
-        `By the way, notifications here lag a bit — feel free to add my private contact if you prefer.`,
+        `안녕하세요, 반가워요. 오늘 하루 어떠셨나요?`,
+        `평소에는 이 화면을 자주 보지 않는데 마침 들어와 있었어요.`,
+        `이야기가 잘 통하면 인증 후 연락처도 나눌 수 있어요.`,
       ];
-  const koPool = [
-    `안녕하세요, 아까는 좀 바빠서 이제 음성을 들었네요.`,
-    `평소에는 이 화면을 자주 보지 않는데 마침 들어와 있었어요.`,
-    `참, 여기 알림이 가끔 느려서 편하시면 개인 연락처로 이야기해요.`,
-  ];
-  const jaPool = [
-    `こんにちは、さっきは用事があって今ボイスを聞きました。`,
-    `普段ここはあまり開かないのですが、ちょうど見かけたところです。`,
-    `そういえば通知が遅れやすいので、よろしければ個人連絡先の方でも。`,
-  ];
-  const frPool = [
-    `Bonjour, j'étais occupée tout à l'heure et je viens d'écouter votre vocal.`,
-    `Je ne passe pas souvent ici, je viens juste de voir votre message.`,
-    `Au fait, les notifications ici ont parfois du retard — n'hésitez pas si vous préférez mon contact privé.`,
-  ];
+  const jaPool = hasUserAudio
+    ? [
+        `ボイスメッセージ聞きましたよ。テキストでも音声でも大丈夫です。`,
+        `ここは通知が少し遅れやすいので、ゆっくり話しましょう。`,
+        `気が合えば、認証後に連絡先も交換できますよ。`,
+      ]
+    : [
+        `こんにちは、はじめまして。今日はいかがですか？`,
+        `普段ここはあまり開かないのですが、ちょうど見かけたところです。`,
+        `気が合えば、認証後に連絡先も交換できますよ。`,
+      ];
+  const frPool = hasUserAudio
+    ? [
+        `J'ai bien écouté votre message vocal, n'hésitez pas à continuer comme vous préférez.`,
+        `Les notifications ici ont parfois du retard, prenez votre temps.`,
+        `Si le courant passe, nous pourrons aussi échanger nos coordonnées après vérification.`,
+      ]
+    : [
+        `Bonjour, ravie de faire votre connaissance. Comment se passe votre journée ?`,
+        `Je ne passe pas souvent ici, je viens juste de voir votre message.`,
+        `Si le courant passe, nous pourrons aussi échanger nos coordonnées après vérification.`,
+      ];
 
   const pool =
     lang === 'zh'
@@ -760,10 +810,10 @@ export function ChatModal({
     maxRepliesPerSession: number;
   }>({
     autoReplyEnabled: true,
-    minDelaySec: 12,
-    maxDelaySec: 22,
-    maxRepliesPerMinute: 3,
-    maxRepliesPerSession: 12,
+    minDelaySec: 8,
+    maxDelaySec: 12,
+    maxRepliesPerMinute: 6,
+    maxRepliesPerSession: 24,
   });
   const recentAutoReplyTsRef = useRef<Record<string, number[]>>({});
   const pendingWaitOriginRef = useRef<Record<string, number>>({});
@@ -784,13 +834,13 @@ export function ChatModal({
         maxRepliesPerMinute?: number;
         maxRepliesPerSession?: number;
       };
-      const minD = Math.max(5, Math.min(600, Math.round(Number(d.minDelaySec) || 12)));
-      const maxD = Math.max(minD, Math.min(900, Math.round(Number(d.maxDelaySec) || 22)));
+      const minD = Math.max(5, Math.min(600, Math.round(Number(d.minDelaySec) || 8)));
+      const maxD = Math.max(minD, Math.min(900, Math.round(Number(d.maxDelaySec) || 12)));
       const next = {
         autoReplyEnabled: typeof d.autoReplyEnabled === 'boolean' ? d.autoReplyEnabled : true,
         minDelaySec: minD,
         maxDelaySec: maxD,
-        maxRepliesPerMinute: Math.max(1, Math.min(30, Math.round(Number(d.maxRepliesPerMinute) || 3))),
+        maxRepliesPerMinute: Math.max(1, Math.min(30, Math.round(Number(d.maxRepliesPerMinute) || 6))),
         maxRepliesPerSession: Math.max(0, Math.min(200, Math.round(Number(d.maxRepliesPerSession) || 0))),
       };
       autoReplySettingsRef.current = next;
@@ -1203,14 +1253,14 @@ export function ChatModal({
     waitStartedAt?: number
   ): Promise<boolean> => {
     const cfg = autoReplySettingsRef.current;
-    const minSec = Math.max(5, customDelayRangeSec?.min ?? cfg.minDelaySec ?? 12);
-    const maxSec = Math.max(minSec, customDelayRangeSec?.max ?? cfg.maxDelaySec ?? 22);
+    const minSec = Math.max(5, customDelayRangeSec?.min ?? cfg.minDelaySec ?? 8);
+    const maxSec = Math.max(minSec, customDelayRangeSec?.max ?? cfg.maxDelaySec ?? 12);
     const totalTargetMs =
       minSec * 1000 + Math.floor(Math.random() * Math.max(1000, (maxSec - minSec) * 1000 + 1));
 
     const readPauseMs = 1300 + Math.floor(Math.random() * 800);
-    const baseComposeMs = mode === 'recording' ? 2400 : 2100;
-    const lengthBonusMs = Math.min(1600, Math.round(replyLength * (mode === 'recording' ? 30 : 25)));
+    const baseComposeMs = mode === 'recording' ? 2500 : 2800;
+    const lengthBonusMs = Math.min(1800, Math.round(replyLength * (mode === 'recording' ? 30 : 35)));
     const composeMs = baseComposeMs + lengthBonusMs + Math.floor(Math.random() * 600);
     const unseenWaitMs = Math.max(0, totalTargetMs - readPauseMs - composeMs);
 
@@ -1257,7 +1307,7 @@ export function ChatModal({
       if (parallelTask) {
         const boundedParallel = Promise.race([
           parallelTask.catch(() => undefined),
-          new Promise<void>((resolve) => window.setTimeout(resolve, 20_000)),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 9_000)),
         ]);
         await Promise.all([composeWait, boundedParallel]);
       } else {
@@ -1486,7 +1536,7 @@ export function ChatModal({
         audioBase64: opts?.audioBase64,
         audioMimeType: opts?.audioMimeType,
       });
-      if (smart.autoReplyPaused) {
+      if (smart.autoReplyPaused && smart.pauseReason !== 'rate_limit') {
         autoReplyPaused = true;
         return;
       }
@@ -1497,9 +1547,14 @@ export function ChatModal({
 
       if (!replyText) {
         const detectedLang = detectReplyLang(userTranscript || latestUserPrompt, lang);
-        replyText = shouldSpeakVoice
-          ? generateCompanionVoiceReply(profile, detectedLang, currentBotVoices)
-          : generateLocalReply(userTranscript || latestUserPrompt, profile, lang);
+        const hasAudioFromUser = Boolean(opts?.audioBase64);
+        const hasTextPrompt = Boolean((userTranscript || opts?.userPrompt || '').trim());
+        replyText =
+          !hasAudioFromUser && hasTextPrompt
+            ? generateLocalReply(userTranscript || latestUserPrompt, profile, detectedLang)
+            : shouldSpeakVoice
+              ? generateCompanionVoiceReply(profile, detectedLang, currentBotVoices, hasAudioFromUser)
+              : generateLocalReply(userTranscript || latestUserPrompt, profile, detectedLang);
       }
 
       if (shouldSpeakVoice && replyText) {
@@ -1551,21 +1606,40 @@ export function ChatModal({
           )
         : currentBase;
 
+    const cleanTextReply = cleanChatDotsAndLength(replyText, lang);
     // Switch cleanly to text chat when rhythm calls for text, quota/billing paused, or real audio wasn't synthesized
     const canDeliverRealVoice = shouldSpeakVoice && Boolean(synthResult.audioUrl) && !synthResult.voiceDisabled;
     if (!canDeliverRealVoice) {
-      const botMsg: ChatMessage = {
-        id: `b-txt-${Date.now()}`,
-        sender: 'bot',
-        text: replyText,
-        ts: Date.now(),
-      };
-      onUpdateThread(profile.id, {
-        messages: [...syncedBase, botMsg],
-        userCount: syncedCount,
-        updatedAt: Date.now(),
-      });
-      onBotMessageReceived?.(profile, replyText);
+      const chunks = splitIntoSequentialTextBubbles(cleanTextReply);
+      let runningMsgs = syncedBase;
+      for (let idx = 0; idx < chunks.length; idx += 1) {
+        const part = chunks[idx];
+        if (idx > 0) {
+          if (replySessionRef.current !== sessionId) return;
+          setReplyActivity('typing');
+          await new Promise((resolve) =>
+            window.setTimeout(resolve, 2200 + Math.min(1800, part.length * 90))
+          );
+          if (replySessionRef.current === sessionId) {
+            setReplyActivity('idle');
+          } else {
+            return;
+          }
+        }
+        const botMsg: ChatMessage = {
+          id: `b-txt-${Date.now()}-${idx}`,
+          sender: 'bot',
+          text: part,
+          ts: Date.now(),
+        };
+        runningMsgs = [...runningMsgs, botMsg];
+        onUpdateThread(profile.id, {
+          messages: runningMsgs,
+          userCount: syncedCount,
+          updatedAt: Date.now(),
+        });
+        onBotMessageReceived?.(profile, part);
+      }
       return;
     }
 
@@ -1640,6 +1714,8 @@ export function ChatModal({
 
     const nextMessages = [...messages, userMsg];
     const nextCount = userCount + 1;
+    catchUpAttemptedRef.current[profile.id] = userMsgId;
+    pendingWaitOriginRef.current[profile.id] = Date.now();
     onUpdateThread(profile.id, {
       messages: nextMessages,
       userCount: nextCount,
@@ -1805,6 +1881,8 @@ export function ChatModal({
     const isFinalVoice = shouldReplyWithVoice && currentBotVoices === MAX_COMPANION_VOICE_REPLIES - 1;
     const shouldInviteContact = !telegramAccount && (currentBotCount === 3 || isFinalVoice);
 
+    catchUpAttemptedRef.current[profile.id] = userMsg.id;
+    pendingWaitOriginRef.current[profile.id] = Date.now();
     onUpdateThread(profile.id, {
       messages: nextMessages,
       userCount: nextCount,
@@ -1812,7 +1890,7 @@ export function ChatModal({
     });
     setInput('');
 
-    // Honor admin Rest-Mode switch & per-minute / per-session auto-reply limits (zero instant reply or local fallback when paused)
+    // Honor admin Rest-Mode switch & per-minute / per-session auto-reply limits
     const liveCfg = await fetchLiveChatSettings();
     if (replySessionRef.current !== sessionId) return;
     if (!liveCfg.autoReplyEnabled) return;
@@ -1831,7 +1909,7 @@ export function ChatModal({
       rateAdjustedOrigin = Math.max(rateAdjustedOrigin, nextWindowAt);
     }
 
-    // Fetch external auto-chat site / persona-grounded AI reply via backend during realistic 30s+ life delay
+    // Fetch external auto-chat site / persona-grounded AI reply via backend during human reply delay
     let replyText = '';
     let replyMood: string | undefined;
     let replyMouthCue: string | undefined;
@@ -1845,7 +1923,7 @@ export function ChatModal({
         isFinalVoice,
         shouldInviteContact,
       });
-      if (smart.autoReplyPaused) {
+      if (smart.autoReplyPaused && smart.pauseReason !== 'rate_limit') {
         autoReplyPaused = true;
         return;
       }
@@ -1901,6 +1979,7 @@ export function ChatModal({
         : nextMessages;
     const syncedCount = Math.max(nextCount, latestThreadStateRef.current.userCount);
 
+    const cleanTextReply = cleanChatDotsAndLength(replyText, lang);
     const botMsgId = `b-${Date.now()}`;
     const deliverRealVoice =
       shouldReplyWithVoice && Boolean(synthResult.audioUrl) && !synthResult.voiceDisabled;
@@ -1908,35 +1987,66 @@ export function ChatModal({
       synthesizedVoiceUrlsRef.current.set(botMsgId, synthResult.audioUrl);
     }
 
-    const botVoice: VoiceMessageData | undefined = deliverRealVoice
-      ? {
-          durationSec:
-            synthResult.durationSec ??
-            Math.max(
-              3,
-              Math.min(12, Math.round(replyText.length / (lang === 'zh' || lang === 'ja' ? 4.4 : 11.5)))
-            ),
-          audioUrl: synthResult.audioUrl,
-          waveform: createVoiceWaveform(Date.now()),
-          transcript: replyText,
-          mood: replyMood,
-          mouthCue: replyMouthCue,
-        }
-      : undefined;
+    if (deliverRealVoice) {
+      const botVoice: VoiceMessageData = {
+        durationSec:
+          synthResult.durationSec ??
+          Math.max(
+            3,
+            Math.min(12, Math.round(cleanTextReply.length / (lang === 'zh' || lang === 'ja' ? 4.4 : 11.5)))
+          ),
+        audioUrl: synthResult.audioUrl,
+        waveform: createVoiceWaveform(Date.now()),
+        transcript: cleanTextReply,
+        mood: replyMood,
+        mouthCue: replyMouthCue,
+      };
+      const botMsg: ChatMessage = {
+        id: botMsgId,
+        sender: 'bot',
+        text: cleanTextReply,
+        ts: Date.now(),
+        voice: botVoice,
+      };
+      onUpdateThread(profile.id, {
+        messages: [...latestBase, botMsg],
+        userCount: syncedCount,
+        updatedAt: Date.now(),
+      });
+      onBotMessageReceived?.(profile, cleanTextReply);
+      return;
+    }
 
-    const botMsg: ChatMessage = {
-      id: botMsgId,
-      sender: 'bot',
-      text: replyText,
-      ts: Date.now(),
-      ...(botVoice ? { voice: botVoice } : {}),
-    };
-    onUpdateThread(profile.id, {
-      messages: [...latestBase, botMsg],
-      userCount: syncedCount,
-      updatedAt: Date.now(),
-    });
-    onBotMessageReceived?.(profile, replyText);
+    const chunks = splitIntoSequentialTextBubbles(cleanTextReply);
+    let runningMsgs = latestBase;
+    for (let idx = 0; idx < chunks.length; idx += 1) {
+      const part = chunks[idx];
+      if (idx > 0) {
+        if (replySessionRef.current !== sessionId) return;
+        setReplyActivity('typing');
+        await new Promise((resolve) =>
+          window.setTimeout(resolve, 2200 + Math.min(1800, part.length * 90))
+        );
+        if (replySessionRef.current === sessionId) {
+          setReplyActivity('idle');
+        } else {
+          return;
+        }
+      }
+      const botMsg: ChatMessage = {
+        id: `${botMsgId}-${idx}`,
+        sender: 'bot',
+        text: part,
+        ts: Date.now(),
+      };
+      runningMsgs = [...runningMsgs, botMsg];
+      onUpdateThread(profile.id, {
+        messages: runningMsgs,
+        userCount: syncedCount,
+        updatedAt: Date.now(),
+      });
+      onBotMessageReceived?.(profile, part);
+    }
   };
 
   // Send in-chat interactive invite card for KTV Singing, Cinema Movie, or Profile/Room Share
@@ -2019,15 +2129,15 @@ export function ChatModal({
     const replyText =
       kind === 'ktv'
         ? lang === 'zh'
-          ? `哈哈，好呀……我正好想唱几首轻松的歌，点开上面的 KTV 卡片我们进包厢一起唱吧～`
-          : `Haha, I'd love to sing together... tap the KTV card above and let's jump into the VIP lounge~`
+          ? `好呀，我正好想听点轻松的歌，点开上面的 KTV 卡片就行。`
+          : `Sure, I'd love to listen to some relaxing songs — tap the KTV card above.`
         : kind === 'cinema'
           ? lang === 'zh'
-            ? `呵呵，太合我心意了……刚想找部老电影放松一下，点开观影卡片我们一起看吧～`
-            : `Hehe, that sounds wonderful... tap the movie card above and let's start our private screening~`
+            ? `这个不错，刚好想看部老电影放松一下，点开观影卡片吧。`
+            : `Sounds nice, I was just thinking about watching a movie — tap the card above.`
           : lang === 'zh'
-            ? `哈哈，谢谢你的分享呀……有空随时来找我聊天，或者一起听歌看电影哦～`
-            : `Haha, thank you for sharing... feel free to message me anytime or invite me to KTV or a movie~`;
+            ? `谢谢你的分享，有空随时再来聊。`
+            : `Thanks for sharing, feel free to chat anytime.`;
 
     let synthResult: { audioUrl?: string; durationSec?: number; voiceDisabled?: boolean } = {};
     const synthPromise = shouldReplyWithVoice

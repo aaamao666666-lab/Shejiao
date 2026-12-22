@@ -1800,10 +1800,10 @@ async function startServer() {
   function defaultAutoReplySettings(): StoredAutoReplySettings {
     return {
       autoReplyEnabled: true,
-      minDelaySec: 12,
-      maxDelaySec: 22,
-      maxRepliesPerMinute: 3,
-      maxRepliesPerSession: 12,
+      minDelaySec: 8,
+      maxDelaySec: 12,
+      maxRepliesPerMinute: 6,
+      maxRepliesPerSession: 24,
       restModeNote: '休息时间暂停自动回复，上线后将由人工逐一回复。',
       updatedAt: Date.now(),
     };
@@ -2133,6 +2133,7 @@ async function startServer() {
   // Sliding 60s window for per-minute auto-reply rate limiting per (profileId::userId)
   const autoReplyWindowMap = new Map<string, number[]>();
 
+  let autoReplyMigrated = false;
   function loadStore(): ConciergeStore {
     const fallbackBot = defaultBotConfig();
     const fallbackVoiceClone = defaultVoiceCloneConfig();
@@ -2231,11 +2232,29 @@ async function startServer() {
                   typeof rawBot.lastCheckedAt === 'number' ? rawBot.lastCheckedAt : undefined,
               }
             : fallbackBot,
-          autoReplySettings: sanitizeAutoReplySettings(
-            parsed.autoReplySettings && typeof parsed.autoReplySettings === 'object'
-              ? parsed.autoReplySettings
-              : undefined
-          ),
+          autoReplySettings: (() => {
+            const loaded = sanitizeAutoReplySettings(
+              parsed.autoReplySettings && typeof parsed.autoReplySettings === 'object'
+                ? parsed.autoReplySettings
+                : undefined
+            );
+            if (
+              loaded.minDelaySec === 30 &&
+              loaded.maxDelaySec === 55 &&
+              loaded.maxRepliesPerMinute === 2
+            ) {
+              autoReplyMigrated = true;
+              return {
+                ...loaded,
+                minDelaySec: 8,
+                maxDelaySec: 12,
+                maxRepliesPerMinute: 6,
+                maxRepliesPerSession: Math.max(24, loaded.maxRepliesPerSession),
+                updatedAt: Date.now(),
+              };
+            }
+            return loaded;
+          })(),
         };
       }
     } catch {
@@ -2262,7 +2281,7 @@ async function startServer() {
   }
 
   let store: ConciergeStore = loadStore();
-  if (seedUploadedEnglishVoicesIfNeeded(store)) {
+  if (seedUploadedEnglishVoicesIfNeeded(store) || autoReplyMigrated) {
     try {
       if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
       fs.writeFileSync(STORE_PATH, JSON.stringify(store, null, 2), 'utf8');
@@ -5055,11 +5074,15 @@ async function startServer() {
       }
     }
 
+    const hasAudioInput = typeof body.audioBase64 === 'string' && body.audioBase64.length > 64;
     if (!userMessage) {
-      userMessage =
-        lang === 'zh'
-          ? '嗨，刚才给你发了一段语音，听听在聊什么呀～'
-          : 'Hey, I just sent you a voice note!';
+      userMessage = hasAudioInput
+        ? lang === 'zh'
+          ? '嗨，刚才给你发了一段语音。'
+          : 'Hi, I just sent a short voice message.'
+        : lang === 'zh'
+          ? '你好，很高兴认识你。'
+          : 'Hi there, nice to meet you.';
     }
 
     const cleanHistory: Array<{ sender: 'user' | 'bot'; text: string }> = Array.isArray(body.history)
@@ -5093,6 +5116,19 @@ async function startServer() {
           ? body.customKey.trim()
           : '';
 
+    const sanitizeChatTextOutput = (raw: string, replyLang: string): string => {
+      let s = (raw || '').trim().replace(/^["“]|["”]$/g, '');
+      if (!s) return '';
+      // Remove messy ellipses / trailing dots ("……", "...", "..", "…")
+      s = s
+        .replace(/[…]+/g, '，')
+        .replace(/\.{2,}/g, replyLang === 'zh' || replyLang === 'ja' || replyLang === 'ko' ? '，' : ', ')
+        .replace(/([，,。.!?！？])\s*[，,]+/g, '$1')
+        .replace(/^[，,\s]+|[，,\s]+$/g, '')
+        .trim();
+      return s;
+    };
+
     if (activeEndpoint) {
       const ext = await callExternalAutoChat({
         endpoint: activeEndpoint,
@@ -5115,7 +5151,7 @@ async function startServer() {
           persistStore();
         }
         res.json({
-          reply: ext.reply,
+          reply: sanitizeChatTextOutput(ext.reply, lang) || ext.reply,
           source: 'external_bot',
           userTranscript,
         });
@@ -5164,17 +5200,17 @@ async function startServer() {
 
       const englishAccentStyleRule =
         effectiveChatLang === 'en'
-          ? ' ENGLISH SPEECH STYLE (CRITICAL): Your native language is Mandarin Chinese, NOT English. Do NOT write overly slick, hyper-fluent native American English or fancy idioms. Write simple, warm, slightly imperfect everyday overseas-Chinese English with natural mid-sentence thinking pauses (e.g. "...", "wait...", "uh...", "how to say...", "actually...", "you know...") so it sounds genuinely non-native and human.'
-          : ' CHINESE SPEECH STYLE: Use natural spoken rhythm with occasional short pauses ("……") like thinking aloud on a phone voice note — never stiff written prose.';
+          ? ' ENGLISH STYLE (CRITICAL): Write simple, polite, natural everyday overseas-Chinese English using ONLY clean standard punctuation (comma, period, or question mark). NEVER use ellipsis dots ("...", "..", "……") or trailing dots.'
+          : ' CHINESE STYLE (CRITICAL): Write natural, everyday Mandarin using ONLY clean standard punctuation (comma `，`, period `。`, or question mark `？`). NEVER insert ellipsis dots (`……`, `...`, `..`, `…`) or hesitation fillers (`嗯`, `呃`).';
 
       const lengthAndToneRule =
         replyMode === 'voice'
-          ? `This will be spoken aloud as a brief, natural message by you (${profileAge}yo Chinese woman). Keep it SHORT, crisp, and natural (6-24 Chinese characters or 5-18 English words — NEVER a long rambling monologue!). Respond directly to what the user said with high EQ; NEVER start with "嗯", "嗯……", "嗯嗯", "其实呢", or repetitive greetings.${englishAccentStyleRule}${
+          ? `This will be spoken aloud as a brief, calm voice note by you (${profileAge}yo Chinese woman). Keep it VERY SHORT and crisp (5-18 Chinese characters or 4-14 English words — strictly 1 short sentence, NEVER a long paragraph or monologue!). Respond directly to what the user said with high EQ; NEVER start with "嗯", "嗯嗯", "其实呢", or repetitive greetings.${englishAccentStyleRule}${
               isFinalVoice
                 ? ' Naturally mention near the end that it is easier to text next or switch to private contact.'
                 : ''
             }`
-          : `Write a concise, natural, high-EQ reply (6-24 Chinese characters or 5-18 English words). Respond directly to what the user said without rambling or customer-service templates.${englishAccentStyleRule}`;
+          : `Write a VERY SHORT, natural, high-EQ reply (strictly 1 short sentence, 5-18 Chinese characters or 4-14 English words). NEVER dump a big block of multiple sentences at once, and NEVER use "..." or "……" dots.${englishAccentStyleRule}`;
 
       const contactRule = shouldInviteContact
         ? ' Also casually and naturally suggest adding each other on private contact / Telegram (e.g. because this app delays notifications) — keep it brief and natural.'
@@ -5215,11 +5251,7 @@ async function startServer() {
         ? `Recent conversation:\n${historyTranscript}\n\nUser's latest message: ${userMessage}\n\nReply directly to the user in first person ("I"/"我") as ${profileName} in JSON:`
         : `User's message: ${userMessage}\n\nReply directly to the user in first person ("I"/"我") as ${profileName} in JSON:`;
 
-      const chatModels = (
-        Date.now() < heliumRateLimitedUntil
-          ? ['gemini-3.5-flash-lite']
-          : ['gemini-helium', 'gemini-3.5-flash-lite']
-      ) as ReadonlyArray<'gemini-helium' | 'gemini-3.5-flash-lite'>;
+      const chatModels = ['gemini-3.5-flash-lite', 'gemini-helium'] as const;
       let allRateLimited = true;
       for (const chatModel of chatModels) {
         try {
@@ -5233,7 +5265,7 @@ async function startServer() {
                 : {}),
               store: false,
             }),
-            9_500,
+            5_500,
             `chat:${chatModel}`
           );
 
@@ -5272,10 +5304,11 @@ async function startServer() {
               .trim();
           }
 
-          // Strip accidental robotic "嗯……" prefix if the model still slipped it in
+          // Strip accidental robotic "嗯" prefix and sanitize messy dots/ellipses
           if (effectiveChatLang === 'zh' && /^嗯[嗯\.…，,、\s]+/.test(replyText)) {
             replyText = replyText.replace(/^嗯[嗯\.…，,、\s]+/, '').trim();
           }
+          replyText = sanitizeChatTextOutput(replyText, effectiveChatLang);
 
           // Reject accidental third-person bio leakage
           if (
@@ -5878,8 +5911,17 @@ export class ErrorOverlay extends HTMLElement {}
     });
     app.use(vite.middlewares);
   } else {
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        setHeaders: (res, filePath) => {
+          if (path.basename(filePath) === 'index.html') {
+            res.setHeader('Cache-Control', 'no-store, must-revalidate');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store, must-revalidate');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
