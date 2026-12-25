@@ -2310,11 +2310,11 @@ export function AdminConsoleModal({
         ...prev,
         [profileId]: hasAny
           ? isZh
-            ? '已保存 · 聊天时系统将自动解锁并分享给用户添加'
-            : 'Saved · Auto-unlocks & shares in chat'
+            ? '已保存 · 聊满 4 句系统将自动解锁并分享给用户添加'
+            : 'Saved · Auto-unlocks & shares after 4 messages'
           : isZh
-            ? '已清空直连号 · 聊天时将引导用户提交自己的飞机/WS'
-            : 'Cleared · Chat prompts user to submit TG/WS',
+            ? '已清空直连号 · 聊满 4 句将弹窗提示联系客服或填写联系方式'
+            : 'Cleared · 4-message prompt asks for Support or user TG/WS',
       }));
       window.setTimeout(() => {
         setCompanionContactFeedback((prev) => {
@@ -6648,7 +6648,7 @@ export function AdminConsoleModal({
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[12px] font-semibold text-[#171614] inline-flex items-center gap-1.5">
                             <Phone className="w-3.5 h-3.5 text-[#8A7452]" />
-                            <span>{isZh ? '人物直连飞机 / WS（聊天解锁分享）' : 'Direct TG / WhatsApp Contact'}</span>
+                            <span>{isZh ? '人物直连飞机 / WS（聊满 4 句自动解锁）' : 'Direct TG / WhatsApp (Unlocks at 4 Msgs)'}</span>
                           </span>
                           <span
                             className={`text-[11px] font-semibold ${
@@ -6657,11 +6657,11 @@ export function AdminConsoleModal({
                           >
                             {hasConfiguredDirect
                               ? isZh
-                                ? '已配置 · 聊天解锁分享'
-                                : 'Auto-Unlock ON'
+                                ? '已配置 · 4 句自动解锁'
+                                : 'Auto-Unlock (4 msgs)'
                               : isZh
-                                ? '未配置 · 引导用户留号'
-                                : 'User Submit Mode'}
+                                ? '未配置 · 4 句弹窗交友客服/留号'
+                                : '4-Msg Concierge Popup'}
                           </span>
                         </div>
 

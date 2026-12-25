@@ -8005,23 +8005,26 @@ async function startServer() {
       const supportTg = getSupportTelegramHandle('chat');
       const supportWa = getSupportWhatsapp();
       const companionHasDirect = Boolean(companionTg || companionWa);
-      const contactPromptContext = companionHasDirect
-        ? `CONTACT RULE: Your direct contact IS unlocked and shared automatically with the user in chat (${[
-            companionTg ? `Telegram: ${companionTg}` : '',
-            companionWa ? `WhatsApp: ${companionWa}` : '',
-          ]
-            .filter(Boolean)
-            .join(', ')}). If the user asks how to add/contact you or wants your Telegram/WhatsApp, happily welcome them to add you directly via your unlocked contact card below — NEVER tell them to apply through customer service.`
-        : `CONTACT RULE: You have NOT published a direct Telegram/WhatsApp here yet. If the user asks for your contact or wants to add you, NEVER invent a fake Telegram or phone number; politely invite them to submit their own Telegram or WhatsApp right below so you/support can reach out (or apply via Official Customer Service ${supportTg}${
-            supportWa ? ` / WhatsApp ${supportWa}` : ''
-          }).`;
+      const userTurnCount = cleanHistory.filter((h) => h.sender === 'user').length;
+      const reachedFourTurns = userTurnCount >= 4;
+      const contactPromptContext = !reachedFourTurns
+        ? `CONTACT RULE: For verified real-person social protection, direct contact unlocks automatically after 4 messages (currently ${userTurnCount}/4). Do NOT share raw Telegram/WhatsApp handles or push customer service before 4 messages; if the user asks early, warmly mention chatting a couple more messages will unlock contact automatically.`
+        : companionHasDirect
+          ? `CONTACT RULE: The user has reached 4+ messages, so your direct contact IS now automatically unlocked and shared in chat (${[
+              companionTg ? `Telegram: ${companionTg}` : '',
+              companionWa ? `WhatsApp: ${companionWa}` : '',
+            ]
+              .filter(Boolean)
+              .join(', ')}). Happily welcome them to add you directly via the unlocked card — NEVER redirect them to customer service.`
+          : `CONTACT RULE: The user has reached 4+ messages, and you have NOT published a direct Telegram/WhatsApp yet. NEVER invent a fake handle or phone number; politely mention that to ensure verified real-person social safety, they can contact our Matchmaking Concierge (交友客服 ${supportTg}${
+              supportWa ? ` / WhatsApp ${supportWa}` : ''
+            }) to get your contact info, or submit their own Telegram/WhatsApp in the popup window.`;
 
       const contactRule = shouldInviteContact
         ? ' Also keep it relaxed and friendly (only mention leaving Telegram/WhatsApp optionally if the conversation feels mutual, never pushy or blocking).'
         : '';
 
       const usTime = getUsCityTimeContext(profileCity);
-      const userTurnCount = cleanHistory.filter((h) => h.sender === 'user').length;
       const isJustMet = userTurnCount <= 2;
 
       const noSelfNarrationRule =

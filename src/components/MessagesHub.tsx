@@ -9,7 +9,11 @@ import {
   useCompanionOverrides,
   useCompanions,
 } from '../lib/companionOverrides';
-import { getSupportHandleForEntry, useSiteSupportConfig } from '../lib/siteSupport';
+import {
+  buildTelegramUrl,
+  getSupportHandleForEntry,
+  useSiteSupportConfig,
+} from '../lib/siteSupport';
 
 interface MessagesHubProps {
   lang: Lang;
@@ -90,22 +94,54 @@ export function MessagesHub({
         {/* Direct Open Chat Notice */}
         <div className="mb-6 p-4 rounded-2xl bg-[#F4EFE6] border border-[#8A7452]/35 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <p className="text-[13px] font-medium text-[#171614] leading-relaxed">
-            {lang === 'zh'
-              ? '免注册直接聊天 · 12 星座独立性格陪你聊附近美食、美容护理与好玩打卡（如需联系客服请添加 ' +
-                chatSupportHandle +
-                '）。'
-              : `No registration required · Chat directly about nearby food, beauty & fun spots with 12 distinct Zodiac personalities.`}
+            {lang === 'zh' ? (
+              <>
+                免注册直接聊天 · 12 星座独立性格陪你聊附近美食、美容护理与好玩打卡（如需获取联系方式请
+                <a
+                  href={buildTelegramUrl(chatSupportHandle)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mx-1 font-semibold text-[#0284C7] underline underline-offset-2 hover:text-[#0369A1]"
+                >
+                  联系交友客服 {chatSupportHandle}
+                </a>
+                ）。
+              </>
+            ) : (
+              <>
+                No registration required · Chat directly about nearby food, beauty & fun spots with 12 distinct Zodiac personalities. Need contact info?{' '}
+                <a
+                  href={buildTelegramUrl(chatSupportHandle)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold text-[#0284C7] underline underline-offset-2"
+                >
+                  Message Concierge {chatSupportHandle}
+                </a>
+                .
+              </>
+            )}
           </p>
-          {lockedProfile && (
-            <button
-              type="button"
-              {...getWabotChatAttrs(lockedProfile, overrides)}
-              onClick={() => onStartChat(lockedProfile)}
-              className="h-9 px-4 rounded-lg bg-[#171614] text-white text-[12.5px] font-semibold hover:bg-[#2E2C28] whitespace-nowrap shrink-0 cursor-pointer"
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={buildTelegramUrl(chatSupportHandle)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="h-9 px-3.5 rounded-lg bg-[#26A5E4] hover:bg-[#1E92CC] text-white text-[12.5px] font-semibold inline-flex items-center justify-center whitespace-nowrap shrink-0"
             >
-              {t('excl.openChat', { name: lockedProfile.firstName })}
-            </button>
-          )}
+              {lang === 'zh' ? '联系客服' : 'Contact Support'}
+            </a>
+            {lockedProfile && (
+              <button
+                type="button"
+                {...getWabotChatAttrs(lockedProfile, overrides)}
+                onClick={() => onStartChat(lockedProfile)}
+                className="h-9 px-4 rounded-lg bg-[#171614] text-white text-[12.5px] font-semibold hover:bg-[#2E2C28] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {t('excl.openChat', { name: lockedProfile.firstName })}
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">

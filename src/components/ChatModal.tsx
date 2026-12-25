@@ -14,6 +14,7 @@ import {
   ImagePlus,
   Keyboard,
   Loader2,
+  Lock,
   MapPin,
   MessageCircle,
   Mic,
@@ -31,6 +32,7 @@ import {
   Utensils,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { pickLang, translate, type Lang } from '../catalog/i18n';
 import {
@@ -153,27 +155,56 @@ interface ChatModalProps {
   onClose: () => void;
 }
 
+const CONTACT_UNLOCK_TURNS = 4;
+const CHAT_LOCK_TURNS = 10;
+const VOICE_WINDOW_SIZE = 5;
+const VOICE_WINDOW_MAX = 2;
+
+function getConversationalBotMessages(msgs: ChatMessage[]): ChatMessage[] {
+  return msgs.filter((m) => m.sender === 'bot' && !m.contactCard);
+}
+
 function countBotVoiceMessages(msgs: ChatMessage[]): number {
-  return msgs.filter((m) => m.sender === 'bot' && Boolean(m.voice)).length;
+  return getConversationalBotMessages(msgs).filter((m) => Boolean(m.voice)).length;
 }
 
 function countBotMessages(msgs: ChatMessage[]): number {
-  return msgs.filter((m) => m.sender === 'bot').length;
+  return getConversationalBotMessages(msgs).length;
+}
+
+function countBotVoicesInCurrentWindow(msgs: ChatMessage[]): number {
+  const conv = getConversationalBotMessages(msgs);
+  const blockStart = Math.floor(conv.length / VOICE_WINDOW_SIZE) * VOICE_WINDOW_SIZE;
+  return conv.slice(blockStart).filter((m) => Boolean(m.voice)).length;
 }
 
 function pickReplyIsVoiceForProfile(
   profile: CompanionProfile,
   overrides: Record<string, CompanionPhotoOverride>,
-  currentBotCount: number,
-  currentBotVoices: number,
-  voiceReplyEnabled: boolean
+  msgs: ChatMessage[],
+  voiceReplyEnabled: boolean,
+  preferVoice = false
 ): boolean {
   const plan = resolveCompanionVoicePlan(profile.id, overrides);
-  if (!voiceReplyEnabled || !plan.voiceEnabled || currentBotVoices >= 1) {
+  if (!voiceReplyEnabled || !plan.voiceEnabled) {
     return false;
   }
-  const nextTurnNumber = currentBotCount + 1;
-  return nextTurnNumber === plan.voiceTriggerTurn;
+  const conv = getConversationalBotMessages(msgs);
+  const posInBlock = conv.length % VOICE_WINDOW_SIZE;
+  const voicesInBlock = countBotVoicesInCurrentWindow(msgs);
+  // Hard cap: max 2 voice messages in every 5-message block
+  if (voicesInBlock >= VOICE_WINDOW_MAX) {
+    return false;
+  }
+  // Guarantee at least 1 voice message in every 5-message block
+  if (voicesInBlock === 0 && posInBlock === VOICE_WINDOW_SIZE - 1) {
+    return true;
+  }
+  if (voicesInBlock === 0) {
+    return Math.random() < (preferVoice ? 0.52 : 0.36);
+  }
+  // Already sent 1 voice in this 5-message block: randomly allow a 2nd voice
+  return Math.random() < (preferVoice ? 0.32 : 0.24);
 }
 
 function getUsCityLocalHour(cityOrState: string): number {
@@ -739,9 +770,28 @@ export function ChatModal({
   const typing = replyActivity !== 'idle';
   const [shareToast, setShareToast] = useState<string | null>(null);
 
-  // Top-bar quick contact form & status state
+  // Top-bar quick contact form & 4-turn unlock / 10-turn lock modal state
   const [applyBarOpen, setApplyBarOpen] = useState(false);
   const [showOptionalSelfSubmit, setShowOptionalSelfSubmit] = useState(false);
+  const [contactPromptModal, setContactPromptModal] = useState<'unlocked_direct' | 'support_apply' | null>(null);
+  const [addedDirectIds, setAddedDirectIds] = useState<Record<string, boolean>>(() => {
+    try {
+      const uid = getOrCreateClientId();
+      const raw = localStorage.getItem(`uc_added_direct_${uid}`);
+      return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [contactedConciergeIds, setContactedConciergeIds] = useState<Record<string, boolean>>(() => {
+    try {
+      const uid = getOrCreateClientId();
+      const raw = localStorage.getItem(`uc_contacted_cs_${uid}`);
+      return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+    } catch {
+      return {};
+    }
+  });
   const [applyingTg, setApplyingTg] = useState(false);
   const [contactInput, setContactInput] = useState('');
   const [whatsappInput, setWhatsappInput] = useState('');
@@ -867,7 +917,7 @@ export function ChatModal({
         ? `（当前位置 ${geo.geoLocation}，将优先分享附近美食、美容与好玩去处）`
         : '';
       const voiceNoteZh = vp.voiceEnabled
-        ? `第 ${vp.voiceTriggerTurn} 句回复将发送 1 句语音，其余文字交流`
+        ? '每 5 句对话随机发送 1–2 句真人语音，其余文字交流'
         : '纯文字陪伴性格';
       const systemGuide =
         lang === 'zh'
@@ -890,6 +940,7 @@ export function ChatModal({
     setReplyActivity('idle');
     setApplyBarOpen(false);
     setShowOptionalSelfSubmit(false);
+    setContactPromptModal(null);
     setContactInput('');
     setWhatsappInput('');
     setSupportMessage('');
@@ -942,11 +993,9 @@ export function ChatModal({
     companionOverrides
   );
   const companionVoicePlan = resolveCompanionVoicePlan(profile?.id || 'p1', companionOverrides);
-  const maxBotVoiceReplies = companionVoicePlan.voiceEnabled ? 1 : 0;
-  const botVoiceCount = countBotVoiceMessages(messages);
-  const voiceQuotaRemaining = Math.max(0, maxBotVoiceReplies - botVoiceCount);
+  const voicesInCurrentWindow = countBotVoicesInCurrentWindow(messages);
   const canUseCompanionVoice =
-    voiceReplyEnabled && companionVoicePlan.voiceEnabled && voiceQuotaRemaining > 0;
+    voiceReplyEnabled && companionVoicePlan.voiceEnabled && voicesInCurrentWindow < VOICE_WINDOW_MAX;
 
   // Automatically catch up if a recent user message went unanswered (e.g. backgrounded iPhone Safari tab, modal close, or server restart)
   useEffect(() => {
@@ -994,10 +1043,74 @@ export function ChatModal({
   const hasCompletedIdentityCheck = Boolean(
     isCertifiedMember || verificationStatus === 'approved'
   );
+  const activeCompanionOv = profile ? companionOverrides[profile.id] : undefined;
+  const activeCompanionHasDirect = Boolean(
+    (activeCompanionOv?.telegramHandle || '').trim() || (activeCompanionOv?.whatsapp || '').trim()
+  );
+  const liveUserTurns = Math.max(
+    userCount,
+    messages.filter((m) => m.sender === 'user').length
+  );
+  const hasAddedCompanionDirect = Boolean(
+    profile && activeCompanionHasDirect && addedDirectIds[profile.id]
+  );
+  const hasContactedConcierge = Boolean(profile && contactedConciergeIds[profile.id]);
+  const hasSatisfiedTenTurnGate = Boolean(
+    hasSubmittedContact ||
+      hasCompletedIdentityCheck ||
+      hasAddedCompanionDirect ||
+      hasContactedConcierge
+  );
+  const isTenTurnLocked = Boolean(
+    profile && liveUserTurns >= CHAT_LOCK_TURNS && !hasSatisfiedTenTurnGate
+  );
+
+  const markCompanionContactAdded = (pid: string) => {
+    setAddedDirectIds((prev) => {
+      if (prev[pid]) return prev;
+      const next = { ...prev, [pid]: true };
+      try {
+        localStorage.setItem(`uc_added_direct_${getOrCreateClientId()}`, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+    onUnlockExclusiveTelegram(pid);
+  };
+
+  const markConciergeContacted = (pid: string) => {
+    setContactedConciergeIds((prev) => {
+      if (prev[pid]) return prev;
+      const next = { ...prev, [pid]: true };
+      try {
+        localStorage.setItem(`uc_contacted_cs_${getOrCreateClientId()}`, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+    onUnlockExclusiveTelegram(pid);
+  };
+
+  const openTenTurnLockModal = () => {
+    setContactPromptModal(activeCompanionHasDirect ? 'unlocked_direct' : 'support_apply');
+    setApplyBarOpen(false);
+    setTgErr('');
+  };
+
+  useEffect(() => {
+    if (isTenTurnLocked && !typing) {
+      setContactPromptModal((prev) =>
+        prev ?? (activeCompanionHasDirect ? 'unlocked_direct' : 'support_apply')
+      );
+    }
+  }, [isTenTurnLocked, typing, activeCompanionHasDirect]);
 
   useEffect(() => {
     setApplyBarOpen(false);
     setShowOptionalSelfSubmit(false);
+    setContactPromptModal(null);
     setTgErr('');
   }, [profile?.id]);
 
@@ -1383,12 +1496,87 @@ export function ChatModal({
   };
 
   const openInlineSupportSubmitBar = () => {
-    setApplyBarOpen(true);
+    setContactPromptModal('support_apply');
+    setApplyBarOpen(false);
     setShowOptionalSelfSubmit(true);
-    window.setTimeout(() => {
-      applyBarRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      contactInputRef.current?.focus();
-    }, 90);
+    setTgErr('');
+  };
+
+  const handleSubmitOwnContactForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const rawTg = contactInput.trim();
+    const normalized = rawTg ? normalizeTelegramHandle(rawTg) : '';
+    const cleanWhatsapp = normalizeWhatsappContact(whatsappInput);
+    if (!rawTg && !cleanWhatsapp) {
+      setTgErr(
+        lang === 'zh'
+          ? '请至少填写一个联系方式（Telegram 飞机号 或 WhatsApp 账号）。'
+          : 'Enter at least one contact (Telegram handle or WhatsApp).'
+      );
+      return;
+    }
+    if (rawTg && !isValidLoggableTelegramHandle(normalized)) {
+      setTgErr(
+        lang === 'zh'
+          ? 'Telegram 飞机号格式不正确（5-32位字母开头的 @用户名 或带区号 +手机号）'
+          : 'Enter a valid Telegram @username (5–32 chars) or +phone.'
+      );
+      return;
+    }
+    if (!rawTg && cleanWhatsapp.length < 5) {
+      setTgErr(
+        lang === 'zh'
+          ? '请输入有效的 WhatsApp 账号（至少 5 位）。'
+          : 'Enter a valid WhatsApp contact (at least 5 chars).'
+      );
+      return;
+    }
+    if (applyingTg) return;
+    const cleanMsg = supportMessage.trim();
+    setTgErr('');
+    setApplyingTg(true);
+    try {
+      if (onUnlockChatContact) {
+        const res = await onUnlockChatContact({
+          profile,
+          telegramHandle: normalized || undefined,
+          whatsapp: cleanWhatsapp || undefined,
+          supportMessage: cleanMsg || undefined,
+          hasMessagedSupport: messagedSupport,
+        });
+        if (res.ok) {
+          onUnlockExclusiveTelegram(profile.id);
+          setShareToast(
+            lang === 'zh'
+              ? `已提交并同步后台！${res.telegramHandle ? `飞机号 ${res.telegramHandle}` : ''}${res.telegramHandle && res.whatsapp ? ' · ' : ''}${res.whatsapp ? `WhatsApp ${res.whatsapp}` : ''}`
+              : `Contact saved & synced! Reach concierge ${chatSupportTg} anytime.`
+          );
+          window.setTimeout(() => setShareToast(null), 5000);
+          setApplyBarOpen(false);
+          setContactPromptModal(null);
+          setShowOptionalSelfSubmit(false);
+        } else {
+          setTgErr(res.error || (lang === 'zh' ? '提交失败，请重试。' : 'Submission failed.'));
+        }
+      } else if (normalized && onSubmitTelegramApplication) {
+        const res = await onSubmitTelegramApplication(normalized, profile, {
+          supportMessage: cleanMsg || undefined,
+          hasMessagedSupport: messagedSupport,
+          whatsapp: cleanWhatsapp || undefined,
+          source: 'chat',
+        });
+        if (res.ok) {
+          onUnlockExclusiveTelegram(profile.id);
+          setApplyBarOpen(false);
+          setContactPromptModal(null);
+          setShowOptionalSelfSubmit(false);
+        } else {
+          setTgErr(res.error || 'Failed');
+        }
+      }
+    } finally {
+      setApplyingTg(false);
+    }
   };
 
   const buildSmartContactCardMessages = (
@@ -1404,7 +1592,28 @@ export function ChatModal({
       /(飞机|tg|telegram|whatsapp|\bws\b|联系方式|加好友|怎么联系|加你|contact|add you|私聊|微信|wechat)/i.test(
         userPromptText || ''
       );
+    const userTurns = baseMsgs.filter((m) => m.sender === 'user').length;
     const lastThree = baseMsgs.slice(-3);
+
+    // Require 4 user messages before auto-unlocking companion contact or opening concierge/self-submit popup
+    if (userTurns < CONTACT_UNLOCK_TURNS) {
+      const remaining = CONTACT_UNLOCK_TURNS - userTurns;
+      const recentlyHinted = lastThree.some((m) => m.id.startsWith('sys-unlock-progress-'));
+      if (askedContact && !recentlyHinted) {
+        return [
+          {
+            id: `sys-unlock-progress-${profile.id}-${Date.now()}`,
+            sender: 'system',
+            text:
+              lang === 'zh'
+                ? `本平台为了保障真人认证社交，与 ${profile.firstName} 聊满 4 句将自动解锁联系方式（当前 ${userTurns}/4 句，再聊 ${remaining} 句即可解锁）。`
+                : `To protect verified real-person social interaction, contact access unlocks automatically after 4 messages (${userTurns}/4 sent, ${remaining} more to unlock).`,
+            ts: Date.now() + 2,
+          },
+        ];
+      }
+      return [];
+    }
 
     if (hasCompanionDirect) {
       const alreadyExact = baseMsgs.some(
@@ -1424,18 +1633,19 @@ export function ChatModal({
       onUnlockExclusiveTelegram(profile.id);
       setShareToast(
         lang === 'zh'
-          ? `系统已解锁并分享 ${profile.firstName} 的联系方式，可直接添加！`
-          : `Unlocked! ${profile.firstName}'s direct contact is shared below.`
+          ? `已聊满 4 句！系统自动解锁并分享 ${profile.firstName} 的联系方式`
+          : `4 messages reached! ${profile.firstName}'s direct contact is now unlocked.`
       );
-      window.setTimeout(() => setShareToast(null), 5000);
+      window.setTimeout(() => setShareToast(null), 5500);
+      setContactPromptModal('unlocked_direct');
 
       const unlockSysMsg: ChatMessage = {
         id: `sys-unlock-contact-${profile.id}-${now}`,
         sender: 'system',
         text:
           lang === 'zh'
-            ? `系统提示：已为您解锁并分享 ${profile.firstName} 的专属联系方式（${summaryParts.join(' · ')}），点击下方名片即可复制或一键添加好友。`
-            : `System Notice: ${profile.firstName}'s direct contact (${summaryParts.join(' · ')}) is now unlocked and shared below — tap to copy or add directly.`,
+            ? `系统提示：您已与 ${profile.firstName} 畅聊满 4 句，已自动解锁并为您分享她的专属联系方式（${summaryParts.join(' · ')}）。本平台为了保障真人认证社交，点击下方名片即可复制或直接添加。`
+            : `System Notice: 4 messages reached with ${profile.firstName} — her verified direct contact (${summaryParts.join(' · ')}) is now unlocked and shared below.`,
         ts: now + 2,
       };
       const directCardMsg: ChatMessage = {
@@ -1443,8 +1653,8 @@ export function ChatModal({
         sender: 'bot',
         text:
           lang === 'zh'
-            ? `系统已为你解锁我的专属联系方式，可以直接加我聊：${summaryParts.join(' · ')}`
-            : `My direct contact is unlocked for you — feel free to add me anytime: ${summaryParts.join(' · ')}`,
+            ? `已聊满 4 句，系统已为你自动解锁我的专属联系方式，可以直接加我聊：${summaryParts.join(' · ')}`
+            : `We've chatted 4 turns and my direct contact is now unlocked for you: ${summaryParts.join(' · ')}`,
         ts: now + 4,
         contactCard: {
           kind: 'companion_direct',
@@ -1461,14 +1671,19 @@ export function ChatModal({
     const recentlySentSupport = lastThree.some((m) => m.contactCard?.kind === 'support_apply');
     if (alreadySupport && !(askedContact && !recentlySentSupport)) return [];
 
+    // Pop up the verified-social concierge & self-contact submission window automatically at turn 4
+    if (!hasSubmittedContact || askedContact) {
+      setContactPromptModal('support_apply');
+    }
+
     return [
       {
         id: `b-card-sup-${profile.id}-${Date.now()}`,
         sender: 'bot',
         text:
           lang === 'zh'
-            ? `我目前尚未公开个人飞机 / WhatsApp 账号，请点击下方按钮提交您的 Telegram 飞机号或 WhatsApp，提交后后台与我会同步收到并联系您；也可以直接找客服 ${liveSupport.telegramHandle}${liveSupport.whatsapp ? `（WhatsApp ${liveSupport.whatsapp}）` : ''} 申请对接。`
-            : `I haven't published my personal Telegram/WhatsApp yet — tap below to submit your own Telegram or WhatsApp so we can connect, or reach Concierge ${liveSupport.telegramHandle}${liveSupport.whatsapp ? ` (WA: ${liveSupport.whatsapp})` : ''}.`,
+            ? `本平台为了保障真人认证社交，${profile.firstName} 暂未公开直连飞机 / WhatsApp。请联系交友客服 ${liveSupport.telegramHandle}${liveSupport.whatsapp ? `（WhatsApp ${liveSupport.whatsapp}）` : ''} 获取联系方式，或在下方填写提交您自己的联系方式。`
+            : `To protect verified real-person social interaction, ${profile.firstName} has not published a direct handle yet. Contact our Matchmaking Concierge ${liveSupport.telegramHandle}${liveSupport.whatsapp ? ` (WA: ${liveSupport.whatsapp})` : ''} to get her contact info, or submit your own Telegram/WhatsApp below.`,
         ts: Date.now() + 3,
         contactCard: {
           kind: 'support_apply',
@@ -1521,16 +1736,17 @@ export function ChatModal({
       voiceReplyEnabled &&
       companionVoicePlan.voiceEnabled &&
       !isVoicePausedForProfile(profile.id);
+    const voicesInWindow = countBotVoicesInCurrentWindow(baseMessages);
     const shouldSpeakVoice = opts?.forceVoice
-      ? voiceAvailable && currentBotVoices < maxBotVoiceReplies
+      ? voiceAvailable && voicesInWindow < VOICE_WINDOW_MAX
       : pickReplyIsVoiceForProfile(
           profile,
           companionOverrides,
-          currentBotCount,
-          currentBotVoices,
-          voiceAvailable
+          baseMessages,
+          voiceAvailable,
+          Boolean(opts?.audioBase64 || opts?.userVoiceMsgId)
         );
-    const isFinalVoice = shouldSpeakVoice && maxBotVoiceReplies > 0 && currentBotVoices === maxBotVoiceReplies - 1;
+    const isFinalVoice = false;
     const shouldInviteContact = !telegramAccount && currentBotCount === 5;
 
     const latestUserPrompt =
@@ -1739,6 +1955,10 @@ export function ChatModal({
     audioMimeType?: string
   ) => {
     if (typing) return;
+    if (isTenTurnLocked) {
+      openTenTurnLockModal();
+      return;
+    }
     const clampedSec = Math.max(1, Math.min(60, Math.round(durationSec)));
     const userMsgId = `u-voice-${Date.now()}`;
     const userVoice: VoiceMessageData = {
@@ -1780,10 +2000,14 @@ export function ChatModal({
   };
 
   const handleTriggerCompanionVoice = () => {
+    if (isTenTurnLocked) {
+      openTenTurnLockModal();
+      return;
+    }
     if (
       typing ||
       !companionVoicePlan.voiceEnabled ||
-      botVoiceCount >= maxBotVoiceReplies
+      voicesInCurrentWindow >= VOICE_WINDOW_MAX
     ) {
       return;
     }
@@ -1792,6 +2016,10 @@ export function ChatModal({
 
   const startVoiceRecording = async () => {
     if (typing || isRecording) return;
+    if (isTenTurnLocked) {
+      openTenTurnLockModal();
+      return;
+    }
     stopVoicePlayback();
     setIsRecording(true);
     setRecordingSec(1);
@@ -1894,6 +2122,10 @@ export function ChatModal({
   const sendText = async (rawText: string) => {
     const cleaned = rawText.trim();
     if (!cleaned || typing) return;
+    if (isTenTurnLocked) {
+      openTenTurnLockModal();
+      return;
+    }
 
     const sessionId = ++replySessionRef.current;
     const userMsg: ChatMessage = {
@@ -1904,17 +2136,15 @@ export function ChatModal({
     };
     const nextMessages = [...messages, userMsg];
     const nextCount = userCount + 1;
-    const currentBotVoices = countBotVoiceMessages(nextMessages);
     const currentBotCount = countBotMessages(nextMessages);
     const shouldReplyWithVoice = pickReplyIsVoiceForProfile(
       profile,
       companionOverrides,
-      currentBotCount,
-      currentBotVoices,
-      voiceReplyEnabled && !isVoicePausedForProfile(profile.id)
+      nextMessages,
+      voiceReplyEnabled && !isVoicePausedForProfile(profile.id),
+      false
     );
-    const isFinalVoice =
-      shouldReplyWithVoice && maxBotVoiceReplies > 0 && currentBotVoices === maxBotVoiceReplies - 1;
+    const isFinalVoice = false;
     const shouldInviteContact = !telegramAccount && currentBotCount === 5;
 
     catchUpAttemptedRef.current[profile.id] = userMsg.id;
@@ -2095,6 +2325,10 @@ export function ChatModal({
   // Send in-chat interactive invite card for KTV Singing, Cinema Movie, or Profile/Room Share
   const sendActivityInvite = async (kind: 'ktv' | 'cinema' | 'share') => {
     if (typing) return;
+    if (isTenTurnLocked) {
+      openTenTurnLockModal();
+      return;
+    }
 
     const shareUrl =
       typeof window !== 'undefined'
@@ -2163,12 +2397,13 @@ export function ChatModal({
     });
 
     const sessionId = ++replySessionRef.current;
-    const currentBotVoices = countBotVoiceMessages(nextMessages);
-    const shouldReplyWithVoice =
-      voiceReplyEnabled &&
-      companionVoicePlan.voiceEnabled &&
-      !isVoicePausedForProfile(profile.id) &&
-      currentBotVoices < maxBotVoiceReplies;
+    const shouldReplyWithVoice = pickReplyIsVoiceForProfile(
+      profile,
+      companionOverrides,
+      nextMessages,
+      voiceReplyEnabled && !isVoicePausedForProfile(profile.id),
+      false
+    );
 
     const replyText =
       kind === 'ktv'
@@ -2233,6 +2468,10 @@ export function ChatModal({
 
   const sendOrderShare = async (card: SharedOrderCardData) => {
     if (typing) return;
+    if (isTenTurnLocked) {
+      openTenTurnLockModal();
+      return;
+    }
 
     const cardWithStatus: SharedOrderCardData = {
       ...card,
@@ -2299,6 +2538,10 @@ export function ChatModal({
   };
 
   const openSharePicker = (cat: ShareOrderCategory) => {
+    if (isTenTurnLocked) {
+      openTenTurnLockModal();
+      return;
+    }
     setShareCategory(cat);
     setShareSheetOpen(true);
   };
@@ -2490,33 +2733,108 @@ export function ChatModal({
                 const hasDirect = Boolean(
                   (liveOv?.telegramHandle || '').trim() || (liveOv?.whatsapp || '').trim()
                 );
+                const liveTurns = Math.max(
+                  userCount,
+                  messages.filter((m) => m.sender === 'user').length
+                );
+                const reachedUnlockTurns = liveTurns >= CONTACT_UNLOCK_TURNS;
+                const remainingTurns = Math.max(0, CONTACT_UNLOCK_TURNS - liveTurns);
+
                 return (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setApplyBarOpen((prev) => {
-                        const next = !prev;
-                        if (next) setShowOptionalSelfSubmit(!hasDirect);
-                        return next;
-                      });
-                    }}
-                    className={`h-7 px-2.5 rounded-md border text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      hasDirect
-                        ? 'bg-[#059669] hover:bg-[#047857] border-[#059669] text-white'
-                        : 'bg-[#E7F8F0] hover:bg-[#D5F3E5] border-[#B7E6D0] text-[#075E54]'
-                    }`}
-                  >
-                    {hasDirect ? <Unlock className="w-3.5 h-3.5" /> : <TelegramLogo size="xs" />}
-                    <span>
-                      {hasDirect
-                        ? lang === 'zh'
-                          ? '已解锁 · 加飞机 / WS'
-                          : 'Unlocked · Add TG/WS'
-                        : lang === 'zh'
-                          ? '提交飞机 / WhatsApp'
-                          : 'Submit TG / WS'}
-                    </span>
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {isTenTurnLocked || (!hasDirect && reachedUnlockTurns) ? (
+                      <>
+                        <a
+                          href={buildTelegramUrl(chatSupportTg)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => {
+                            markConciergeContacted(profile.id);
+                            setShareToast(
+                              lang === 'zh'
+                                ? `已跳转飞机联系交友客服 ${chatSupportTg}，聊天权限已解锁！`
+                                : `Opening Telegram concierge ${chatSupportTg} — chat unlocked!`
+                            );
+                            window.setTimeout(() => setShareToast(null), 4000);
+                          }}
+                          className={`h-7 px-2.5 rounded-md border text-[11.5px] font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 ${
+                            isTenTurnLocked
+                              ? 'bg-[#26A5E4] hover:bg-[#1E92CC] border-[#26A5E4] text-white'
+                              : 'bg-[#171614] hover:bg-[#2B2925] border-[#171614] text-white'
+                          }`}
+                        >
+                          <TelegramLogo size="xs" />
+                          <span>
+                            {lang === 'zh' ? '联系客服' : 'Telegram Support'}
+                          </span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            isTenTurnLocked
+                              ? openTenTurnLockModal()
+                              : setContactPromptModal('support_apply')
+                          }
+                          className={`h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            isTenTurnLocked
+                              ? 'bg-[#FFFBEB] hover:bg-[#FEF3C7] border-[#F59E0B] text-[#92400E]'
+                              : 'bg-[#E7F8F0] hover:bg-[#D5F3E5] border-[#B7E6D0] text-[#075E54]'
+                          }`}
+                        >
+                          <span>
+                            {hasDirect && isTenTurnLocked
+                              ? lang === 'zh'
+                                ? '看联系方式'
+                                : 'View Contact'
+                              : lang === 'zh'
+                                ? '填我的号'
+                                : 'My Contact'}
+                          </span>
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (hasDirect) {
+                            if (reachedUnlockTurns) {
+                              setContactPromptModal('unlocked_direct');
+                            } else {
+                              setShareToast(
+                                lang === 'zh'
+                                  ? `再聊 ${remainingTurns} 句将自动解锁 ${profile.firstName} 的联系方式（本平台为了保障真人认证社交）`
+                                  : `Chat ${remainingTurns} more message${remainingTurns > 1 ? 's' : ''} to automatically unlock ${profile.firstName}'s contact.`
+                              );
+                              window.setTimeout(() => setShareToast(null), 4000);
+                            }
+                          } else {
+                            setContactPromptModal('support_apply');
+                          }
+                        }}
+                        className={`h-7 px-2.5 rounded-md border text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          hasDirect && reachedUnlockTurns
+                            ? 'bg-[#059669] hover:bg-[#047857] border-[#059669] text-white'
+                            : 'bg-[#E7F8F0] hover:bg-[#D5F3E5] border-[#B7E6D0] text-[#075E54]'
+                        }`}
+                      >
+                        {hasDirect && reachedUnlockTurns ? (
+                          <Unlock className="w-3.5 h-3.5" />
+                        ) : (
+                          <Lock className="w-3 h-3" />
+                        )}
+                        <span>
+                          {hasDirect && reachedUnlockTurns
+                            ? lang === 'zh'
+                              ? '已解锁 · 加飞机 / WS'
+                              : 'Unlocked · Add TG/WS'
+                            : lang === 'zh'
+                              ? `聊满4句解锁 (${liveTurns}/4)`
+                              : `Unlock (${liveTurns}/4)`}
+                        </span>
+                      </button>
+                    )}
+                  </div>
                 );
               })()}
             </div>
@@ -2580,7 +2898,10 @@ export function ChatModal({
                             <div className="flex items-center gap-1.5 shrink-0">
                               <button
                                 type="button"
-                                onClick={() => void handleCopyContactValue(`bar-tg-${profile.id}`, directTg)}
+                                onClick={() => {
+                                  markCompanionContactAdded(profile.id);
+                                  void handleCopyContactValue(`bar-tg-${profile.id}`, directTg);
+                                }}
                                 className="h-7.5 px-2.5 rounded-lg border border-[#D1FAE5] bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[11px] font-semibold text-[#065F46] inline-flex items-center gap-1 cursor-pointer"
                               >
                                 {copiedContactKey === `bar-tg-${profile.id}` ? (
@@ -2602,6 +2923,7 @@ export function ChatModal({
                                 href={buildTelegramUrl(directTg)}
                                 target="_blank"
                                 rel="noopener noreferrer"
+                                onClick={() => markCompanionContactAdded(profile.id)}
                                 className="h-7.5 px-2.5 rounded-lg bg-[#26A5E4] hover:bg-[#1E92CC] text-white text-[11px] font-semibold inline-flex items-center gap-1"
                               >
                                 <span>{lang === 'zh' ? '添加飞机' : 'Add TG'}</span>
@@ -2623,7 +2945,10 @@ export function ChatModal({
                             <div className="flex items-center gap-1.5 shrink-0">
                               <button
                                 type="button"
-                                onClick={() => void handleCopyContactValue(`bar-wa-${profile.id}`, directWa)}
+                                onClick={() => {
+                                  markCompanionContactAdded(profile.id);
+                                  void handleCopyContactValue(`bar-wa-${profile.id}`, directWa);
+                                }}
                                 className="h-7.5 px-2.5 rounded-lg border border-[#D1FAE5] bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[11px] font-semibold text-[#065F46] inline-flex items-center gap-1 cursor-pointer"
                               >
                                 {copiedContactKey === `bar-wa-${profile.id}` ? (
@@ -2646,6 +2971,7 @@ export function ChatModal({
                                   href={directWaUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
+                                  onClick={() => markCompanionContactAdded(profile.id)}
                                   className="h-7.5 px-2.5 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[11px] font-semibold inline-flex items-center gap-1"
                                 >
                                   <span>{lang === 'zh' ? '添加 WS' : 'Add WS'}</span>
@@ -2661,80 +2987,7 @@ export function ChatModal({
 
                   {(!hasDirect || showOptionalSelfSubmit) && (
                     <form
-                      onSubmit={async (e) => {
-                        e.preventDefault();
-                        const rawTg = contactInput.trim();
-                        const normalized = rawTg ? normalizeTelegramHandle(rawTg) : '';
-                        const cleanWhatsapp = normalizeWhatsappContact(whatsappInput);
-                        if (!rawTg && !cleanWhatsapp) {
-                          setTgErr(
-                            lang === 'zh'
-                              ? '请至少填写一个联系方式（Telegram 飞机号 或 WhatsApp 账号）。'
-                              : 'Enter at least one contact (Telegram handle or WhatsApp).'
-                          );
-                          return;
-                        }
-                        if (rawTg && !isValidLoggableTelegramHandle(normalized)) {
-                          setTgErr(
-                            lang === 'zh'
-                              ? 'Telegram 飞机号格式不正确（5-32位字母开头的 @用户名 或带区号 +手机号）'
-                              : 'Enter a valid Telegram @username (5–32 chars) or +phone.'
-                          );
-                          return;
-                        }
-                        if (!rawTg && cleanWhatsapp.length < 5) {
-                          setTgErr(
-                            lang === 'zh'
-                              ? '请输入有效的 WhatsApp 账号（至少 5 位）。'
-                              : 'Enter a valid WhatsApp contact (at least 5 chars).'
-                          );
-                          return;
-                        }
-                        if (applyingTg) return;
-                        const cleanMsg = supportMessage.trim();
-                        setTgErr('');
-                        setApplyingTg(true);
-                        try {
-                          if (onUnlockChatContact) {
-                            const res = await onUnlockChatContact({
-                              profile,
-                              telegramHandle: normalized || undefined,
-                              whatsapp: cleanWhatsapp || undefined,
-                              supportMessage: cleanMsg || undefined,
-                              hasMessagedSupport: messagedSupport,
-                            });
-                            if (res.ok) {
-                              onUnlockExclusiveTelegram(profile.id);
-                              setShareToast(
-                                lang === 'zh'
-                                  ? `已提交并同步后台！${res.telegramHandle ? `飞机号 ${res.telegramHandle}` : ''}${res.telegramHandle && res.whatsapp ? ' · ' : ''}${res.whatsapp ? `WhatsApp ${res.whatsapp}` : ''}`
-                                  : `Contact saved & synced! Reach concierge ${chatSupportTg} anytime.`
-                              );
-                              window.setTimeout(() => setShareToast(null), 4500);
-                              setApplyBarOpen(false);
-                              setShowOptionalSelfSubmit(false);
-                            } else {
-                              setTgErr(res.error || (lang === 'zh' ? '提交失败，请重试。' : 'Submission failed.'));
-                            }
-                          } else if (normalized && onSubmitTelegramApplication) {
-                            const res = await onSubmitTelegramApplication(normalized, profile, {
-                              supportMessage: cleanMsg || undefined,
-                              hasMessagedSupport: messagedSupport,
-                              whatsapp: cleanWhatsapp || undefined,
-                              source: 'chat',
-                            });
-                            if (res.ok) {
-                              onUnlockExclusiveTelegram(profile.id);
-                              setApplyBarOpen(false);
-                              setShowOptionalSelfSubmit(false);
-                            } else {
-                              setTgErr(res.error || 'Failed');
-                            }
-                          }
-                        } finally {
-                          setApplyingTg(false);
-                        }
-                      }}
+                      onSubmit={handleSubmitOwnContactForm}
                       className={`space-y-2 ${hasDirect ? 'pt-2 border-t border-[#A7F3D0]/80' : ''}`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] font-semibold text-[#065F46]">
@@ -2755,11 +3008,12 @@ export function ChatModal({
                             href={buildTelegramUrl(chatSupportTg)}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#047857] hover:underline"
+                            onClick={() => markConciergeContacted(profile.id)}
+                            className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#0284C7] hover:underline"
                           >
                             <span>
                               {lang === 'zh'
-                                ? `找客服 ${chatSupportTg} 申请`
+                                ? `联系客服 ${chatSupportTg}`
                                 : `Support ${chatSupportTg}`}
                             </span>
                             <ExternalLink className="w-3 h-3" />
@@ -2769,6 +3023,7 @@ export function ChatModal({
                               href={buildWhatsappUrl(supportConfig.whatsapp) || undefined}
                               target={buildWhatsappUrl(supportConfig.whatsapp) ? '_blank' : undefined}
                               rel={buildWhatsappUrl(supportConfig.whatsapp) ? 'noopener noreferrer' : undefined}
+                              onClick={() => markConciergeContacted(profile.id)}
                               className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#047857] hover:underline"
                             >
                               <MessageCircle className="w-3 h-3" />
@@ -2841,8 +3096,8 @@ export function ChatModal({
                         />
                         <span>
                           {lang === 'zh'
-                            ? `我已联系客服 ${chatSupportTg} 获取联系方式（选填）`
-                            : `I have contacted ${chatSupportTg} for details (optional)`}
+                            ? `我已联系交友客服 ${chatSupportTg} 获取联系方式（选填）`
+                            : `I have contacted concierge ${chatSupportTg} for contact info (optional)`}
                         </span>
                       </label>
                       {tgErr && <p className="text-[11.5px] font-medium text-[#B3402F]">{tgErr}</p>}
@@ -3117,7 +3372,10 @@ export function ChatModal({
                             <div className="flex items-center gap-1.5 shrink-0">
                               <button
                                 type="button"
-                                onClick={() => void handleCopyContactValue(tgCopyKey, tgHandle)}
+                                onClick={() => {
+                                  markCompanionContactAdded(profile.id);
+                                  void handleCopyContactValue(tgCopyKey, tgHandle);
+                                }}
                                 className="h-7.5 px-2.5 rounded-lg border border-[#D1FAE5] bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[11px] font-semibold text-[#065F46] inline-flex items-center gap-1 cursor-pointer"
                               >
                                 {copiedContactKey === tgCopyKey ? (
@@ -3139,6 +3397,7 @@ export function ChatModal({
                                 href={buildTelegramUrl(tgHandle)}
                                 target="_blank"
                                 rel="noopener noreferrer"
+                                onClick={() => markCompanionContactAdded(profile.id)}
                                 className="h-7.5 px-2.5 rounded-lg bg-[#26A5E4] hover:bg-[#1E92CC] text-white text-[11px] font-semibold inline-flex items-center gap-1"
                               >
                                 <span>{lang === 'zh' ? '添加' : 'Open'}</span>
@@ -3160,7 +3419,10 @@ export function ChatModal({
                             <div className="flex items-center gap-1.5 shrink-0">
                               <button
                                 type="button"
-                                onClick={() => void handleCopyContactValue(waCopyKey, waHandle)}
+                                onClick={() => {
+                                  markCompanionContactAdded(profile.id);
+                                  void handleCopyContactValue(waCopyKey, waHandle);
+                                }}
                                 className="h-7.5 px-2.5 rounded-lg border border-[#D1FAE5] bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[11px] font-semibold text-[#065F46] inline-flex items-center gap-1 cursor-pointer"
                               >
                                 {copiedContactKey === waCopyKey ? (
@@ -3183,6 +3445,7 @@ export function ChatModal({
                                   href={waUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
+                                  onClick={() => markCompanionContactAdded(profile.id)}
                                   className="h-7.5 px-2.5 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[11px] font-semibold inline-flex items-center gap-1"
                                 >
                                   <span>{lang === 'zh' ? '添加' : 'Open'}</span>
@@ -3210,8 +3473,8 @@ export function ChatModal({
                         <ShieldCheck className="w-4 h-4 text-[#C5AE87] shrink-0" />
                         <span className="text-[12.5px] font-semibold truncate">
                           {lang === 'zh'
-                            ? `${cc.profileName} · 提交您的飞机 / WhatsApp`
-                            : `${cc.profileName} · Submit Your TG / WhatsApp`}
+                            ? `${cc.profileName} · 联系交友客服获取联系方式`
+                            : `${cc.profileName} · Get Contact via Concierge`}
                         </span>
                       </div>
                       <span className="text-[10.5px] font-mono-tabular text-white/65 shrink-0">
@@ -3220,45 +3483,47 @@ export function ChatModal({
                     </div>
                     <div className="p-3.5 space-y-2.5 bg-[#FAF8F4]">
                       <p className="text-[12px] text-[#3B4A54] leading-relaxed">{m.text}</p>
-                      <button
-                        type="button"
-                        onClick={openInlineSupportSubmitBar}
-                        className="w-full h-9.5 px-3 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors shadow-xs cursor-pointer"
-                      >
-                        <Send className="w-3.5 h-3.5" />
-                        <span>
-                          {lang === 'zh'
-                            ? '立即提交我的飞机号 / WhatsApp'
-                            : 'Submit My Telegram / WhatsApp'}
-                        </span>
-                      </button>
                       <div className="flex flex-wrap gap-2">
                         <a
                           href={buildTelegramUrl(liveSupportTg)}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="flex-1 min-w-[140px] h-8 px-3 rounded-lg bg-[#26A5E4] hover:bg-[#1E92CC] text-white text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                          onClick={() => markConciergeContacted(profile.id)}
+                          className="flex-1 min-w-[160px] h-9.5 px-3 rounded-lg bg-[#26A5E4] hover:bg-[#1E92CC] text-white text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shadow-xs"
                         >
                           <TelegramLogo size="xs" />
                           <span>
                             {lang === 'zh'
-                              ? `联系客服申请 (${liveSupportTg})`
-                              : `Ask ${liveSupportTg}`}
+                              ? `联系交友客服获取联系方式 (${liveSupportTg})`
+                              : `Get Contact via ${liveSupportTg}`}
                           </span>
-                          <ExternalLink className="w-3 h-3" />
+                          <ExternalLink className="w-3.5 h-3.5" />
                         </a>
                         {liveSupportWa && (
                           <a
                             href={liveSupportWaUrl || undefined}
                             target={liveSupportWaUrl ? '_blank' : undefined}
                             rel={liveSupportWaUrl ? 'noopener noreferrer' : undefined}
-                            className="h-8 px-3 rounded-lg border border-[#A7F3D0] bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#065F46] text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap"
+                            onClick={() => markConciergeContacted(profile.id)}
+                            className="h-9.5 px-3 rounded-lg border border-[#A7F3D0] bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#065F46] text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap"
                           >
                             <MessageCircle className="w-3.5 h-3.5" />
                             <span>WS {liveSupportWa}</span>
                           </a>
                         )}
                       </div>
+                      <button
+                        type="button"
+                        onClick={openInlineSupportSubmitBar}
+                        className="w-full h-8.5 px-3 rounded-lg border border-[#059669]/35 bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#065F46] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>
+                          {lang === 'zh'
+                            ? '或填写提交我的飞机号 / WhatsApp'
+                            : 'Or Submit My Telegram / WhatsApp'}
+                        </span>
+                      </button>
                       {activeTgLinks.length > 1 && (
                         <div className="flex flex-wrap gap-1.5">
                           {activeTgLinks.map((lnk) => (
@@ -3267,6 +3532,7 @@ export function ChatModal({
                               href={buildTelegramUrl(lnk.telegramHandle)}
                               target="_blank"
                               rel="noopener noreferrer"
+                              onClick={() => markConciergeContacted(profile.id)}
                               className="h-7 px-2 rounded-md border border-[#D7D1C6] bg-white hover:border-[#171614] text-[10.5px] font-medium text-[#171614] inline-flex items-center gap-1"
                             >
                               <span>{lnk.label}</span>
@@ -3516,7 +3782,7 @@ export function ChatModal({
               </button>
               <button
                 type="button"
-                disabled={typing || !companionVoicePlan.voiceEnabled || botVoiceCount >= maxBotVoiceReplies}
+                disabled={typing || isTenTurnLocked || !companionVoicePlan.voiceEnabled || voicesInCurrentWindow >= VOICE_WINDOW_MAX}
                 onClick={handleTriggerCompanionVoice}
                 className="h-8 px-2.5 rounded-lg bg-[#EDF9F3] border border-[#BDE5D2] hover:border-[#00A884] hover:bg-[#E1F6EC] text-[12px] font-medium text-[#075E54] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-55 cursor-pointer"
               >
@@ -3526,13 +3792,9 @@ export function ChatModal({
                     ? lang === 'zh'
                       ? '纯文字性格'
                       : 'Text Persona'
-                    : botVoiceCount >= maxBotVoiceReplies
-                      ? lang === 'zh'
-                        ? '已发 1 句语音'
-                        : 'Voice Sent (1/1)'
-                      : lang === 'zh'
-                        ? `第${companionVoicePlan.voiceTriggerTurn}句可听 1 句语音`
-                        : `1 Voice Note (Turn ${companionVoicePlan.voiceTriggerTurn})`}
+                    : lang === 'zh'
+                      ? `每5句随机1-2句语音 (${voicesInCurrentWindow}/2)`
+                      : `1–2 Voices / 5 Msgs (${voicesInCurrentWindow}/2)`}
                 </span>
               </button>
             </div>
@@ -3605,9 +3867,13 @@ export function ChatModal({
                       <button
                         key={item.id}
                         type="button"
-                        disabled={typing}
+                        disabled={typing || isTenTurnLocked}
                         title={item.text}
                         onClick={() => {
+                          if (isTenTurnLocked) {
+                            openTenTurnLockModal();
+                            return;
+                          }
                           if (composerMode !== 'text') setComposerMode('text');
                           void sendText(item.text);
                         }}
@@ -3622,65 +3888,115 @@ export function ChatModal({
             </div>
           )}
 
-          {/* Clean Composer Bar */}
+          {/* Clean Composer Bar (Locked after 10 messages until user adds contact / companion / concierge) */}
           <div className="px-3 sm:px-5 py-2.5 border-t border-[#DDE3E7] bg-[#F0F2F5] shrink-0">
             <div className="max-w-[840px] mx-auto">
-              <div className="flex items-center gap-2">
-                {/* Circular Voice / Keyboard Mode Toggle */}
-                <button
-                  type="button"
-                  disabled={typing}
-                  onClick={() => {
-                    if (isRecording) stopVoiceRecording(false);
-                    setComposerMode((m) => (m === 'text' ? 'voice' : 'text'));
-                  }}
-                  aria-label={
-                    composerMode === 'text'
-                      ? lang === 'zh'
-                        ? '切换到语音条发送'
-                        : 'Switch to voice bar'
-                      : lang === 'zh'
-                        ? '切换到文字输入'
-                        : 'Switch to keyboard'
-                  }
-                  className={`w-10 h-10 rounded-full border flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-45 ${
-                    composerMode === 'voice'
-                      ? 'bg-[#00A884] border-[#00A884] text-white'
-                      : 'bg-white border-[#D6DDE1] text-[#54656F] hover:border-[#00A884] hover:text-[#008069]'
-                  }`}
-                >
-                  {composerMode === 'text' ? (
-                    <Mic className="w-4.5 h-4.5" />
-                  ) : (
-                    <Keyboard className="w-4.5 h-4.5" />
-                  )}
-                </button>
-
-                {composerMode === 'text' ? (
-                  <form onSubmit={handleSubmit} className="flex-1 flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={input}
-                      onChange={(e) => setInput(e.target.value)}
-                      placeholder={t('chat.inputPh')}
-                      className="flex-1 h-10 px-4 rounded-full border border-[#D6DDE1] bg-white text-[14px] text-[#111B21] placeholder:text-[#8696A0] focus:outline-none focus:border-[#00A884]"
-                    />
-                    <button
-                      type="submit"
-                      disabled={typing || !input.trim()}
-                      aria-label={t('chat.send')}
-                      className="w-10 h-10 sm:w-auto sm:px-4 rounded-full bg-[#00A884] hover:bg-[#008F72] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0 shadow-2xs"
+              {isTenTurnLocked ? (
+                <div className="p-2.5 rounded-2xl bg-[#FFFBEB] border border-[#FCD34D] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 shadow-2xs">
+                  <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+                    <span className="w-8 h-8 rounded-full bg-[#FEF3C7] border border-[#F59E0B]/40 flex items-center justify-center shrink-0">
+                      <Lock className="w-4 h-4 text-[#B45309]" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-[12.5px] font-semibold text-[#78350F] leading-snug">
+                        {lang === 'zh'
+                          ? '已聊满 10 句，对话已锁定 · 请添加联系方式或联系交友客服获取联系方式解锁'
+                          : '10 Messages Reached · Chat Locked Until Contact Added'}
+                      </p>
+                      <p className="text-[11px] text-[#92400E] leading-snug">
+                        {lang === 'zh'
+                          ? '本平台为了保障真人认证社交，完成添加对方、填写自己联系方式或联系交友客服获取联系方式即可继续聊天。'
+                          : 'Add her contact, submit your Telegram/WhatsApp, or contact Matchmaking Concierge for contact info to continue.'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="w-full sm:w-auto flex items-center gap-2 shrink-0">
+                    <a
+                      href={buildTelegramUrl(chatSupportTg)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => {
+                        markConciergeContacted(profile.id);
+                        setShareToast(
+                          lang === 'zh'
+                            ? `已跳转飞机联系交友客服 ${chatSupportTg}，聊天权限已解锁！`
+                            : `Opening Telegram concierge ${chatSupportTg} — chat unlocked!`
+                        );
+                        window.setTimeout(() => setShareToast(null), 4000);
+                      }}
+                      className="flex-1 sm:flex-none h-9 px-3.5 rounded-xl bg-[#26A5E4] hover:bg-[#1E92CC] text-white text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
                     >
-                      <Send className="w-4 h-4" />
-                      <span className="hidden sm:inline">{t('chat.send')}</span>
+                      <TelegramLogo size="xs" />
+                      <span>{lang === 'zh' ? '联系客服' : 'Contact Support'}</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                    <button
+                      type="button"
+                      onClick={openTenTurnLockModal}
+                      className="flex-1 sm:flex-none h-9 px-3.5 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Unlock className="w-3.5 h-3.5" />
+                      <span>{lang === 'zh' ? '填写我的联系方式' : 'Add Contact'}</span>
                     </button>
-                  </form>
-                ) : isRecording ? (
-                  <div className="flex-1 h-10 px-3 rounded-full border border-[#8ADDB8] bg-[#E7F8F0] flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="w-2.5 h-2.5 rounded-full bg-[#00A884] animate-pulse shrink-0" />
-                      <span className="font-mono-tabular text-[12.5px] font-semibold text-[#075E54]">
-                        00:{String(recordingSec).padStart(2, '0')}
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2">
+                  {/* Circular Voice / Keyboard Mode Toggle */}
+                  <button
+                    type="button"
+                    disabled={typing}
+                    onClick={() => {
+                      if (isRecording) stopVoiceRecording(false);
+                      setComposerMode((m) => (m === 'text' ? 'voice' : 'text'));
+                    }}
+                    aria-label={
+                      composerMode === 'text'
+                        ? lang === 'zh'
+                          ? '切换到语音条发送'
+                          : 'Switch to voice bar'
+                        : lang === 'zh'
+                          ? '切换到文字输入'
+                          : 'Switch to keyboard'
+                    }
+                    className={`w-10 h-10 rounded-full border flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-45 ${
+                      composerMode === 'voice'
+                        ? 'bg-[#00A884] border-[#00A884] text-white'
+                        : 'bg-white border-[#D6DDE1] text-[#54656F] hover:border-[#00A884] hover:text-[#008069]'
+                    }`}
+                  >
+                    {composerMode === 'text' ? (
+                      <Mic className="w-4.5 h-4.5" />
+                    ) : (
+                      <Keyboard className="w-4.5 h-4.5" />
+                    )}
+                  </button>
+
+                  {composerMode === 'text' ? (
+                    <form onSubmit={handleSubmit} className="flex-1 flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={input}
+                        onChange={(e) => setInput(e.target.value)}
+                        placeholder={t('chat.inputPh')}
+                        className="flex-1 h-10 px-4 rounded-full border border-[#D6DDE1] bg-white text-[14px] text-[#111B21] placeholder:text-[#8696A0] focus:outline-none focus:border-[#00A884]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={typing || !input.trim()}
+                        aria-label={t('chat.send')}
+                        className="w-10 h-10 sm:w-auto sm:px-4 rounded-full bg-[#00A884] hover:bg-[#008F72] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0 shadow-2xs"
+                      >
+                        <Send className="w-4 h-4" />
+                        <span className="hidden sm:inline">{t('chat.send')}</span>
+                      </button>
+                    </form>
+                  ) : isRecording ? (
+                    <div className="flex-1 h-10 px-3 rounded-full border border-[#8ADDB8] bg-[#E7F8F0] flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="w-2.5 h-2.5 rounded-full bg-[#00A884] animate-pulse shrink-0" />
+                        <span className="font-mono-tabular text-[12.5px] font-semibold text-[#075E54]">
+                          00:{String(recordingSec).padStart(2, '0')}
                       </span>
                       <div className="hidden sm:flex items-center gap-1 h-4.5">
                         {[40, 82, 58, 92, 50, 76, 62].map((h, i) => (
@@ -3736,8 +4052,9 @@ export function ChatModal({
                           })}
                     </span>
                   </button>
-                )}
-              </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
@@ -3754,6 +4071,454 @@ export function ChatModal({
               void sendOrderShare(card);
             }}
           />
+
+          {/* 4-Turn Automatic Contact Unlock / Verified-Social Concierge & Contact Prompt Window */}
+          {contactPromptModal && (() => {
+            const liveOv = companionOverrides[profile.id];
+            const directTg = (liveOv?.telegramHandle || '').trim();
+            const directWa = (liveOv?.whatsapp || '').trim();
+            const directWaUrl = buildWhatsappUrl(directWa);
+            const hasDirect = Boolean(directTg || directWa);
+            const isDirectView = contactPromptModal === 'unlocked_direct' && hasDirect;
+            const liveSupportWa = (supportConfig.whatsapp || '').trim();
+            const liveSupportWaUrl = buildWhatsappUrl(liveSupportWa);
+
+            return (
+              <div
+                className="absolute inset-0 z-40 bg-[#111B21]/60 backdrop-blur-[3px] flex items-center justify-center p-3.5 sm:p-5 animate-modal-in"
+                onClick={() => setContactPromptModal(null)}
+              >
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full max-w-[440px] max-h-[88%] rounded-2xl bg-white border border-[#E2DED5] shadow-[0_24px_60px_rgba(11,20,26,0.34)] flex flex-col overflow-hidden"
+                >
+                  {/* Modal Header */}
+                  <div
+                    className={`px-4 py-3.5 text-white shrink-0 ${
+                      isTenTurnLocked
+                        ? 'bg-gradient-to-r from-[#78350F] via-[#92400E] to-[#B45309]'
+                        : isDirectView
+                          ? 'bg-gradient-to-r from-[#065F46] via-[#047857] to-[#059669]'
+                          : 'bg-gradient-to-r from-[#171614] via-[#22201C] to-[#171614]'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-11 h-11 rounded-full overflow-hidden ring-2 ring-white/25 bg-[#2A2824] shrink-0">
+                          <EditorialPortrait profile={profile} className="w-full h-full" />
+                        </div>
+                        <div className="min-w-0">
+                          <p
+                            className={`text-[10.5px] font-semibold uppercase tracking-[0.12em] flex items-center gap-1 ${
+                              isTenTurnLocked
+                                ? 'text-[#FDE68A]'
+                                : isDirectView
+                                  ? 'text-[#A7F3D0]'
+                                  : 'text-[#E5D4B3]'
+                            }`}
+                          >
+                            {isTenTurnLocked ? (
+                              <Lock className="w-3 h-3 shrink-0" />
+                            ) : isDirectView ? (
+                              <Unlock className="w-3 h-3 shrink-0" />
+                            ) : (
+                              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                            )}
+                            <span>
+                              {isTenTurnLocked
+                                ? lang === 'zh'
+                                  ? '已聊满 10 句 · 对话已锁定，需添加解锁'
+                                  : '10 Messages Reached · Locked'
+                                : isDirectView
+                                  ? lang === 'zh'
+                                    ? '已聊满 4 句 · 系统自动解锁'
+                                    : '4 Messages Reached · Unlocked'
+                                  : lang === 'zh'
+                                    ? '真人认证社交 · 交友客服获取联系方式'
+                                    : 'Verified Social · Matchmaking Concierge'}
+                            </span>
+                          </p>
+                          <h4 className="mt-0.5 text-[15.5px] font-semibold tracking-tight truncate">
+                            {isTenTurnLocked
+                              ? lang === 'zh'
+                                ? `添加联系方式或联系交友客服解锁`
+                                : `Get Contact or Submit Yours to Unlock`
+                              : isDirectView
+                                ? lang === 'zh'
+                                  ? `${profile.firstName} 的专属联系方式已解锁`
+                                  : `${profile.firstName}'s Contact Unlocked`
+                                : lang === 'zh'
+                                  ? `联系交友客服获取联系方式`
+                                  : `Contact Concierge for Contact Info`}
+                          </h4>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setContactPromptModal(null)}
+                        aria-label="Close contact window"
+                        className="w-8 h-8 rounded-lg flex items-center justify-center text-white/75 hover:text-white hover:bg-white/10 shrink-0 cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Modal Body */}
+                  <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3.5 bg-[#FAF8F4]">
+                    {/* Platform Trust Banner */}
+                    <div
+                      className={`px-3.5 py-2.5 rounded-xl border flex items-start gap-2.5 ${
+                        isTenTurnLocked
+                          ? 'bg-[#FFFBEB] border-[#FCD34D]'
+                          : 'bg-[#ECFDF5] border-[#A7F3D0]'
+                      }`}
+                    >
+                      {isTenTurnLocked ? (
+                        <Lock className="w-4 h-4 text-[#B45309] shrink-0 mt-0.5" />
+                      ) : (
+                        <ShieldCheck className="w-4 h-4 text-[#059669] shrink-0 mt-0.5" />
+                      )}
+                      <p
+                        className={`text-[12px] leading-relaxed font-medium ${
+                          isTenTurnLocked ? 'text-[#78350F]' : 'text-[#065F46]'
+                        }`}
+                      >
+                        {isTenTurnLocked
+                          ? lang === 'zh'
+                            ? `您已与 ${profile.firstName} 聊满 10 句，本平台为了保障真人认证社交，当前聊天窗口已暂时锁定。请完成${hasDirect ? '添加对方联系方式、' : ''}联系交友客服获取联系方式，或填写自己的飞机/WS后即可立即继续聊天。`
+                            : `You have reached 10 messages with ${profile.firstName}. To protect verified real-person social safety, chat is locked until you ${hasDirect ? 'add her contact, ' : ''}contact Matchmaking Concierge for contact info, or submit your own Telegram/WhatsApp.`
+                          : isDirectView
+                            ? lang === 'zh'
+                              ? `本平台为了保障真人认证社交，您已与 ${profile.firstName} 互动满 4 句，系统已为您解锁并分享她的专属联系方式，可直接添加好友。`
+                              : `To ensure verified real-person interaction, ${profile.firstName}'s direct contact is automatically unlocked after 4 messages. Add her directly below.`
+                            : lang === 'zh'
+                              ? `本平台为了保障真人认证社交，${profile.firstName} 暂未公开个人飞机 / WhatsApp。请联系交友客服获取联系方式，或在下方填写提交您自己的联系方式。`
+                              : `To protect verified real-person social interaction, ${profile.firstName} has not published a direct handle yet. Contact our Matchmaking Concierge to get her contact info, or submit your own Telegram / WhatsApp below.`}
+                      </p>
+                    </div>
+
+                    {isDirectView && (
+                      <div className="space-y-2.5">
+                        {directTg && (
+                          <div className="p-3 rounded-xl bg-white border border-[#D1FAE5] shadow-2xs flex items-center justify-between gap-2.5">
+                            <div className="min-w-0">
+                              <p className="text-[10.5px] font-semibold uppercase tracking-wide text-[#047857]">
+                                Telegram · {profile.firstName}
+                              </p>
+                              <p className="font-mono-tabular text-[14px] font-semibold text-[#111B21] truncate">
+                                {directTg}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  markCompanionContactAdded(profile.id);
+                                  void handleCopyContactValue(`modal-tg-${profile.id}`, directTg);
+                                  setShareToast(
+                                    lang === 'zh'
+                                      ? `已复制 ${profile.firstName} 的 Telegram 并解锁继续聊天！`
+                                      : `Copied ${profile.firstName}'s Telegram — chat unlocked!`
+                                  );
+                                  window.setTimeout(() => setShareToast(null), 4000);
+                                }}
+                                className="h-8 px-2.5 rounded-lg border border-[#D1FAE5] bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[11.5px] font-semibold text-[#065F46] inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                {copiedContactKey === `modal-tg-${profile.id}` ? (
+                                  <Check className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                                <span>
+                                  {copiedContactKey === `modal-tg-${profile.id}`
+                                    ? lang === 'zh'
+                                      ? '已复制'
+                                      : 'Copied'
+                                    : lang === 'zh'
+                                      ? '复制'
+                                      : 'Copy'}
+                                </span>
+                              </button>
+                              <a
+                                href={buildTelegramUrl(directTg)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={() => {
+                                  markCompanionContactAdded(profile.id);
+                                  setContactPromptModal(null);
+                                  setShareToast(
+                                    lang === 'zh'
+                                      ? `已添加 ${profile.firstName} 的飞机号，继续聊天已解锁！`
+                                      : `Added ${profile.firstName}'s Telegram — chat unlocked!`
+                                  );
+                                  window.setTimeout(() => setShareToast(null), 4000);
+                                }}
+                                className="h-8 px-3 rounded-lg bg-[#26A5E4] hover:bg-[#1E92CC] text-white text-[11.5px] font-semibold inline-flex items-center gap-1"
+                              >
+                                <span>{lang === 'zh' ? '添加飞机' : 'Add TG'}</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            </div>
+                          </div>
+                        )}
+
+                        {directWa && (
+                          <div className="p-3 rounded-xl bg-white border border-[#D1FAE5] shadow-2xs flex items-center justify-between gap-2.5">
+                            <div className="min-w-0">
+                              <p className="text-[10.5px] font-semibold uppercase tracking-wide text-[#047857]">
+                                WhatsApp · {profile.firstName}
+                              </p>
+                              <p className="font-mono-tabular text-[14px] font-semibold text-[#111B21] truncate">
+                                {directWa}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  markCompanionContactAdded(profile.id);
+                                  void handleCopyContactValue(`modal-wa-${profile.id}`, directWa);
+                                  setShareToast(
+                                    lang === 'zh'
+                                      ? `已复制 ${profile.firstName} 的 WhatsApp 并解锁继续聊天！`
+                                      : `Copied ${profile.firstName}'s WhatsApp — chat unlocked!`
+                                  );
+                                  window.setTimeout(() => setShareToast(null), 4000);
+                                }}
+                                className="h-8 px-2.5 rounded-lg border border-[#D1FAE5] bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[11.5px] font-semibold text-[#065F46] inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                {copiedContactKey === `modal-wa-${profile.id}` ? (
+                                  <Check className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                                <span>
+                                  {copiedContactKey === `modal-wa-${profile.id}`
+                                    ? lang === 'zh'
+                                      ? '已复制'
+                                      : 'Copied'
+                                    : lang === 'zh'
+                                      ? '复制'
+                                      : 'Copy'}
+                                </span>
+                              </button>
+                              {directWaUrl && (
+                                <a
+                                  href={directWaUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={() => {
+                                    markCompanionContactAdded(profile.id);
+                                    setContactPromptModal(null);
+                                    setShareToast(
+                                      lang === 'zh'
+                                        ? `已添加 ${profile.firstName} 的 WhatsApp，继续聊天已解锁！`
+                                        : `Added ${profile.firstName}'s WhatsApp — chat unlocked!`
+                                    );
+                                    window.setTimeout(() => setShareToast(null), 4000);
+                                  }}
+                                  className="h-8 px-3 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[11.5px] font-semibold inline-flex items-center gap-1"
+                                >
+                                  <span>{lang === 'zh' ? '添加 WS' : 'Add WS'}</span>
+                                  <ExternalLink className="w-3 h-3" />
+                                </a>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {(!isDirectView || isTenTurnLocked) && (
+                      <>
+                        {/* Section 1: Matchmaking Concierge for Getting Contact Info */}
+                        <div className="p-3.5 rounded-xl bg-white border border-[#E6E1D8] space-y-2.5 shadow-2xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-[12.5px] font-semibold text-[#171614]">
+                              {lang === 'zh'
+                                ? `${isDirectView ? '或联系交友客服获取联系方式' : '方式一：联系交友客服获取联系方式'}`
+                                : `${isDirectView ? 'Or Contact Matchmaking Concierge' : 'Option 1: Contact Matchmaking Concierge for Contact Info'}`}
+                            </p>
+                            <span className="text-[10.5px] font-medium text-[#0284C7]">
+                              {lang === 'zh' ? '人工直连' : 'Direct'}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <a
+                              href={buildTelegramUrl(chatSupportTg)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={() => {
+                                markConciergeContacted(profile.id);
+                                setContactPromptModal(null);
+                                setShareToast(
+                                  lang === 'zh'
+                                    ? `已打开交友客服 ${chatSupportTg} 获取联系方式，聊天权限已解锁！`
+                                    : `Opened concierge ${chatSupportTg} — chat unlocked!`
+                                );
+                                window.setTimeout(() => setShareToast(null), 4000);
+                              }}
+                              className="flex-1 min-w-[180px] h-10 px-3 rounded-xl bg-[#26A5E4] hover:bg-[#1E92CC] text-white text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 shadow-2xs"
+                            >
+                              <TelegramLogo size="xs" />
+                              <span>
+                                {lang === 'zh'
+                                  ? `联系交友客服 ${chatSupportTg} 获取联系方式`
+                                  : `Concierge ${chatSupportTg} · Get Contact`}
+                              </span>
+                              <ExternalLink className="w-3.5 h-3.5" />
+                            </a>
+                            {liveSupportWa && (
+                              <a
+                                href={liveSupportWaUrl || undefined}
+                                target={liveSupportWaUrl ? '_blank' : undefined}
+                                rel={liveSupportWaUrl ? 'noopener noreferrer' : undefined}
+                                onClick={() => {
+                                  markConciergeContacted(profile.id);
+                                  setContactPromptModal(null);
+                                }}
+                                className="h-10 px-3 rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#065F46] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" />
+                                <span>WS {liveSupportWa}</span>
+                              </a>
+                            )}
+                          </div>
+                          {activeTgLinks.length > 1 && (
+                            <div className="flex flex-wrap gap-1.5 pt-0.5">
+                              {activeTgLinks.map((lnk) => (
+                                <a
+                                  key={lnk.id}
+                                  href={buildTelegramUrl(lnk.telegramHandle)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={() => {
+                                    markConciergeContacted(profile.id);
+                                    setContactPromptModal(null);
+                                  }}
+                                  className="h-7 px-2.5 rounded-lg border border-[#E6E1D8] bg-[#FAF8F4] hover:border-[#171614] text-[11px] font-medium text-[#171614] inline-flex items-center gap-1"
+                                >
+                                  <span>{lnk.label}</span>
+                                  <span className="font-mono-tabular text-[#0284C7]">
+                                    {lnk.telegramHandle}
+                                  </span>
+                                </a>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Section 2: Submit User's Own Contact */}
+                        <form
+                          onSubmit={(e) => void handleSubmitOwnContactForm(e)}
+                          className="p-3.5 rounded-xl bg-white border border-[#E6E1D8] space-y-2.5 shadow-2xs"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-[12.5px] font-semibold text-[#171614]">
+                              {lang === 'zh'
+                                ? `${isDirectView ? '或填写您自己的联系方式（同步给后台）' : '方式二：填写您自己的联系方式（同步给交友客服）'}`
+                                : `${isDirectView ? 'Or Submit Your Own Contact' : 'Option 2: Submit Your Own Contact'}`}
+                            </p>
+                            <span className="text-[10.5px] font-medium text-[#059669]">
+                              {lang === 'zh' ? '二选一即可' : 'Either 1'}
+                            </span>
+                          </div>
+                          <div className="space-y-2">
+                            <input
+                              type="text"
+                              value={contactInput}
+                              onChange={(e) => {
+                                setContactInput(e.target.value);
+                                if (tgErr) setTgErr('');
+                              }}
+                              placeholder={
+                                lang === 'zh'
+                                  ? '您的 Telegram 飞机号（如 @yourname 或 +手机号）'
+                                  : 'Your Telegram @username or +phone'
+                              }
+                              className="w-full h-9.5 px-3 rounded-lg border border-[#D7D1C6] bg-[#FAF8F4] focus:bg-white text-[13px] text-[#171614] focus:outline-none focus:border-[#059669]"
+                            />
+                            <input
+                              type="text"
+                              value={whatsappInput}
+                              onChange={(e) => {
+                                setWhatsappInput(e.target.value);
+                                if (tgErr) setTgErr('');
+                              }}
+                              placeholder={
+                                lang === 'zh'
+                                  ? '您的 WhatsApp 号码（选填，飞机/WS 至少填一个）'
+                                  : 'Your WhatsApp number (at least one contact)'
+                              }
+                              className="w-full h-9.5 px-3 rounded-lg border border-[#D7D1C6] bg-[#FAF8F4] focus:bg-white text-[13px] text-[#171614] focus:outline-none focus:border-[#059669]"
+                            />
+                            <input
+                              type="text"
+                              value={supportMessage}
+                              onChange={(e) => {
+                                setSupportMessage(e.target.value);
+                                if (tgErr) setTgErr('');
+                              }}
+                              placeholder={
+                                lang === 'zh'
+                                  ? '备注留言（选填，如方便联系的时间）'
+                                  : 'Optional note (e.g. best time to reach you)'
+                              }
+                              className="w-full h-9 px-3 rounded-lg border border-[#E6E1D8] bg-[#FAF8F4] focus:bg-white text-[12.5px] text-[#171614] focus:outline-none focus:border-[#059669]"
+                            />
+                          </div>
+                          {tgErr && (
+                            <p className="text-[11.5px] font-medium text-[#B3402F]">{tgErr}</p>
+                          )}
+                          <button
+                            type="submit"
+                            disabled={applyingTg || (!contactInput.trim() && !whatsappInput.trim())}
+                            className="w-full h-10 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
+                          >
+                            {applyingTg ? (
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                              <Send className="w-3.5 h-3.5" />
+                            )}
+                            <span>
+                              {lang === 'zh'
+                                ? isTenTurnLocked
+                                  ? '提交我的联系方式并解锁聊天'
+                                  : '提交我的联系方式'
+                                : isTenTurnLocked
+                                  ? 'Submit Contact & Unlock Chat'
+                                  : 'Submit My Contact'}
+                            </span>
+                          </button>
+                        </form>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Modal Footer */}
+                  <div className="px-4 py-2.5 bg-white border-t border-[#EFECE6] flex items-center justify-between gap-2 shrink-0">
+                    <span className="text-[11px] text-[#7C766D]">
+                      {lang === 'zh' ? '真人认证社交 · 隐私加密保护' : 'Verified Social · Privacy Protected'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setContactPromptModal(null)}
+                      className="h-8 px-3.5 rounded-lg border border-[#DDD7CB] hover:border-[#171614] text-[12px] font-semibold text-[#171614] cursor-pointer"
+                    >
+                      {isTenTurnLocked
+                        ? lang === 'zh'
+                          ? '先查看记录'
+                          : 'View History'
+                        : lang === 'zh'
+                          ? '返回继续聊天'
+                          : 'Back to Chat'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       </div>
 
