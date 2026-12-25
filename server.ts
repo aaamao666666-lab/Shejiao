@@ -1882,7 +1882,7 @@ async function startServer() {
   ]);
 
   function computeIsValidUser(u: StoredUserRecord): boolean {
-    if (u.isBlocked || u.customerQuality === 'useless') return false;
+    if (u.isBlocked) return false;
     return Boolean(
       u.telegramHandle ||
         u.whatsapp ||
@@ -1890,16 +1890,14 @@ async function startServer() {
         u.isPhotoVerified ||
         u.isCertifiedMember ||
         u.ordersCount > 0 ||
-        u.messagesSent >= 2
+        u.messagesSent >= 1 ||
+        (u.chattedProfiles?.length ?? 0) > 0
     );
   }
 
   function isUselessCustomer(u: StoredUserRecord): boolean {
-    if (u.customerQuality === 'useless') return true;
-    if (u.customerQuality === 'high' || u.isCertifiedMember || u.isPhotoVerified || u.ordersCount > 0) {
-      return false;
-    }
-    return !u.telegramHandle && !u.whatsapp && !u.email && u.messagesSent <= 1;
+    // Never auto-classify normal visitors as useless — only honor explicit manual admin tagging
+    return u.customerQuality === 'useless';
   }
 
   function makeSessionKey(profileId: string, userId: string): string {
@@ -3081,7 +3079,32 @@ async function startServer() {
   }
 
   let store: ConciergeStore = loadStore();
-  if (seedUploadedEnglishVoicesIfNeeded(store) || autoReplyMigrated) {
+  // Auto-recover any legacy batch-blocked visitors and clear shared IP blocks so no real visitor or chat is ever lost
+  let recoveredAutoBlocked = false;
+  if (Array.isArray(store.blockedIps) && store.blockedIps.length > 0) {
+    store.blockedIps = [];
+    recoveredAutoBlocked = true;
+  }
+  for (const u of Object.values(store.users ?? {})) {
+    if (
+      u &&
+      u.isBlocked &&
+      (!u.blockedReason ||
+        u.blockedReason.includes('经平台筛选') ||
+        u.customerQuality === 'useless')
+    ) {
+      u.isBlocked = false;
+      u.blockedAt = undefined;
+      u.blockedReason = undefined;
+      u.blockIp = false;
+      if (u.customerQuality === 'useless') {
+        u.customerQuality = 'normal';
+      }
+      u.isValidUser = computeIsValidUser(u);
+      recoveredAutoBlocked = true;
+    }
+  }
+  if (seedUploadedEnglishVoicesIfNeeded(store) || autoReplyMigrated || recoveredAutoBlocked) {
     try {
       if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
       fs.writeFileSync(STORE_PATH, JSON.stringify(store, null, 2), 'utf8');
@@ -3147,18 +3170,13 @@ async function startServer() {
 
   function isClientBlocked(
     userId?: string,
-    clientIp?: string
+    _clientIp?: string
   ): { blocked: boolean; reason?: string } {
+    // Only check explicit per-user manual block; never block shared carrier/Wi-Fi IPs
     if (userId && store.users[userId]?.isBlocked) {
       return {
         blocked: true,
         reason: store.users[userId].blockedReason || '您的访问权限已被管理员关闭。',
-      };
-    }
-    if (clientIp && store.blockedIps.includes(clientIp)) {
-      return {
-        blocked: true,
-        reason: '当前网络访问权限已被平台关闭。',
       };
     }
     return { blocked: false };
@@ -6219,16 +6237,12 @@ async function startServer() {
           typeof b.blockedReason === 'string' && b.blockedReason.trim()
             ? cleanStr(b.blockedReason, 240)
             : '您的访问权限已被平台管理员关闭。';
-        if (b.blockIp === true && existing.lastIp) {
-          existing.blockIp = true;
-          if (!store.blockedIps.includes(existing.lastIp)) {
-            store.blockedIps.push(existing.lastIp);
-          }
-        }
+        // Never add shared IPs to blockedIps so other visitors on the same Wi-Fi/carrier are never affected
+        existing.blockIp = false;
       } else {
         existing.blockedAt = undefined;
         existing.blockedReason = undefined;
-        if (existing.blockIp && existing.lastIp) {
+        if (existing.lastIp) {
           store.blockedIps = store.blockedIps.filter((ip) => ip !== existing.lastIp);
         }
         existing.blockIp = false;
@@ -6241,75 +6255,39 @@ async function startServer() {
     res.json({ user: existing });
   });
 
-  // Admin Backend: Batch filter / block / prune useless customers
+  // Admin Backend: Restore access for all manually restricted users (auto/batch blocking & pruning disabled to protect all visitor chat data)
   app.post('/api/admin/users/batch-action', requireAdminAuth, (req, res) => {
     const b = (req.body ?? {}) as {
       action?: unknown;
-      userIds?: unknown;
-      reason?: unknown;
     };
     const action = typeof b.action === 'string' ? b.action : '';
-    const reason =
-      typeof b.reason === 'string' && b.reason.trim()
-        ? cleanStr(b.reason, 240)
-        : '经平台筛选，当前账号访问权限已关闭。';
-    const explicitIds = Array.isArray(b.userIds)
-      ? b.userIds.filter((id): id is string => typeof id === 'string' && Boolean(store.users[id]))
-      : [];
 
     let affected = 0;
-    const now = Date.now();
 
-    if (action === 'block_useless') {
-      const targets =
-        explicitIds.length > 0
-          ? explicitIds.map((id) => store.users[id])
-          : Object.values(store.users).filter((u) => !u.isBlocked && isUselessCustomer(u));
-      for (const u of targets) {
-        u.isBlocked = true;
-        u.blockedAt = now;
-        u.blockedReason = reason;
-        u.customerQuality = 'useless';
-        u.isValidUser = false;
-        affected += 1;
-      }
-    } else if (action === 'delete_useless') {
-      const targets =
-        explicitIds.length > 0
-          ? explicitIds
-          : Object.values(store.users)
-              .filter((u) => isUselessCustomer(u))
-              .map((u) => u.userId);
-      for (const uid of targets) {
-        if (store.users[uid]) {
-          delete store.users[uid];
-          affected += 1;
-        }
-        for (const key of Object.keys(store.userThreads)) {
-          if (store.userThreads[key]?.userId === uid) {
-            delete store.userThreads[key];
-          }
-        }
-      }
-    } else if (action === 'unblock_all') {
+    if (action === 'unblock_all') {
       for (const u of Object.values(store.users)) {
-        if (u.isBlocked) {
+        if (u.isBlocked || u.customerQuality === 'useless') {
           u.isBlocked = false;
           u.blockedAt = undefined;
           u.blockedReason = undefined;
           u.blockIp = false;
+          if (u.customerQuality === 'useless') {
+            u.customerQuality = 'normal';
+          }
           u.isValidUser = computeIsValidUser(u);
           affected += 1;
         }
       }
       store.blockedIps = [];
-    } else {
-      res.status(400).json({ error: 'Invalid batch action.' });
+      persistStore();
+      broadcastAdminEvent('user_updated', { action: 'unblock_all', affected });
+      res.json({ ok: true, affected });
       return;
     }
 
-    persistStore();
-    res.json({ ok: true, affected });
+    res.status(400).json({
+      error: '已禁用自动屏蔽与批量清理，所有访客与聊天记录均完整保留。',
+    });
   });
 
   // Admin Backend: Remove a user profile record

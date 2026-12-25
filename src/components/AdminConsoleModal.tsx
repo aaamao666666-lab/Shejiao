@@ -546,11 +546,8 @@ export function AdminConsoleModal({
   }, [analytics.companionStats]);
 
   const isUserLowQuality = useCallback((u: AdminUserRecord): boolean => {
-    if (u.customerQuality === 'useless') return true;
-    if (u.customerQuality === 'high' || u.isCertifiedMember || u.isPhotoVerified || u.ordersCount > 0) {
-      return false;
-    }
-    return !u.telegramHandle && !u.whatsapp && !u.email && u.messagesSent <= 1;
+    // Never auto-label normal visitors as low quality or useless
+    return u.customerQuality === 'useless';
   }, []);
 
   const usTodayStartMs = useMemo(() => {
@@ -608,9 +605,7 @@ export function AdminConsoleModal({
       const uRec = usersById.get(sess.userId);
       const isCert = Boolean(uRec?.isCertifiedMember || sess.userMeta?.isCertifiedMember);
       const isBlk = Boolean(uRec?.isBlocked);
-      const isUseless = uRec
-        ? isUserLowQuality(uRec)
-        : sess.userCount <= 1 && !sess.userMeta?.telegramHandle && !sess.userMeta?.whatsapp;
+      const isUseless = uRec ? isUserLowQuality(uRec) : false;
       if (chatCustomerFilter === 'today') {
         const hasRealUserMsg =
           sess.userCount > 0 || safeArr(sess.messages).some((m) => m.sender === 'user');
@@ -2779,20 +2774,32 @@ export function AdminConsoleModal({
                   </p>
                 </div>
 
-                <div className="p-4 rounded-2xl bg-white border border-[#FECACA]">
-                  <p className="text-[11.5px] font-medium text-[#991B1B]">
-                    {isZh ? '已关闭访问 / 疑似无用客户' : 'Blocked / Low-Intent Users'}
-                  </p>
-                  <p className="mt-1 font-mono-tabular text-[26px] font-bold text-[#B91C1C]">
-                    {analytics.blockedUsersCount ?? 0}{' '}
+                <div className="p-4 rounded-2xl bg-white border border-[#E6E1D8]">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11.5px] font-medium text-[#5C564E]">
+                      {isZh ? '全部访客 / 聊天会话留存' : 'Total Visitors / Chat Sessions'}
+                    </p>
+                    {(analytics.blockedUsersCount ?? 0) > 0 && (
+                      <button
+                        type="button"
+                        disabled={batchBusy}
+                        onClick={() => void handleBatchUserAction('unblock_all')}
+                        className="h-6 px-2 rounded-md bg-[#ECFDF5] border border-[#A7F3D0] text-[10.5px] font-semibold text-[#065F46] hover:bg-[#D1FAE5] cursor-pointer"
+                      >
+                        {isZh ? `一键解封 (${analytics.blockedUsersCount})` : `Unblock (${analytics.blockedUsersCount})`}
+                      </button>
+                    )}
+                  </div>
+                  <p className="mt-1 font-mono-tabular text-[26px] font-bold text-[#171614]">
+                    {analytics.totalUsers}{' '}
                     <span className="text-[16px] font-normal text-[#7C766D]">
-                      / {analytics.uselessUsersCount ?? 0}
+                      / {analytics.totalChatSessions}
                     </span>
                   </p>
-                  <p className="mt-1 text-[11px] text-[#5C564E] font-mono-tabular">
+                  <p className="mt-1 text-[11px] text-[#059669] font-medium">
                     {isZh
-                      ? `有效客户 ${analytics.validUsers} 人 · 今日新增访客 ${analytics.todayNewUsers ?? 0} 人`
-                      : `${analytics.validUsers} valid · ${analytics.todayNewUsers ?? 0} new today`}
+                      ? `全量保留不自动屏蔽 · 今日新增访客 ${analytics.todayNewUsers ?? 0} 人`
+                      : `Auto-blocking disabled · ${analytics.todayNewUsers ?? 0} new today`}
                   </p>
                 </div>
               </div>
@@ -3315,14 +3322,14 @@ export function AdminConsoleModal({
                         {
                           id: 'useless',
                           label: isZh
-                            ? `疑似无用客户 (${analytics.uselessUsersCount ?? 0})`
-                            : `Useless (${analytics.uselessUsersCount ?? 0})`,
+                            ? `手动标低意向 (${analytics.uselessUsersCount ?? 0})`
+                            : `Tagged (${analytics.uselessUsersCount ?? 0})`,
                         },
                         {
                           id: 'blocked',
                           label: isZh
-                            ? `已关闭访问 (${analytics.blockedUsersCount ?? 0})`
-                            : `Blocked (${analytics.blockedUsersCount ?? 0})`,
+                            ? `手动限制访问 (${analytics.blockedUsersCount ?? 0})`
+                            : `Restricted (${analytics.blockedUsersCount ?? 0})`,
                         },
                       ] as const
                     ).map((f) => (
@@ -3355,49 +3362,27 @@ export function AdminConsoleModal({
                   </div>
                 </div>
 
-                {/* One-Click Useless Customer Screening Actions */}
+                {/* Full Visitor & Chat Retention Guarantee Bar (No Auto-Blocking / No Batch Wipe) */}
                 <div className="pt-2.5 border-t border-[#EFECE6] flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-[12px] text-[#6B655D]">
+                  <p className="text-[12px] text-[#065F46] font-medium">
                     {batchNotice ? (
                       <span className="text-[#059669] font-semibold">{batchNotice}</span>
                     ) : isZh ? (
-                      '筛选无用客户：未认证、未绑定联系方式且无实质互动的访客可一键禁止访问平台或清理记录。'
+                      '已关闭自动屏蔽与批量清理：所有进站访客记录与每个人物的聊天数据均全量保留、实时可见。'
                     ) : (
-                      'Screen out low-intent visitors (unverified, no contact, ≤1 msg) by blocking platform access or pruning records.'
+                      'Auto-blocking & batch pruning are disabled: every visitor record and companion chat thread is preserved.'
                     )}
                   </p>
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      disabled={batchBusy || (analytics.uselessUsersCount ?? 0) === 0}
-                      onClick={() => void handleBatchUserAction('block_useless')}
-                      className="h-8 px-3 rounded-lg bg-[#FEF2F2] border border-[#FECACA] hover:bg-[#FEE2E2] text-[#B91C1C] text-[12px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-45"
-                    >
-                      <Ban className="w-3.5 h-3.5" />
-                      <span>
-                        {isZh
-                          ? `一键关闭无用客户访问 (${analytics.uselessUsersCount ?? 0})`
-                          : `Block Useless (${analytics.uselessUsersCount ?? 0})`}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={batchBusy || (analytics.uselessUsersCount ?? 0) === 0}
-                      onClick={() => void handleBatchUserAction('delete_useless')}
-                      className="h-8 px-3 rounded-lg border border-[#D7D1C6] bg-white hover:border-[#171614] text-[#4D4943] text-[12px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-45"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>{isZh ? '清理无用记录' : 'Prune Useless'}</span>
-                    </button>
                     {(analytics.blockedUsersCount ?? 0) > 0 && (
                       <button
                         type="button"
                         disabled={batchBusy}
                         onClick={() => void handleBatchUserAction('unblock_all')}
-                        className="h-8 px-3 rounded-lg border border-[#D7D1C6] bg-[#F8F7F4] hover:border-[#171614] text-[#171614] text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-45"
+                        className="h-8 px-3 rounded-lg border border-[#A7F3D0] bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#065F46] text-[12px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-45"
                       >
                         <Unlock className="w-3.5 h-3.5" />
-                        <span>{isZh ? '全部解封' : 'Unblock All'}</span>
+                        <span>{isZh ? '全部恢复访问' : 'Restore All Access'}</span>
                       </button>
                     )}
                   </div>
@@ -3576,15 +3561,15 @@ export function AdminConsoleModal({
                           <button
                             type="button"
                             disabled={savingUserId === u.userId}
-                            onClick={() => void handleToggleUserBlocked(u, true)}
+                            onClick={() => void handleToggleUserBlocked(u, false)}
                             title={
                               u.isBlocked
                                 ? isZh
                                   ? '恢复该用户访问平台'
                                   : 'Restore platform access'
                                 : isZh
-                                  ? '关闭此用户访问平台权限（同时拦截当前设备与IP）'
-                                  : 'Block user from accessing platform'
+                                  ? '仅手动限制此单个用户访问（不拦截共享 IP，不删除聊天记录）'
+                                  : 'Manually restrict this single user only (preserves all chat logs)'
                             }
                             className={`h-8 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-50 ${
                               u.isBlocked
