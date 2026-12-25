@@ -10,7 +10,7 @@ import {
   getDefaultZodiacForProfile,
   getZodiacPreset,
   isValidZodiacKey,
-} from './src/catalog/zodiacPersonas';
+} from './src/catalog/zodiacPersonas.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
