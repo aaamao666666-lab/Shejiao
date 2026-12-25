@@ -149,7 +149,6 @@
 
 .atmo-root:not([data-atmo="day"]) :where(header, main, footer) .bg-white {
   background-color: var(--atmo-surface);
-  backdrop-filter: blur(12px);
   transition: background-color 500ms ease, border-color 500ms ease;
 }
 

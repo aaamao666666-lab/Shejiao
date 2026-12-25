@@ -177,7 +177,7 @@ export function KtvLoungeModule({ lang, onFriendMessageAlert }: KtvLoungeModuleP
     }
   }, [monitorSelf, micVolume]);
 
-  // Draw live spectrum or gentle idle wave
+  // Draw live spectrum or gentle idle wave (throttled to ~24fps; throttles React setMicLevel to prevent 60fps re-renders)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -185,7 +185,25 @@ export function KtvLoungeModule({ lang, onFriendMessageAlert }: KtvLoungeModuleP
     if (!ctx) return;
 
     let phase = 0;
-    const render = () => {
+    let lastDrawAt = 0;
+    let lastLevelPushAt = 0;
+    let lastPushedLevel = -1;
+    let disposed = false;
+    const binCount = analyserRef.current?.frequencyBinCount ?? 64;
+    const freqBuffer = new Uint8Array(binCount);
+
+    const render = (nowTs: number) => {
+      if (disposed) return;
+      if (document.hidden) {
+        rafRef.current = null;
+        return;
+      }
+      if (nowTs - lastDrawAt < 40) {
+        rafRef.current = requestAnimationFrame(render);
+        return;
+      }
+      lastDrawAt = nowTs;
+
       const w = canvas.width;
       const h = canvas.height;
       ctx.clearRect(0, 0, w, h);
@@ -194,36 +212,39 @@ export function KtvLoungeModule({ lang, onFriendMessageAlert }: KtvLoungeModuleP
       const gap = 4;
       const barWidth = Math.max(3, (w - gap * (bars - 1)) / bars);
 
-      let freqData: Uint8Array<ArrayBuffer> | null = null;
+      let hasLiveFreq = false;
       if (micActive && analyserRef.current) {
-        freqData = new Uint8Array(analyserRef.current.frequencyBinCount);
-        analyserRef.current.getByteFrequencyData(freqData);
-        let sum = 0;
-        for (let i = 0; i < 24; i++) sum += freqData[i] ?? 0;
-        setMicLevel(Math.min(100, Math.round((sum / 24 / 255) * 140)));
+        analyserRef.current.getByteFrequencyData(freqBuffer);
+        hasLiveFreq = true;
+        if (nowTs - lastLevelPushAt >= 120) {
+          lastLevelPushAt = nowTs;
+          let sum = 0;
+          const sampleLen = Math.min(24, freqBuffer.length);
+          for (let i = 0; i < sampleLen; i++) sum += freqBuffer[i] ?? 0;
+          const nextLevel = Math.min(100, Math.round((sum / Math.max(1, sampleLen) / 255) * 140));
+          if (Math.abs(nextLevel - lastPushedLevel) >= 4) {
+            lastPushedLevel = nextLevel;
+            setMicLevel(nextLevel);
+          }
+        }
       }
 
-      phase += 0.08;
+      phase += 0.14;
       for (let i = 0; i < bars; i++) {
         let ratio = 0.12 + 0.08 * Math.sin(phase + i * 0.45);
-        if (freqData) {
-          const val = freqData[Math.min(freqData.length - 1, i * 2)] ?? 0;
+        if (hasLiveFreq) {
+          const val = freqBuffer[Math.min(freqBuffer.length - 1, i * 2)] ?? 0;
           ratio = Math.max(0.1, (val / 255) * (micVolume / 80));
         }
         const barH = Math.max(4, Math.min(h - 4, ratio * (h - 6)));
         const x = i * (barWidth + gap);
         const y = (h - barH) / 2;
 
-        const grad = ctx.createLinearGradient(0, y, 0, y + barH);
-        if (micActive) {
-          grad.addColorStop(0, '#10B981');
-          grad.addColorStop(0.55, '#E5D4B3');
-          grad.addColorStop(1, '#8A7452');
-        } else {
-          grad.addColorStop(0, 'rgba(229, 212, 179, 0.35)');
-          grad.addColorStop(1, 'rgba(138, 116, 82, 0.2)');
-        }
-        ctx.fillStyle = grad;
+        ctx.fillStyle = micActive
+          ? i % 2 === 0
+            ? 'rgba(16, 185, 129, 0.88)'
+            : 'rgba(229, 212, 179, 0.88)'
+          : 'rgba(229, 212, 179, 0.32)';
         ctx.beginPath();
         ctx.roundRect(x, y, barWidth, barH, 3);
         ctx.fill();
@@ -232,10 +253,22 @@ export function KtvLoungeModule({ lang, onFriendMessageAlert }: KtvLoungeModuleP
       rafRef.current = requestAnimationFrame(render);
     };
 
-    rafRef.current = requestAnimationFrame(render);
+    const onVisibility = () => {
+      if (!document.hidden && !disposed && rafRef.current === null) {
+        lastDrawAt = 0;
+        rafRef.current = requestAnimationFrame(render);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    if (!document.hidden) {
+      rafRef.current = requestAnimationFrame(render);
+    }
     return () => {
+      disposed = true;
+      document.removeEventListener('visibilitychange', onVisibility);
       if (rafRef.current !== null) {
         cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
       }
     };
   }, [micActive, micVolume]);

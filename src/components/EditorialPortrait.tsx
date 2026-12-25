@@ -29,6 +29,7 @@ export function EditorialPortrait({
       <img
         src={imageSrc}
         alt={alt ?? profile.name}
+        decoding="async"
         referrerPolicy="no-referrer"
         onError={() => setFailedSrc(imageSrc)}
         className={`object-cover ${focalClass} ${className}`}

@@ -1,12 +1,14 @@
 import { ChevronDown } from 'lucide-react';
 import { translate, type Lang } from '../catalog/i18n';
+import { applyDynamicSupportHandle, useSiteSupportConfig } from '../lib/siteSupport';
 
 interface GuaranteeSectionProps {
   lang: Lang;
 }
 
 export function GuaranteeSection({ lang }: GuaranteeSectionProps) {
-  const t = (k: string) => translate(lang, k);
+  const supportConfig = useSiteSupportConfig();
+  const t = (k: string) => applyDynamicSupportHandle(translate(lang, k), supportConfig);
 
   const pillars = [
     { num: '01', title: t('safe.c1t'), desc: t('safe.c1d') },

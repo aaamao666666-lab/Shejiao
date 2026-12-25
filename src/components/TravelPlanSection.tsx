@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  applyDynamicSupportHandle,
+  buildTelegramUrl,
+  useSiteSupportConfig,
+} from '../lib/siteSupport';
+import {
   ArrowLeft,
   Building2,
   Check,
@@ -79,8 +84,6 @@ interface LiveSearchCacheEntry {
 }
 
 const DISCOUNT_RATE = 0.8; // 8折 = 20% OFF
-const TELEGRAM_HANDLE = '@Wendy990031';
-const TELEGRAM_URL = 'https://t.me/Wendy990031';
 
 function discountPrice(price: number): number {
   return Math.round(price * DISCOUNT_RATE);
@@ -281,7 +284,12 @@ export function TravelPlanSection({
   const searchSeqRef = useRef(0);
   const modalBodyRef = useRef<HTMLDivElement | null>(null);
 
-  const t = (k: string, vars?: Record<string, string | number>) => translate(lang, k, vars);
+  const supportConfig = useSiteSupportConfig();
+  const TELEGRAM_HANDLE = supportConfig.telegramHandle;
+  const TELEGRAM_URL = buildTelegramUrl(TELEGRAM_HANDLE);
+
+  const t = (k: string, vars?: Record<string, string | number>) =>
+    applyDynamicSupportHandle(translate(lang, k, vars), supportConfig);
 
   const destProfile = PROFILES.find((p) => p.city === destCity) ?? PROFILES[0];
   const destLabel = `${destProfile.city}, ${destProfile.state}`;

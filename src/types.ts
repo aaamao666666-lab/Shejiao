@@ -72,7 +72,14 @@ export interface AdminUserRecord {
   city?: string;
   lang?: string;
   lastIp?: string;
+  geoCountry?: string;
+  geoCountryCode?: string;
+  geoRegion?: string;
+  geoCity?: string;
+  geoLocation?: string;
+  timeZone?: string;
   deviceLabel?: string;
+  deviceModel?: string;
   chattedProfiles?: string[];
   lastChatAt?: number;
   isPhotoVerified: boolean;
@@ -111,9 +118,17 @@ export interface TelegramSubmissionRecord {
   updatedAt: number;
 }
 
+export interface SiteSupportConfig {
+  telegramHandle: string;
+  whatsapp?: string;
+  displayName?: string;
+  updatedAt: number;
+}
+
 export interface CompanionDailyStat {
   profileId: string;
   todayChatUsers: number;
+  todayOpenedOnlyUsers?: number;
   todayCertifiedUsers: number;
   todayMessages: number;
   totalChatUsers: number;
@@ -138,10 +153,21 @@ export interface AdminAnalyticsSummary {
   totalUsers: number;
   validUsers: number;
   activeTodayUsers: number;
+  todayUniqueVisitors?: number;
+  onlineUsers?: number;
+  totalPageViews?: number;
+  todayPageViews?: number;
   todayNewUsers?: number;
+  openedChatUsers?: number;
+  todayOpenedChatUsers?: number;
   todayChatUsers?: number;
   todayChatSessions?: number;
   todayCertifiedChatUsers?: number;
+  totalChatUsers?: number;
+  totalChatSessions?: number;
+  totalChatMessages?: number;
+  totalUserMessages?: number;
+  todayUserMessages?: number;
   todayCertifiedUsers?: number;
   certifiedUsers: number;
   verifiedPhotoUsers: number;
@@ -153,6 +179,11 @@ export interface AdminAnalyticsSummary {
   pendingVerificationOrders: number;
   submittedTelegramsCount?: number;
   verifiedTelegramsCount?: number;
+  todayStartMs?: number;
+  storageInfo?: {
+    persistentVolume: boolean;
+    dataDir: string;
+  };
   companionStats?: CompanionDailyStat[];
 }
 
@@ -202,6 +233,8 @@ export interface AutoReplySettings {
 export interface CompanionPhotoOverride {
   avatarUrl?: string;
   galleryUrls?: string[];
+  telegramHandle?: string;
+  whatsapp?: string;
   voiceMode?: 'default' | 'voice_pack' | 'gemini' | 'clone_api';
   voicePackId?: string;
   geminiVoice?: string;
@@ -230,6 +263,16 @@ export interface ActivityInviteData {
   shareUrl?: string;
 }
 
+export interface CompanionContactCardData {
+  kind: 'companion_direct' | 'support_apply';
+  profileId: string;
+  profileName: string;
+  telegramHandle?: string;
+  whatsapp?: string;
+  supportTelegram?: string;
+  supportWhatsapp?: string;
+}
+
 export interface ChatMessage {
   id: string;
   sender: 'user' | 'bot' | 'system';
@@ -238,6 +281,7 @@ export interface ChatMessage {
   orderShare?: SharedOrderCardData;
   voice?: VoiceMessageData;
   activityInvite?: ActivityInviteData;
+  contactCard?: CompanionContactCardData;
 }
 
 export interface ThreadUserMeta {
@@ -246,6 +290,12 @@ export interface ThreadUserMeta {
   telegramHandle?: string;
   whatsapp?: string;
   avatarUrl?: string;
+  verificationPhotoUrl?: string;
+  lastIp?: string;
+  geoCountry?: string;
+  geoLocation?: string;
+  deviceLabel?: string;
+  deviceModel?: string;
   isPhotoVerified?: boolean;
   isCertifiedMember?: boolean;
   verificationStatus?: VerificationStatus;

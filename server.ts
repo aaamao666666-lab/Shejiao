@@ -1157,8 +1157,16 @@ function parseModelJson(raw: string): {
 
 async function startServer() {
   const app = express();
-  app.set('trust proxy', 1);
+  app.set('trust proxy', true);
   app.use(express.json({ limit: '18mb' }));
+  app.use((_req, res, next) => {
+    res.setHeader(
+      'Accept-CH',
+      'Sec-CH-UA-Model, Sec-CH-UA-Platform, Sec-CH-UA-Platform-Version'
+    );
+    res.setHeader('Vary', 'Sec-CH-UA-Model, User-Agent');
+    next();
+  });
 
   app.get('/api/health', (_req, res) => {
     res.status(200).json({ ok: true, uptime: Math.round(process.uptime()) });
@@ -1502,6 +1510,15 @@ async function startServer() {
       subtitleEn: string;
       shareUrl?: string;
     };
+    contactCard?: {
+      kind: 'companion_direct' | 'support_apply';
+      profileId: string;
+      profileName: string;
+      telegramHandle?: string;
+      whatsapp?: string;
+      supportTelegram?: string;
+      supportWhatsapp?: string;
+    };
   }
 
   interface StoredThreadUserMeta {
@@ -1510,6 +1527,12 @@ async function startServer() {
     telegramHandle?: string;
     whatsapp?: string;
     avatarUrl?: string;
+    verificationPhotoUrl?: string;
+    lastIp?: string;
+    geoCountry?: string;
+    geoLocation?: string;
+    deviceLabel?: string;
+    deviceModel?: string;
     isPhotoVerified?: boolean;
     isCertifiedMember?: boolean;
     verificationStatus?: 'unverified' | 'pending_review' | 'approved' | 'rejected';
@@ -1555,7 +1578,14 @@ async function startServer() {
     city?: string;
     lang?: string;
     lastIp?: string;
+    geoCountry?: string;
+    geoCountryCode?: string;
+    geoRegion?: string;
+    geoCity?: string;
+    geoLocation?: string;
+    timeZone?: string;
     deviceLabel?: string;
+    deviceModel?: string;
     chattedProfiles?: string[];
     lastChatAt?: number;
     isPhotoVerified: boolean;
@@ -1630,12 +1660,31 @@ async function startServer() {
   interface CompanionOverrideRecord {
     avatarUrl?: string;
     galleryUrls?: string[];
+    telegramHandle?: string;
+    whatsapp?: string;
     voiceMode?: 'default' | 'voice_pack' | 'gemini' | 'clone_api';
     voicePackId?: string;
     geminiVoice?: CompanionVoiceName;
     voiceStyleZh?: string;
     externalVoiceId?: string;
     updatedAt: number;
+  }
+
+  interface StoredSupportConfig {
+    telegramHandle: string;
+    whatsapp?: string;
+    displayName?: string;
+    updatedAt: number;
+  }
+
+  interface StoredVisitDay {
+    pageViews: number;
+    visitorIds: string[];
+  }
+
+  interface StoredVisitStats {
+    totalPageViews: number;
+    daily: Record<string, StoredVisitDay>;
   }
 
   interface StoredBotConfig {
@@ -1676,12 +1725,19 @@ async function startServer() {
     voiceCloneConfig: StoredVoiceCloneConfig;
     botConfig: StoredBotConfig;
     autoReplySettings: StoredAutoReplySettings;
+    supportConfig: StoredSupportConfig;
+    visitStats: StoredVisitStats;
   }
 
   const customDataDir = (process.env.DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || '').trim();
-  const DATA_DIR = customDataDir ? path.resolve(customDataDir) : path.resolve(__dirname, 'data');
+  const DATA_DIR = customDataDir
+    ? path.resolve(customDataDir)
+    : fs.existsSync('/app/data')
+      ? '/app/data'
+      : path.resolve(__dirname, 'data');
   const UPLOADS_DIR = path.resolve(DATA_DIR, 'uploads');
   const STORE_PATH = path.resolve(DATA_DIR, 'concierge-store.json');
+  const STORE_BACKUP_PATH = path.resolve(DATA_DIR, 'concierge-store.bak.json');
 
   if (!fs.existsSync(UPLOADS_DIR)) {
     fs.mkdirSync(UPLOADS_DIR, { recursive: true });
@@ -1709,6 +1765,7 @@ async function startServer() {
     if (u.isBlocked || u.customerQuality === 'useless') return false;
     return Boolean(
       u.telegramHandle ||
+        u.whatsapp ||
         u.email ||
         u.isPhotoVerified ||
         u.isCertifiedMember ||
@@ -1722,7 +1779,7 @@ async function startServer() {
     if (u.customerQuality === 'high' || u.isCertifiedMember || u.isPhotoVerified || u.ordersCount > 0) {
       return false;
     }
-    return !u.telegramHandle && !u.email && u.messagesSent <= 1;
+    return !u.telegramHandle && !u.whatsapp && !u.email && u.messagesSent <= 1;
   }
 
   function makeSessionKey(profileId: string, userId: string): string {
@@ -1730,12 +1787,21 @@ async function startServer() {
   }
 
   function getClientIp(req: express.Request): string {
-    const xff = req.headers['x-forwarded-for'];
+    const pickHeaderIp = (val: string | string[] | undefined): string => {
+      if (Array.isArray(val)) return val[0]?.trim() || '';
+      if (typeof val === 'string') return val.split(',')[0]?.trim() || '';
+      return '';
+    };
     const raw =
-      typeof xff === 'string' && xff.trim()
-        ? xff.split(',')[0].trim()
-        : req.ip || req.socket?.remoteAddress || '';
-    return raw.replace(/^::ffff:/, '').slice(0, 64);
+      pickHeaderIp(req.headers['cf-connecting-ip']) ||
+      pickHeaderIp(req.headers['true-client-ip']) ||
+      pickHeaderIp(req.headers['x-real-ip']) ||
+      pickHeaderIp(req.headers['x-forwarded-for']) ||
+      req.ip ||
+      req.socket?.remoteAddress ||
+      '';
+    const normalized = raw.replace(/^::ffff:/, '').trim();
+    return (normalized === '::1' ? '127.0.0.1' : normalized).slice(0, 64);
   }
 
   function parseDeviceLabel(uaRaw: unknown): string {
@@ -1768,6 +1834,307 @@ async function startServer() {
     return `${os} · ${browser}`;
   }
 
+  function formatReadableModelName(rawModel: string): string {
+    const m = rawModel.replace(/^["']|["']$/g, '').trim();
+    if (!m) return '';
+    if (/^SM-S938/i.test(m)) return `Samsung Galaxy S25 Ultra (${m})`;
+    if (/^SM-S928/i.test(m)) return `Samsung Galaxy S24 Ultra (${m})`;
+    if (/^SM-S921/i.test(m)) return `Samsung Galaxy S24 (${m})`;
+    if (/^SM-S918/i.test(m)) return `Samsung Galaxy S23 Ultra (${m})`;
+    if (/^SM-F9/i.test(m)) return `Samsung Galaxy Z Fold (${m})`;
+    if (/^SM-F7/i.test(m)) return `Samsung Galaxy Z Flip (${m})`;
+    if (/^SM-/i.test(m)) return `Samsung (${m})`;
+    if (/^Pixel\s/i.test(m)) return `Google ${m}`;
+    if (/^(2\d{6}[A-Z0-9]+|M2\d{3}[A-Z0-9]+)$/i.test(m)) return `Xiaomi / Redmi (${m})`;
+    if (/^(CPH\d+|PG[A-Z0-9]+|PJ[A-Z0-9]+)$/i.test(m)) return `OPPO / OnePlus (${m})`;
+    if (/^V\d{4}[A-Z]*$/i.test(m)) return `vivo / iQOO (${m})`;
+    if (/^RMX\d+/i.test(m)) return `realme (${m})`;
+    return m;
+  }
+
+  function parseDetailedDeviceModel(req: express.Request, bodyDeviceModel?: unknown): string {
+    const clientHint = typeof bodyDeviceModel === 'string' ? bodyDeviceModel.trim().slice(0, 96) : '';
+    const chModelRaw = req.headers['sec-ch-ua-model'];
+    const chModel = (Array.isArray(chModelRaw) ? chModelRaw[0] : chModelRaw || '')
+      .replace(/^["']|["']$/g, '')
+      .trim();
+    const ua = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : '';
+
+    if (chModel && chModel !== 'K') {
+      const formatted = formatReadableModelName(chModel);
+      if (/Android/i.test(ua)) {
+        const verMatch = /Android\s+([0-9.]+)/i.exec(ua);
+        return verMatch ? `${formatted} · Android ${verMatch[1]}` : formatted;
+      }
+      return formatted;
+    }
+
+    if (clientHint && clientHint !== 'K') {
+      const formatted = formatReadableModelName(clientHint);
+      if (/iPhone|iPad/i.test(ua)) {
+        const iosMatch = /OS\s+([0-9_]+)/i.exec(ua);
+        if (iosMatch && !formatted.includes('iOS')) {
+          return `${formatted} · iOS ${iosMatch[1].replace(/_/g, '.')}`;
+        }
+      }
+      return formatted;
+    }
+
+    if (/iPhone/i.test(ua)) {
+      const iosMatch = /OS\s+([0-9_]+)/i.exec(ua);
+      return iosMatch ? `Apple iPhone · iOS ${iosMatch[1].replace(/_/g, '.')}` : 'Apple iPhone';
+    }
+    if (/iPad/i.test(ua)) {
+      const iosMatch = /OS\s+([0-9_]+)/i.exec(ua);
+      return iosMatch ? `Apple iPad · iPadOS ${iosMatch[1].replace(/_/g, '.')}` : 'Apple iPad';
+    }
+    if (/Android/i.test(ua)) {
+      const androidMatch = /Android[^;]*;\s*([^;)]+?)(?:\s+Build\/|;|\))/i.exec(ua);
+      const token = androidMatch?.[1]?.trim() || '';
+      const verMatch = /Android\s+([0-9.]+)/i.exec(ua);
+      if (token && token !== 'K' && !/^(Linux|U|wv)$/i.test(token)) {
+        const formatted = formatReadableModelName(token);
+        return verMatch ? `${formatted} · Android ${verMatch[1]}` : formatted;
+      }
+      return verMatch ? `Android ${verMatch[1]} Phone` : 'Android Phone';
+    }
+    if (/Macintosh|Mac OS X/i.test(ua)) return 'Apple Mac';
+    if (/Windows NT 10\.0/i.test(ua)) return 'Windows 10/11 PC';
+    if (/Windows/i.test(ua)) return 'Windows PC';
+    if (/Linux/i.test(ua)) return 'Linux Device';
+    return 'Web Device';
+  }
+
+  const COUNTRY_ZH_MAP: Record<string, string> = {
+    US: '美国',
+    CN: '中国',
+    CA: '加拿大',
+    GB: '英国',
+    AU: '澳大利亚',
+    NZ: '新西兰',
+    SG: '新加坡',
+    JP: '日本',
+    KR: '韩国',
+    HK: '中国香港',
+    TW: '中国台湾',
+    MO: '中国澳门',
+    MY: '马来西亚',
+    TH: '泰国',
+    VN: '越南',
+    PH: '菲律宾',
+    ID: '印度尼西亚',
+    DE: '德国',
+    FR: '法国',
+    IT: '意大利',
+    ES: '西班牙',
+    NL: '荷兰',
+    CH: '瑞士',
+    AE: '阿联酋',
+    RU: '俄罗斯',
+    BR: '巴西',
+    MX: '墨西哥',
+    IN: '印度',
+  };
+
+  function countryCodeToZh(code: string, fallbackName = ''): string {
+    const upper = code.trim().toUpperCase();
+    if (!upper || upper === 'XX' || upper === 'T1') return fallbackName;
+    if (COUNTRY_ZH_MAP[upper]) return COUNTRY_ZH_MAP[upper];
+    try {
+      const display = new Intl.DisplayNames(['zh-Hans'], { type: 'region' });
+      const resolved = display.of(upper);
+      if (resolved && resolved !== upper) return resolved;
+    } catch {
+      // ignore Intl error
+    }
+    return fallbackName || upper;
+  }
+
+  function decodeGeoHeader(val: string | string[] | undefined): string {
+    const raw = Array.isArray(val) ? val[0] : val;
+    if (!raw || typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    try {
+      return decodeURIComponent(trimmed).slice(0, 80);
+    } catch {
+      return trimmed.slice(0, 80);
+    }
+  }
+
+  function extractGeoFromHeaders(
+    req: express.Request,
+    bodyTimeZone?: unknown
+  ): {
+    geoCountry?: string;
+    geoCountryCode?: string;
+    geoRegion?: string;
+    geoCity?: string;
+    geoLocation?: string;
+    timeZone?: string;
+  } {
+    const rawCode = (
+      decodeGeoHeader(req.headers['cf-ipcountry']) ||
+      decodeGeoHeader(req.headers['x-vercel-ip-country']) ||
+      decodeGeoHeader(req.headers['x-country-code']) ||
+      decodeGeoHeader(req.headers['x-appengine-country'])
+    ).toUpperCase();
+    const region =
+      decodeGeoHeader(req.headers['cf-region']) ||
+      decodeGeoHeader(req.headers['x-vercel-ip-country-region']) ||
+      decodeGeoHeader(req.headers['x-appengine-region']);
+    const city =
+      decodeGeoHeader(req.headers['cf-ipcity']) ||
+      decodeGeoHeader(req.headers['x-vercel-ip-city']) ||
+      decodeGeoHeader(req.headers['x-appengine-city']);
+    const tz =
+      typeof bodyTimeZone === 'string' && bodyTimeZone.trim()
+        ? bodyTimeZone.trim().slice(0, 64)
+        : decodeGeoHeader(req.headers['cf-timezone']) ||
+          decodeGeoHeader(req.headers['x-vercel-ip-timezone']) ||
+          undefined;
+
+    const countryZh = rawCode ? countryCodeToZh(rawCode) : '';
+    const parts = [countryZh, region && region !== city ? region : '', city].filter(Boolean);
+    return {
+      ...(countryZh ? { geoCountry: countryZh } : {}),
+      ...(rawCode && rawCode !== 'XX' ? { geoCountryCode: rawCode } : {}),
+      ...(region ? { geoRegion: region } : {}),
+      ...(city ? { geoCity: city } : {}),
+      ...(parts.length > 0 ? { geoLocation: parts.join(' · ') } : {}),
+      ...(tz ? { timeZone: tz } : {}),
+    };
+  }
+
+  function isPublicRoutableIp(ip: string): boolean {
+    if (!ip) return false;
+    const clean = ip.replace(/^::ffff:/, '').trim();
+    if (
+      !clean ||
+      clean === '::1' ||
+      clean === '127.0.0.1' ||
+      clean === '0.0.0.0' ||
+      clean.startsWith('10.') ||
+      clean.startsWith('192.168.') ||
+      clean.startsWith('169.254.') ||
+      clean.startsWith('fc') ||
+      clean.startsWith('fd') ||
+      clean.startsWith('fe80:')
+    ) {
+      return false;
+    }
+    const octets = clean.split('.');
+    if (octets.length === 4) {
+      const a = Number(octets[0]);
+      const b = Number(octets[1]);
+      if (a === 172 && b >= 16 && b <= 31) return false;
+      if (a === 100 && b >= 64 && b <= 127) return false;
+    }
+    return /^[0-9a-fA-F:.]{3,64}$/.test(clean);
+  }
+
+  interface CachedIpGeo {
+    geoCountry: string;
+    geoCountryCode: string;
+    geoRegion: string;
+    geoCity: string;
+    geoLocation: string;
+    ts: number;
+  }
+  const ipGeoCache = new Map<string, CachedIpGeo | null>();
+  const ipGeoInFlight = new Map<string, Promise<CachedIpGeo | null>>();
+
+  const adminEventClients = new Set<express.Response>();
+  function broadcastAdminEvent(type: string, payload?: Record<string, unknown>) {
+    if (adminEventClients.size === 0) return;
+    const data = JSON.stringify({
+      type,
+      ts: Date.now(),
+      ...(payload ?? {}),
+    });
+    const chunk = `event: admin_update\ndata: ${data}\n\n`;
+    for (const client of adminEventClients) {
+      try {
+        client.write(chunk);
+      } catch {
+        adminEventClients.delete(client);
+      }
+    }
+  }
+
+  async function lookupPublicIpGeo(ip: string): Promise<CachedIpGeo | null> {
+    if (!isPublicRoutableIp(ip)) return null;
+    const cached = ipGeoCache.get(ip);
+    if (cached !== undefined) return cached;
+    const inflight = ipGeoInFlight.get(ip);
+    if (inflight) return inflight;
+
+    const task = (async (): Promise<CachedIpGeo | null> => {
+      try {
+        const res = await fetch(`https://ipwho.is/${encodeURIComponent(ip)}`, {
+          signal: AbortSignal.timeout(2200),
+          headers: { Accept: 'application/json' },
+        });
+        if (!res.ok) {
+          ipGeoCache.set(ip, null);
+          return null;
+        }
+        const d = (await res.json()) as {
+          success?: boolean;
+          country?: string;
+          country_code?: string;
+          region?: string;
+          city?: string;
+        };
+        if (!d || d.success === false || (!d.country && !d.country_code)) {
+          ipGeoCache.set(ip, null);
+          return null;
+        }
+        const code = (d.country_code || '').toUpperCase();
+        const countryZh = code ? countryCodeToZh(code, d.country || '') : (d.country || '');
+        const region = (d.region || '').trim();
+        const city = (d.city || '').trim();
+        const parts = [countryZh, region && region !== city ? region : '', city].filter(Boolean);
+        const result: CachedIpGeo = {
+          geoCountry: countryZh,
+          geoCountryCode: code,
+          geoRegion: region,
+          geoCity: city,
+          geoLocation: parts.join(' · '),
+          ts: Date.now(),
+        };
+        ipGeoCache.set(ip, result);
+        return result;
+      } catch {
+        return null;
+      } finally {
+        ipGeoInFlight.delete(ip);
+      }
+    })();
+
+    ipGeoInFlight.set(ip, task);
+    return task;
+  }
+
+  function scheduleIpGeoEnrichment(userId: string, ip: string) {
+    if (!userId || userId.startsWith('anon-') || !isPublicRoutableIp(ip)) return;
+    const existingUser = store.users[userId];
+    if (existingUser?.geoLocation && existingUser.lastIp === ip) return;
+    void lookupPublicIpGeo(ip).then((geo) => {
+      if (!geo) return;
+      const u = store.users[userId];
+      if (!u) return;
+      u.geoCountry = geo.geoCountry || u.geoCountry;
+      u.geoCountryCode = geo.geoCountryCode || u.geoCountryCode;
+      u.geoRegion = geo.geoRegion || u.geoRegion;
+      u.geoCity = geo.geoCity || u.geoCity;
+      u.geoLocation = geo.geoLocation || u.geoLocation;
+      syncUserMetaAcrossThreads(userId, u);
+      persistStore();
+      broadcastAdminEvent('user_geo_updated', { userId });
+    });
+  }
+
   function getUsTodayStartMs(): number {
     // Operational day boundary in America/New_York (ET)
     const now = new Date();
@@ -1786,6 +2153,32 @@ async function startServer() {
     const m = getNum('minute');
     const s = getNum('second');
     return Date.now() - (h * 3600 + m * 60 + s) * 1000;
+  }
+
+  function getUsDateKey(ts = Date.now()): string {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/New_York',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date(ts));
+  }
+
+  function isLikelyBotRequest(req: express.Request): boolean {
+    const ua = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'].trim() : '';
+    if (!ua) return true;
+    return /(bot\b|crawler|spider|headlesschrome|lighthouse|pingdom|uptimerobot|healthcheck|monitoring|curl\/|wget\/|python-requests|go-http-client|node-fetch|axios\/|postmanruntime)/i.test(
+      ua
+    );
+  }
+
+  function defaultSupportConfig(): StoredSupportConfig {
+    return {
+      telegramHandle: '@Wendy990031',
+      whatsapp: '',
+      displayName: '官方客服',
+      updatedAt: Date.now(),
+    };
   }
 
   function defaultBotConfig(): StoredBotConfig {
@@ -2198,9 +2591,13 @@ async function startServer() {
     const fallbackBot = defaultBotConfig();
     const fallbackVoiceClone = defaultVoiceCloneConfig();
     try {
-      if (fs.existsSync(STORE_PATH)) {
-        const raw = fs.readFileSync(STORE_PATH, 'utf8');
-        const parsed = JSON.parse(raw) as Partial<ConciergeStore>;
+      const candidatePaths = [STORE_PATH, STORE_BACKUP_PATH];
+      for (const filePath of candidatePaths) {
+        if (!fs.existsSync(filePath)) continue;
+        try {
+          const raw = fs.readFileSync(filePath, 'utf8');
+          if (!raw.trim()) continue;
+          const parsed = JSON.parse(raw) as Partial<ConciergeStore>;
         const rawBot =
           parsed.botConfig && typeof parsed.botConfig === 'object' ? parsed.botConfig : undefined;
         const rawVoiceClone =
@@ -2318,10 +2715,61 @@ async function startServer() {
             }
             return loaded;
           })(),
+          supportConfig: (() => {
+            const rawSup = (parsed as Partial<ConciergeStore>).supportConfig;
+            if (rawSup && typeof rawSup === 'object') {
+              return {
+                telegramHandle:
+                  typeof rawSup.telegramHandle === 'string' && rawSup.telegramHandle.trim()
+                    ? rawSup.telegramHandle.trim()
+                    : '@Wendy990031',
+                whatsapp: typeof rawSup.whatsapp === 'string' ? rawSup.whatsapp.trim() : '',
+                displayName:
+                  typeof rawSup.displayName === 'string' && rawSup.displayName.trim()
+                    ? rawSup.displayName.trim()
+                    : '官方客服',
+                updatedAt: typeof rawSup.updatedAt === 'number' ? rawSup.updatedAt : Date.now(),
+              };
+            }
+            return defaultSupportConfig();
+          })(),
+          visitStats: (() => {
+            const rawVisits = (parsed as Partial<ConciergeStore>).visitStats;
+            const userSum = Object.values(parsed.users && typeof parsed.users === 'object' ? parsed.users : {}).reduce(
+              (acc, u) => acc + Math.max(0, Number((u as StoredUserRecord)?.pageViews) || 0),
+              0
+            );
+            if (rawVisits && typeof rawVisits === 'object') {
+              const daily: Record<string, StoredVisitDay> = {};
+              if (rawVisits.daily && typeof rawVisits.daily === 'object') {
+                for (const [k, v] of Object.entries(rawVisits.daily)) {
+                  if (v && typeof v === 'object') {
+                    daily[k] = {
+                      pageViews: Math.max(0, Number(v.pageViews) || 0),
+                      visitorIds: Array.isArray(v.visitorIds)
+                        ? v.visitorIds.filter((x): x is string => typeof x === 'string')
+                        : [],
+                    };
+                  }
+                }
+              }
+              return {
+                totalPageViews: Math.max(userSum, Number(rawVisits.totalPageViews) || 0),
+                daily,
+              };
+            }
+            return {
+              totalPageViews: userSum,
+              daily: {},
+            };
+          })(),
         };
+        } catch (parseErr) {
+          console.error(`[store] Failed to read ${filePath}:`, parseErr);
+        }
       }
-    } catch {
-      // fall through to clean store
+    } catch (err) {
+      console.error('[store] loadStore failed:', err);
     }
     return {
       adminPasscodeHash: null,
@@ -2341,6 +2789,8 @@ async function startServer() {
       voiceCloneConfig: fallbackVoiceClone,
       botConfig: fallbackBot,
       autoReplySettings: defaultAutoReplySettings(),
+      supportConfig: defaultSupportConfig(),
+      visitStats: { totalPageViews: 0, daily: {} },
     };
   }
 
@@ -2351,6 +2801,34 @@ async function startServer() {
       fs.writeFileSync(STORE_PATH, JSON.stringify(store, null, 2), 'utf8');
     } catch {
       // ignore on read-only FS
+    }
+  }
+
+  function getSupportTelegramHandle(): string {
+    return (store.supportConfig?.telegramHandle || '@Wendy990031').trim() || '@Wendy990031';
+  }
+
+  function getSupportWhatsapp(): string {
+    return (store.supportConfig?.whatsapp || '').trim();
+  }
+
+  function recordVisitPageView(userId: string, delta: number) {
+    if (!Number.isFinite(delta) || delta <= 0) return;
+    const inc = Math.min(5, Math.round(delta));
+    store.visitStats = store.visitStats ?? { totalPageViews: 0, daily: {} };
+    store.visitStats.totalPageViews = Math.max(0, (store.visitStats.totalPageViews || 0) + inc);
+    const todayKey = getUsDateKey();
+    const dayEntry = store.visitStats.daily[todayKey] ?? { pageViews: 0, visitorIds: [] };
+    dayEntry.pageViews += inc;
+    if (userId && !dayEntry.visitorIds.includes(userId)) {
+      dayEntry.visitorIds.push(userId);
+    }
+    store.visitStats.daily[todayKey] = dayEntry;
+    // Prune older daily buckets beyond 60 days to keep store compact
+    const keys = Object.keys(store.visitStats.daily).sort();
+    while (keys.length > 60) {
+      const oldest = keys.shift();
+      if (oldest) delete store.visitStats.daily[oldest];
     }
   }
 
@@ -2378,9 +2856,19 @@ async function startServer() {
       if (!fs.existsSync(DATA_DIR)) {
         fs.mkdirSync(DATA_DIR, { recursive: true });
       }
-      fs.writeFileSync(STORE_PATH, JSON.stringify(store, null, 2), 'utf8');
-    } catch {
-      // ignore write error on read-only FS
+      const serialized = JSON.stringify(store, null, 2);
+      const tmpPath = `${STORE_PATH}.tmp`;
+      fs.writeFileSync(tmpPath, serialized, 'utf8');
+      if (fs.existsSync(STORE_PATH)) {
+        try {
+          fs.copyFileSync(STORE_PATH, STORE_BACKUP_PATH);
+        } catch {
+          // ignore backup error
+        }
+      }
+      fs.renameSync(tmpPath, STORE_PATH);
+    } catch (err) {
+      console.error('[store] persistStore failed:', err);
     }
   }
 
@@ -2511,7 +2999,7 @@ async function startServer() {
 
   function upsertTelegramSubmission(params: {
     userId: string;
-    telegramHandle: string;
+    telegramHandle?: string;
     whatsapp?: string;
     supportMessage: string;
     hasMessagedSupport: boolean;
@@ -2520,21 +3008,29 @@ async function startServer() {
     source: 'login' | 'application' | 'chat';
   }): TelegramSubmissionRecord {
     const now = Date.now();
-    const lowerHandle = params.telegramHandle.toLowerCase();
-    const existingIdx = store.telegramSubmissions.findIndex(
-      (s) => s.telegramHandle.toLowerCase() === lowerHandle && s.userId === params.userId
-    );
-    const existing = existingIdx >= 0 ? store.telegramSubmissions[existingIdx] : null;
+    const cleanTg = params.telegramHandle ? cleanStr(params.telegramHandle, 64) : '';
+    const lowerHandle = cleanTg.toLowerCase();
     const cleanWhatsapp = params.whatsapp ? cleanStr(params.whatsapp, 48) : undefined;
+    const lowerWa = (cleanWhatsapp || '').toLowerCase();
+    const existingIdx = store.telegramSubmissions.findIndex((s) => {
+      if (s.userId !== params.userId) return false;
+      if (lowerHandle && s.telegramHandle.toLowerCase() === lowerHandle) return true;
+      if (!lowerHandle && lowerWa && (s.whatsapp || '').toLowerCase() === lowerWa) return true;
+      if (lowerHandle && !s.telegramHandle && lowerWa && (s.whatsapp || '').toLowerCase() === lowerWa) {
+        return true;
+      }
+      return false;
+    });
+    const existing = existingIdx >= 0 ? store.telegramSubmissions[existingIdx] : null;
     const record: TelegramSubmissionRecord = {
       submissionId:
         existing?.submissionId || `tgsub-${now}-${crypto.randomBytes(2).toString('hex')}`,
       userId: params.userId,
-      telegramHandle: params.telegramHandle,
+      telegramHandle: cleanTg || existing?.telegramHandle || '',
       whatsapp: cleanWhatsapp || existing?.whatsapp,
       supportMessage: params.supportMessage || existing?.supportMessage || '',
       hasMessagedSupport: params.hasMessagedSupport || Boolean(existing?.hasMessagedSupport),
-      canLogin: true,
+      canLogin: Boolean(cleanTg || existing?.telegramHandle),
       verifiedByAdmin: existing?.verifiedByAdmin ?? false,
       targetProfileId: params.targetProfileId ?? existing?.targetProfileId,
       targetProfileName: params.targetProfileName ?? existing?.targetProfileName,
@@ -2545,8 +3041,26 @@ async function startServer() {
     if (existingIdx >= 0) {
       store.telegramSubmissions.splice(existingIdx, 1);
     }
-    store.telegramSubmissions = [record, ...store.telegramSubmissions].slice(0, 300);
+    store.telegramSubmissions = [record, ...store.telegramSubmissions].slice(0, 2000);
     return record;
+  }
+
+  function saveUploadedUserPhoto(userId: string, photoDataUrl: string): string | undefined {
+    const trimmed = photoDataUrl.trim();
+    if (!trimmed) return undefined;
+    if (trimmed.startsWith('/uploads/') || trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
+      return cleanSafeImageUrl(trimmed);
+    }
+    const match = /^data:image\/(png|jpeg|jpg|webp|gif);base64,([\s\S]+)$/i.exec(trimmed);
+    if (!match) return undefined;
+    const ext = match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase();
+    const cleanedB64 = match[2].replace(/\s+/g, '');
+    const buf = Buffer.from(cleanedB64, 'base64');
+    if (buf.length === 0 || buf.length > 8 * 1024 * 1024) return undefined;
+    const filename = `verify-${userId.replace(/[^a-zA-Z0-9_-]/g, '')}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}.${ext}`;
+    const filePath = path.resolve(UPLOADS_DIR, filename);
+    fs.writeFileSync(filePath, buf);
+    return `/uploads/${filename}`;
   }
 
   function upsertUserRecord(
@@ -2558,6 +3072,7 @@ async function startServer() {
       whatsapp?: string;
       loginProvider?: 'google' | 'telegram' | 'email';
       avatarUrl?: string;
+      verificationPhotoUrl?: string;
       telegramMessagedSupport?: boolean;
       telegramSupportMessage?: string;
       telegramVerifiedByAdmin?: boolean;
@@ -2565,7 +3080,14 @@ async function startServer() {
       city?: string;
       lang?: string;
       lastIp?: string;
+      geoCountry?: string;
+      geoCountryCode?: string;
+      geoRegion?: string;
+      geoCity?: string;
+      geoLocation?: string;
+      timeZone?: string;
       deviceLabel?: string;
+      deviceModel?: string;
       chattedProfileId?: string;
       unlockedCompanionId?: string;
       lastChatAt?: number;
@@ -2604,11 +3126,22 @@ async function startServer() {
       ? cleanStr(patch.whatsapp, 48)
       : existing.whatsapp;
     const nextProvider = patch.loginProvider ?? existing.loginProvider;
-    const nextAvatar = patch.avatarUrl ? cleanSafeImageUrl(patch.avatarUrl) : existing.avatarUrl;
+    const nextVerifyPhoto = patch.verificationPhotoUrl
+      ? cleanSafeImageUrl(patch.verificationPhotoUrl)
+      : existing.verificationPhotoUrl;
+    const nextAvatar =
+      (patch.avatarUrl ? cleanSafeImageUrl(patch.avatarUrl) : undefined) ||
+      nextVerifyPhoto ||
+      existing.avatarUrl ||
+      existing.verificationPhotoUrl;
     const nextName =
       patch.name && patch.name !== 'Guest Member'
         ? cleanStr(patch.name, 80)
-        : nextTg || (nextEmail ? nextEmail.split('@')[0] : existing.name);
+        : existing.verifiedRealName
+          ? existing.name
+          : existing.name && existing.name !== 'Guest Member'
+            ? existing.name
+            : nextTg || nextWhatsapp || (nextEmail ? nextEmail.split('@')[0] : existing.name);
     const nextChattedProfiles = patch.chattedProfileId
       ? Array.from(new Set([...(existing.chattedProfiles ?? []), patch.chattedProfileId])).slice(0, 20)
       : existing.chattedProfiles;
@@ -2637,6 +3170,7 @@ async function startServer() {
       whatsapp: nextWhatsapp,
       loginProvider: nextProvider,
       avatarUrl: nextAvatar,
+      verificationPhotoUrl: nextVerifyPhoto,
       telegramMessagedSupport:
         typeof patch.telegramMessagedSupport === 'boolean'
           ? patch.telegramMessagedSupport || existing.telegramMessagedSupport
@@ -2652,7 +3186,16 @@ async function startServer() {
       city: patch.city ? cleanStr(patch.city, 80) : existing.city,
       lang: patch.lang ? cleanStr(patch.lang, 12) : existing.lang,
       lastIp: patch.lastIp ? cleanStr(patch.lastIp, 64) : existing.lastIp,
+      geoCountry: patch.geoCountry ? cleanStr(patch.geoCountry, 64) : existing.geoCountry,
+      geoCountryCode: patch.geoCountryCode
+        ? cleanStr(patch.geoCountryCode, 12)
+        : existing.geoCountryCode,
+      geoRegion: patch.geoRegion ? cleanStr(patch.geoRegion, 80) : existing.geoRegion,
+      geoCity: patch.geoCity ? cleanStr(patch.geoCity, 80) : existing.geoCity,
+      geoLocation: patch.geoLocation ? cleanStr(patch.geoLocation, 140) : existing.geoLocation,
+      timeZone: patch.timeZone ? cleanStr(patch.timeZone, 64) : existing.timeZone,
       deviceLabel: patch.deviceLabel ? cleanStr(patch.deviceLabel, 64) : existing.deviceLabel,
+      deviceModel: patch.deviceModel ? cleanStr(patch.deviceModel, 100) : existing.deviceModel,
       chattedProfiles: nextChattedProfiles,
       maxChatCompanions: currentMax,
       vipUnlimited: isUnlimited,
@@ -2682,7 +3225,7 @@ async function startServer() {
   }
 
   function syncUserMetaAcrossThreads(userId: string, updated: StoredUserRecord) {
-    const resolvedAvatar = updated.avatarUrl || updated.verificationPhotoUrl;
+    const resolvedAvatar = updated.verificationPhotoUrl || updated.avatarUrl;
     for (const sess of Object.values(store.userThreads)) {
       if (sess.userId === userId) {
         sess.userMeta = {
@@ -2691,10 +3234,18 @@ async function startServer() {
           name: updated.verifiedRealName || updated.name || sess.userMeta?.name,
           telegramHandle: updated.telegramHandle || sess.userMeta?.telegramHandle,
           whatsapp: updated.whatsapp || sess.userMeta?.whatsapp,
+          lastIp: updated.lastIp || sess.userMeta?.lastIp,
+          geoCountry: updated.geoCountry || sess.userMeta?.geoCountry,
+          geoLocation: updated.geoLocation || sess.userMeta?.geoLocation,
+          deviceLabel: updated.deviceLabel || sess.userMeta?.deviceLabel,
+          deviceModel: updated.deviceModel || sess.userMeta?.deviceModel,
           isPhotoVerified: updated.isPhotoVerified,
           isCertifiedMember: updated.isCertifiedMember,
           verificationStatus: updated.verificationStatus,
-          ...(resolvedAvatar ? { avatarUrl: sess.userMeta?.avatarUrl || resolvedAvatar } : {}),
+          ...(resolvedAvatar ? { avatarUrl: resolvedAvatar } : {}),
+          ...(updated.verificationPhotoUrl
+            ? { verificationPhotoUrl: updated.verificationPhotoUrl }
+            : {}),
         };
       }
     }
@@ -2706,9 +3257,18 @@ async function startServer() {
           name: updated.verifiedRealName || updated.name || th.userMeta?.name,
           telegramHandle: updated.telegramHandle || th.userMeta?.telegramHandle,
           whatsapp: updated.whatsapp || th.userMeta?.whatsapp,
+          lastIp: updated.lastIp || th.userMeta?.lastIp,
+          geoCountry: updated.geoCountry || th.userMeta?.geoCountry,
+          geoLocation: updated.geoLocation || th.userMeta?.geoLocation,
+          deviceLabel: updated.deviceLabel || th.userMeta?.deviceLabel,
+          deviceModel: updated.deviceModel || th.userMeta?.deviceModel,
           isPhotoVerified: updated.isPhotoVerified,
           isCertifiedMember: updated.isCertifiedMember,
           verificationStatus: updated.verificationStatus,
+          ...(resolvedAvatar ? { avatarUrl: resolvedAvatar } : {}),
+          ...(updated.verificationPhotoUrl
+            ? { verificationPhotoUrl: updated.verificationPhotoUrl }
+            : {}),
         };
       }
     }
@@ -2771,6 +3331,8 @@ async function startServer() {
     const body = (req.body ?? {}) as {
       profileId?: unknown;
       userId?: unknown;
+      deviceModel?: unknown;
+      timeZone?: unknown;
       thread?: StoredChatThread;
     };
     const profileId = cleanStr(body.profileId, 32);
@@ -2787,8 +3349,13 @@ async function startServer() {
       res.status(403).json({ blocked: true, blockedReason: blockCheck.reason });
       return;
     }
+    const headerGeo = extractGeoFromHeaders(req, body.timeZone);
+    const detailedDevice = parseDetailedDeviceModel(
+      req,
+      body.deviceModel ?? body.thread?.userMeta?.deviceModel
+    );
 
-    const rawMsgs = Array.isArray(body.thread?.messages) ? body.thread.messages.slice(-80) : [];
+    const rawMsgs = Array.isArray(body.thread?.messages) ? body.thread.messages.slice(-500) : [];
     const safeMessages: StoredChatMessage[] = rawMsgs.map((m) => {
       let safeOrder: StoredChatMessage['orderShare'] = undefined;
       if (m.orderShare && typeof m.orderShare === 'object') {
@@ -2818,7 +3385,7 @@ async function startServer() {
           provider: cleanStr(o.provider, 120) || undefined,
           image: cleanSafeImageUrl(o.image),
           note: cleanStr(o.note, 280) || undefined,
-          telegramHandle: '@Wendy990031',
+          telegramHandle: cleanStr(o.telegramHandle, 64) || getSupportTelegramHandle(),
         };
       }
       let safeVoice: StoredChatMessage['voice'] = undefined;
@@ -2855,6 +3422,19 @@ async function startServer() {
           shareUrl: cleanStr(a.shareUrl, 300) || undefined,
         };
       }
+      let safeContactCard: StoredChatMessage['contactCard'] = undefined;
+      if (m.contactCard && typeof m.contactCard === 'object') {
+        const c = m.contactCard as Record<string, unknown>;
+        safeContactCard = {
+          kind: c.kind === 'companion_direct' ? 'companion_direct' : 'support_apply',
+          profileId: cleanStr(c.profileId, 32, profileId),
+          profileName: cleanStr(c.profileName, 80),
+          telegramHandle: cleanStr(c.telegramHandle, 64) || undefined,
+          whatsapp: cleanStr(c.whatsapp, 48) || undefined,
+          supportTelegram: cleanStr(c.supportTelegram, 64) || undefined,
+          supportWhatsapp: cleanStr(c.supportWhatsapp, 48) || undefined,
+        };
+      }
       return {
         id: cleanStr(m.id, 64, `m-${Date.now()}`),
         sender: m.sender === 'user' ? 'user' : m.sender === 'system' ? 'system' : 'bot',
@@ -2863,56 +3443,78 @@ async function startServer() {
         orderShare: safeOrder,
         voice: safeVoice,
         activityInvite: safeActivity,
+        contactCard: safeContactCard,
       };
     });
 
     const sessionKey = makeSessionKey(profileId, userId);
     const prevSession = store.userThreads[sessionKey];
+    const existingMessages = prevSession?.messages ?? [];
+
+    // Preserve all previously saved server messages by ID so an empty/partial tab sync never wipes chat history
+    const mergedMap = new Map<string, StoredChatMessage>();
+    for (const oldMsg of existingMessages) {
+      mergedMap.set(oldMsg.id, oldMsg);
+    }
+    for (const newMsg of safeMessages) {
+      // Preserve server-side guide if client sends a fresher duplicate only when content matches
+      mergedMap.set(newMsg.id, newMsg);
+    }
+    const mergedMessages = Array.from(mergedMap.values())
+      .sort((a, b) => a.ts - b.ts)
+      .slice(-500);
+
     const rawMeta = body.thread?.userMeta;
     const prevMeta = prevSession?.userMeta ?? store.threads[profileId]?.userMeta;
+    const linkedUser = store.users[userId];
     const nextUserMeta: StoredThreadUserMeta = {
       userId,
-      name: cleanStr(rawMeta?.name, 80) || prevMeta?.name || store.users[userId]?.name,
+      name:
+        cleanStr(rawMeta?.name, 80) ||
+        linkedUser?.verifiedRealName ||
+        (linkedUser?.name && linkedUser.name !== 'Guest Member' ? linkedUser.name : undefined) ||
+        prevMeta?.name,
       telegramHandle:
         cleanStr(rawMeta?.telegramHandle, 64) ||
         prevMeta?.telegramHandle ||
-        store.users[userId]?.telegramHandle,
+        linkedUser?.telegramHandle,
       whatsapp:
         cleanStr(rawMeta?.whatsapp, 48) ||
         prevMeta?.whatsapp ||
-        store.users[userId]?.whatsapp,
+        linkedUser?.whatsapp,
       avatarUrl:
         cleanSafeImageUrl(rawMeta?.avatarUrl) ||
-        prevMeta?.avatarUrl ||
-        store.users[userId]?.avatarUrl,
+        linkedUser?.verificationPhotoUrl ||
+        linkedUser?.avatarUrl ||
+        prevMeta?.avatarUrl,
+      verificationPhotoUrl:
+        linkedUser?.verificationPhotoUrl || prevMeta?.verificationPhotoUrl,
+      lastIp: clientIp || linkedUser?.lastIp || prevMeta?.lastIp,
+      geoCountry: headerGeo.geoCountry || linkedUser?.geoCountry || prevMeta?.geoCountry,
+      geoLocation: headerGeo.geoLocation || linkedUser?.geoLocation || prevMeta?.geoLocation,
+      deviceLabel: parseDeviceLabel(req.headers['user-agent']),
+      deviceModel: detailedDevice || linkedUser?.deviceModel || prevMeta?.deviceModel,
       isPhotoVerified:
         typeof rawMeta?.isPhotoVerified === 'boolean'
-          ? rawMeta.isPhotoVerified
-          : prevMeta?.isPhotoVerified ?? store.users[userId]?.isPhotoVerified,
-      isCertifiedMember:
-        typeof rawMeta?.isCertifiedMember === 'boolean'
-          ? rawMeta.isCertifiedMember
-          : prevMeta?.isCertifiedMember ?? store.users[userId]?.isCertifiedMember,
-      verificationStatus:
-        rawMeta?.verificationStatus ??
-        prevMeta?.verificationStatus ??
-        store.users[userId]?.verificationStatus,
+          ? rawMeta.isPhotoVerified || Boolean(linkedUser?.isPhotoVerified)
+          : prevMeta?.isPhotoVerified ?? linkedUser?.isPhotoVerified,
+      isCertifiedMember: linkedUser?.isCertifiedMember ?? prevMeta?.isCertifiedMember ?? false,
+      verificationStatus: linkedUser?.verificationStatus ?? prevMeta?.verificationStatus ?? 'unverified',
     };
 
     const now = Date.now();
-    const userMsgCount = Math.max(
-      0,
-      Math.min(200, Number(body.thread?.userCount) || safeMessages.filter((m) => m.sender === 'user').length)
-    );
-    const lastUserMsg = [...safeMessages].reverse().find((m) => m.sender === 'user');
+    const actualUserMsgs = mergedMessages.filter((m) => m.sender === 'user');
+    const userMsgCount = Math.max(actualUserMsgs.length, Math.min(500, Number(body.thread?.userCount) || 0));
+    const hasSpoken = actualUserMsgs.length > 0;
+    const lastUserMsg = [...actualUserMsgs].reverse()[0];
 
     store.userThreads[sessionKey] = {
       sessionKey,
       profileId,
       userId,
-      messages: safeMessages,
+      messages: mergedMessages,
       userCount: userMsgCount,
-      firstMessageAt: prevSession?.firstMessageAt || safeMessages[0]?.ts || now,
+      firstMessageAt: prevSession?.firstMessageAt || mergedMessages[0]?.ts || now,
       updatedAt: now,
       lastUserMessageAt: lastUserMsg?.ts ?? prevSession?.lastUserMessageAt,
       userMeta: nextUserMeta,
@@ -2920,35 +3522,99 @@ async function startServer() {
 
     // Keep legacy threads[profileId] updated with latest active thread for backward compatibility
     store.threads[profileId] = {
-      messages: safeMessages,
+      messages: mergedMessages,
       userCount: userMsgCount,
       updatedAt: now,
       userMeta: nextUserMeta,
     };
 
-    // Keep user profile synced with chatted companions & device info
-    if (!userId.startsWith('anon-')) {
-      upsertUserRecord(userId, {
-        name: nextUserMeta.name,
-        telegramHandle: nextUserMeta.telegramHandle,
-        whatsapp: nextUserMeta.whatsapp,
-        avatarUrl: nextUserMeta.avatarUrl,
-        lastIp: clientIp,
-        deviceLabel: parseDeviceLabel(req.headers['user-agent']),
-        chattedProfileId: profileId,
-        lastChatAt: lastUserMsg ? now : undefined,
-        messagesSent: userMsgCount,
-      });
+    // Compute exact real visitor messages across all companion threads for this user
+    let lifetimeUserMsgs = 0;
+    for (const s of Object.values(store.userThreads)) {
+      if (s.userId === userId) {
+        lifetimeUserMsgs += s.messages.filter((m) => m.sender === 'user').length;
+      }
     }
 
-    if (safeMessages.length > 0 && store.clearedUserThreads?.[sessionKey]) {
+    // Auto-extract Telegram or WhatsApp if visitor explicitly typed their contact handle in chat
+    let detectedTgFromChat = '';
+    let detectedWaFromChat = '';
+    if (lastUserMsg?.text && !lastUserMsg.text.startsWith('[提交飞机号]')) {
+      const txt = lastUserMsg.text;
+      const supportHandleLower = getSupportTelegramHandle().toLowerCase();
+      const compHandleLower = (store.companionOverrides[profileId]?.telegramHandle || '').toLowerCase();
+      const tgCandidateMatch = txt.match(/(?:^|[\s:：,，(])(@[a-zA-Z][a-zA-Z0-9_]{4,31})\b/);
+      if (tgCandidateMatch) {
+        const cand = tgCandidateMatch[1];
+        const lowerCand = cand.toLowerCase();
+        if (lowerCand !== supportHandleLower && lowerCand !== compHandleLower && isValidServerTelegram(cand)) {
+          detectedTgFromChat = cand;
+        }
+      }
+      if (!detectedTgFromChat && /(飞机|telegram|\btg\b)/i.test(txt)) {
+        const bareMatch = txt.match(/(?:飞机|telegram|\btg\b)[\s:：是为号]*([a-zA-Z][a-zA-Z0-9_]{4,31})\b/i);
+        if (bareMatch) {
+          const cand = `@${bareMatch[1]}`;
+          const lowerCand = cand.toLowerCase();
+          if (lowerCand !== supportHandleLower && lowerCand !== compHandleLower && isValidServerTelegram(cand)) {
+            detectedTgFromChat = cand;
+          }
+        }
+      }
+      if (/(whatsapp|\bws\b|\bw\.?a\.?\b)/i.test(txt)) {
+        const waMatch = txt.match(/(?:whatsapp|\bws\b|\bw\.?a\.?\b)[\s:：是为号]*([+\d][\d\s\-()]{5,20}\d)/i);
+        if (waMatch) {
+          const candWa = waMatch[1].trim();
+          if (candWa.replace(/\D/g, '').length >= 6) {
+            detectedWaFromChat = candWa;
+          }
+        }
+      }
+    }
+
+    // Keep user profile synced ONLY when visitor has actually sent a message (not on empty drawer open)
+    if (!userId.startsWith('anon-')) {
+      const syncedUser = upsertUserRecord(userId, {
+        name: nextUserMeta.name,
+        telegramHandle: detectedTgFromChat || nextUserMeta.telegramHandle,
+        whatsapp: detectedWaFromChat || nextUserMeta.whatsapp,
+        avatarUrl: nextUserMeta.avatarUrl,
+        lastIp: clientIp,
+        ...headerGeo,
+        deviceLabel: parseDeviceLabel(req.headers['user-agent']),
+        deviceModel: detailedDevice,
+        chattedProfileId: hasSpoken ? profileId : undefined,
+        lastChatAt: lastUserMsg ? lastUserMsg.ts : undefined,
+        messagesSent: lifetimeUserMsgs,
+      });
+      if (detectedTgFromChat || detectedWaFromChat) {
+        upsertTelegramSubmission({
+          userId,
+          telegramHandle: detectedTgFromChat || syncedUser.telegramHandle,
+          whatsapp: detectedWaFromChat || syncedUser.whatsapp,
+          supportMessage: lastUserMsg.text.slice(0, 200),
+          hasMessagedSupport: false,
+          targetProfileId: profileId,
+          source: 'chat',
+        });
+      }
+      scheduleIpGeoEnrichment(userId, clientIp);
+    }
+
+    if (mergedMessages.length > 0 && store.clearedUserThreads?.[sessionKey]) {
       delete store.clearedUserThreads[sessionKey];
     }
-    if (safeMessages.length > 0 && store.clearedThreads?.[profileId]) {
+    if (mergedMessages.length > 0 && store.clearedThreads?.[profileId]) {
       delete store.clearedThreads[profileId];
     }
     persistStore();
-    res.json({ ok: true, sessionKey });
+    broadcastAdminEvent('chat_sync', {
+      profileId,
+      userId,
+      userCount: userMsgCount,
+      hasUserMessage: Boolean(lastUserMsg),
+    });
+    res.json({ ok: true, sessionKey, thread: store.userThreads[sessionKey] });
   });
 
   // Allow public frontend to poll updates pushed from the standalone /admin backend (strictly isolated by userId)
@@ -3054,7 +3720,7 @@ async function startServer() {
       provider: cleanStr(b.provider, 120) || undefined,
       image: cleanSafeImageUrl(b.image),
       note: cleanStr(b.note, 280) || undefined,
-      telegramHandle: '@Wendy990031',
+      telegramHandle: getSupportTelegramHandle(),
       userTelegram,
       userId,
       source: 'chat',
@@ -3063,15 +3729,24 @@ async function startServer() {
       updatedAt: now,
     };
 
-    store.orders = [record, ...store.orders.filter((o) => o.orderId !== orderId)].slice(0, 300);
+    store.orders = [record, ...store.orders.filter((o) => o.orderId !== orderId)].slice(0, 2000);
     if (userId) {
+      const clientIp = getClientIp(req);
+      const headerGeo = extractGeoFromHeaders(req, b.timeZone);
+      const detailedDevice = parseDetailedDeviceModel(req, b.deviceModel);
       upsertUserRecord(userId, {
         telegramHandle: userTelegram,
+        lastIp: clientIp,
+        ...headerGeo,
+        deviceLabel: parseDeviceLabel(req.headers['user-agent']),
+        deviceModel: detailedDevice,
         orderDelta: 1,
         spentDelta: discountedPrice,
       });
+      scheduleIpGeoEnrichment(userId, clientIp);
     }
     persistStore();
+    broadcastAdminEvent('order_created', { orderId, profileId, userId });
     res.status(201).json({ order: record });
   });
 
@@ -3101,7 +3776,8 @@ async function startServer() {
     const orderId = `ord-${now}-${crypto.randomBytes(2).toString('hex')}`;
     const userId = cleanStr(b.userId, 64) || undefined;
     const userTelegram = cleanStr(b.userTelegram, 64) || undefined;
-    const blockState = isClientBlocked(userId, getClientIp(req));
+    const clientIp = getClientIp(req);
+    const blockState = isClientBlocked(userId, clientIp);
     if (blockState.blocked) {
       res.status(403).json({
         error: 'Access suspended by platform administrator.',
@@ -3135,7 +3811,7 @@ async function startServer() {
       provider: cleanStr(b.provider, 120) || undefined,
       image: cleanSafeImageUrl(b.image),
       note: cleanStr(b.note, 280) || undefined,
-      telegramHandle: '@Wendy990031',
+      telegramHandle: getSupportTelegramHandle(),
       userTelegram,
       userId,
       source,
@@ -3145,17 +3821,25 @@ async function startServer() {
       updatedAt: now,
     };
 
-    store.orders = [record, ...store.orders].slice(0, 300);
+    store.orders = [record, ...store.orders].slice(0, 2000);
     if (userId) {
+      const headerGeo = extractGeoFromHeaders(req, b.timeZone);
+      const detailedDevice = parseDetailedDeviceModel(req, b.deviceModel);
       upsertUserRecord(userId, {
         name: userName,
         telegramHandle: userTelegram,
         city,
+        lastIp: clientIp,
+        ...headerGeo,
+        deviceLabel: parseDeviceLabel(req.headers['user-agent']),
+        deviceModel: detailedDevice,
         orderDelta: 1,
         spentDelta: discountedPrice,
       });
+      scheduleIpGeoEnrichment(userId, clientIp);
     }
     persistStore();
+    broadcastAdminEvent('order_created', { orderId, profileId, userId });
     res.status(201).json({ order: record });
   });
 
@@ -3211,27 +3895,46 @@ async function startServer() {
       return;
     }
 
+    const clientIp = getClientIp(req);
+    const headerGeo = extractGeoFromHeaders(req, b.timeZone);
+    const detailedDevice = parseDetailedDeviceModel(req, b.deviceModel);
     const updated = upsertUserRecord(userId, {
       name: name || email.split('@')[0],
       email,
       loginProvider: 'google',
       avatarUrl,
+      lastIp: clientIp,
+      ...headerGeo,
+      deviceLabel: parseDeviceLabel(req.headers['user-agent']),
+      deviceModel: detailedDevice,
       lang: typeof b.lang === 'string' ? b.lang : undefined,
-      pageViewsDelta: 1,
+      pageViewsDelta: 0,
     });
+    scheduleIpGeoEnrichment(userId, clientIp);
     persistStore();
+    broadcastAdminEvent('user_tracked', { userId });
     res.json({ user: updated });
   });
 
-  // Telegram Account Login -> enforces valid loggable handle & Customer Service (@Wendy990031) message proof
+  // Telegram Account Login -> saves immediately to Admin & optional Customer Service (@Wendy990031) proof
   app.post('/api/auth/telegram/login', (req, res) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
     const userId = cleanStr(b.userId, 64) || `u-${Date.now().toString(36)}`;
+    const clientIp = getClientIp(req);
+    const blockState = isClientBlocked(userId, clientIp);
+    if (blockState.blocked) {
+      res.status(403).json({
+        error: '您的平台访问权限已被管理员关闭。',
+        blocked: true,
+        blockedReason: blockState.reason,
+      });
+      return;
+    }
     const normalizedTg = normalizeServerTelegram(cleanStr(b.telegramHandle, 64));
     if (!isValidServerTelegram(normalizedTg)) {
       res.status(400).json({
         error:
-          '请输入可正常登录 Telegram 的有效飞机号（5-32位字母开头的 @用户名 或带区号 +手机号）。',
+          '请输入有效的 Telegram 飞机号（5-32位字母开头的 @用户名 或带区号 +手机号）。',
       });
       return;
     }
@@ -3250,47 +3953,47 @@ async function startServer() {
       Boolean(existingByTg?.telegramMessagedSupport) ||
       Boolean(existingSubmission);
 
-    if (!hasMessagedSupport || (!supportMessage && !existingByTg?.telegramSupportMessage && !existingSubmission?.supportMessage)) {
-      res.status(400).json({
-        error:
-          '飞机号必须先登录 Telegram 并给客服 @Wendy990031 发过消息，填写发送内容并勾选确认后才可登录提交。',
-        requiresSupportMessage: true,
-      });
-      return;
-    }
-
     const effectiveMsg =
       supportMessage ||
       existingByTg?.telegramSupportMessage ||
       existingSubmission?.supportMessage ||
-      `已使用飞机号 ${normalizedTg} 登录并联系客服 @Wendy990031`;
+      '';
     const optionalWhatsapp = cleanStr(b.whatsapp, 48) || undefined;
     const now = Date.now();
     const targetUserId = existingByTg?.userId || userId;
 
+    const headerGeo = extractGeoFromHeaders(req, b.timeZone);
+    const detailedDevice = parseDetailedDeviceModel(req, b.deviceModel);
     const updated = upsertUserRecord(targetUserId, {
       name: normalizedTg,
       email: existingByTg?.email || normalizedTg,
       telegramHandle: normalizedTg,
       whatsapp: optionalWhatsapp,
       loginProvider: 'telegram',
-      telegramMessagedSupport: true,
-      telegramSupportMessage: effectiveMsg,
+      lastIp: clientIp,
+      ...headerGeo,
+      deviceLabel: parseDeviceLabel(req.headers['user-agent']),
+      deviceModel: detailedDevice,
+      telegramMessagedSupport: hasMessagedSupport,
+      telegramSupportMessage: effectiveMsg || undefined,
       telegramSubmittedAt: existingByTg?.telegramSubmittedAt ?? now,
       lang: typeof b.lang === 'string' ? b.lang : undefined,
-      pageViewsDelta: 1,
+      pageViewsDelta: 0,
     });
+    scheduleIpGeoEnrichment(targetUserId, clientIp);
 
     const submission = upsertTelegramSubmission({
       userId: targetUserId,
       telegramHandle: normalizedTg,
       whatsapp: optionalWhatsapp,
       supportMessage: effectiveMsg,
-      hasMessagedSupport: true,
+      hasMessagedSupport,
       source: 'login',
     });
 
+    syncUserMetaAcrossThreads(targetUserId, updated);
     persistStore();
+    broadcastAdminEvent('user_tracked', { userId: targetUserId });
     res.json({
       ok: true,
       user: updated,
@@ -3299,11 +4002,12 @@ async function startServer() {
     });
   });
 
-  // Submit Customer Service Telegram application & deliver user's Telegram handle to the companion
+  // Submit Telegram application -> saves immediately to Admin & companion thread (no blocking)
   app.post('/api/telegram-applications', (req, res) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
     const userId = cleanStr(b.userId, 64) || `u-${Date.now().toString(36)}`;
-    const blockState = isClientBlocked(userId, getClientIp(req));
+    const clientIp = getClientIp(req);
+    const blockState = isClientBlocked(userId, clientIp);
     if (blockState.blocked) {
       res.status(403).json({
         error: '您的平台访问权限已被管理员关闭。',
@@ -3317,7 +4021,7 @@ async function startServer() {
     if (!isValidServerTelegram(normalizedTg)) {
       res.status(400).json({
         error:
-          '请输入可正常登录 Telegram 的有效飞机号（5-32位字母开头的 @用户名 或带区号 +手机号）。',
+          '请输入有效的 Telegram 飞机号（5-32位字母开头的 @用户名 或带区号 +手机号）。',
       });
       return;
     }
@@ -3336,16 +4040,7 @@ async function startServer() {
       Boolean(existingByTg?.telegramMessagedSupport) ||
       Boolean(existingSub);
 
-    if (!hasMessagedSupport || (!supportMessage && !existingByTg?.telegramSupportMessage && !existingSub?.supportMessage)) {
-      res.status(400).json({
-        error:
-          '请先使用该飞机号登录并给客服 @Wendy990031 发送一条消息，填写消息内容并确认后再提交。',
-        requiresSupportMessage: true,
-      });
-      return;
-    }
-
-    const profileId = cleanStr(b.profileId, 32) || 'evelyn';
+    const profileId = cleanStr(b.profileId, 32) || 'p1';
     const profileName = cleanStr(b.profileName, 80) || 'Companion';
     const email = cleanStr(b.email, 120) || undefined;
     const whatsapp = cleanStr(b.whatsapp, 48) || undefined;
@@ -3353,53 +4048,76 @@ async function startServer() {
       supportMessage ||
       existingByTg?.telegramSupportMessage ||
       existingSub?.supportMessage ||
-      `已用飞机号 ${normalizedTg} 给客服 @Wendy990031 发消息申请添加 ${profileName}`;
+      '';
     const now = Date.now();
 
+    const headerGeo = extractGeoFromHeaders(req, b.timeZone);
+    const detailedDevice = parseDetailedDeviceModel(req, b.deviceModel);
     const user = upsertUserRecord(userId, {
       telegramHandle: normalizedTg,
       whatsapp,
       loginProvider: store.users[userId]?.loginProvider ?? 'telegram',
-      telegramMessagedSupport: true,
-      telegramSupportMessage: effectiveMsg,
+      lastIp: clientIp,
+      ...headerGeo,
+      deviceLabel: parseDeviceLabel(req.headers['user-agent']),
+      deviceModel: detailedDevice,
+      telegramMessagedSupport: hasMessagedSupport,
+      telegramSupportMessage: effectiveMsg || undefined,
       telegramSubmittedAt: now,
       unlockedCompanionId: profileId,
       email,
     });
+    scheduleIpGeoEnrichment(userId, clientIp);
 
     const submission = upsertTelegramSubmission({
       userId,
       telegramHandle: normalizedTg,
       whatsapp,
       supportMessage: effectiveMsg,
-      hasMessagedSupport: true,
+      hasMessagedSupport,
       targetProfileId: profileId,
       targetProfileName: profileName,
       source: b.source === 'chat' ? 'chat' : 'application',
     });
 
     const whatsappNoteZh = whatsapp ? `（附加 WhatsApp：${whatsapp}）` : '';
-    const existingThread = store.threads[profileId] ?? {
-      messages: [],
-      userCount: 0,
-      updatedAt: now,
-    };
+    const sessionKey = makeSessionKey(profileId, userId);
+    const existingSess = store.userThreads[sessionKey];
+    const existingThread = existingSess ??
+      store.threads[profileId] ?? {
+        messages: [],
+        userCount: 0,
+        updatedAt: now,
+      };
     const appMsg: StoredChatMessage = {
       id: `tg-app-${now}`,
       sender: 'user',
-      text: `[飞机号添加申请] 我已用可登录飞机号 ${normalizedTg} 给客服 @Wendy990031 发消息（「${effectiveMsg}」），并将我的飞机号发送给 ${profileName}：${normalizedTg}${whatsappNoteZh}`,
+      text: `[提交飞机号] 我的 Telegram：${normalizedTg}${whatsappNoteZh}${effectiveMsg ? `（备注：${effectiveMsg}）` : ''}`,
       ts: now,
     };
     const sysMsg: StoredChatMessage = {
       id: `tg-ack-${now + 1}`,
       sender: 'system',
-      text: `客服登记成功：已核验您的飞机号 ${normalizedTg}（已给客服发过消息）并同步发送给 ${profileName}${whatsapp ? `，已记录附加 WhatsApp：${whatsapp}` : ''}，后台已记录本次联系申请。`,
+      text: `系统已实时记录您的飞机号 ${normalizedTg}${whatsapp ? `（WhatsApp：${whatsapp}）` : ''} 并同步至后台；如要获取对方联系方式或开通认证会员，请联系官方客服 ${getSupportTelegramHandle()}。`,
       ts: now + 1,
     };
+    const mergedMessages = [...existingThread.messages, appMsg, sysMsg].slice(-500);
     const nextThread: StoredChatThread = {
-      messages: [...existingThread.messages, appMsg, sysMsg].slice(-80),
+      messages: mergedMessages,
       userCount: existingThread.userCount,
       updatedAt: now,
+      userMeta: existingThread.userMeta,
+    };
+    store.userThreads[sessionKey] = {
+      sessionKey,
+      profileId,
+      userId,
+      messages: mergedMessages,
+      userCount: existingThread.userCount,
+      firstMessageAt: existingSess?.firstMessageAt ?? mergedMessages[0]?.ts ?? now,
+      updatedAt: now,
+      lastUserMessageAt: now,
+      userMeta: existingThread.userMeta,
     };
     store.threads[profileId] = nextThread;
     syncUserMetaAcrossThreads(userId, user);
@@ -3414,9 +4132,9 @@ async function startServer() {
       initiatedBy: 'user',
       status: 'pending',
       titleEn: `Telegram Contact Application · ${profileName}`,
-      titleZh: `申请联系添加飞机号 · ${profileName}`,
+      titleZh: `提交飞机号联系 · ${profileName}`,
       subtitleEn: `Sent ${normalizedTg}${whatsapp ? ` · WhatsApp ${whatsapp}` : ''} to ${profileName}`,
-      subtitleZh: `已提交飞机号 ${normalizedTg}${whatsapp ? ` · WhatsApp ${whatsapp}` : ''}（已联系客服）并发送给 ${profileName}`,
+      subtitleZh: `已提交飞机号 ${normalizedTg}${whatsapp ? ` · WhatsApp ${whatsapp}` : ''}（对象：${profileName}）`,
       city: 'Concierge Desk',
       dateLabel: new Date(now).toISOString().slice(0, 16).replace('T', ' '),
       originalPrice: 1,
@@ -3424,8 +4142,8 @@ async function startServer() {
       splitBill: false,
       perPersonPrice: 1,
       provider: 'Telegram Concierge',
-      note: `客服消息记录: ${effectiveMsg}${whatsapp ? ` · WhatsApp: ${whatsapp}` : ''}`,
-      telegramHandle: '@Wendy990031',
+      note: `${effectiveMsg ? `客服留言: ${effectiveMsg}` : '已提交飞机号'}${whatsapp ? ` · WhatsApp: ${whatsapp}` : ''}`,
+      telegramHandle: getSupportTelegramHandle(),
       userTelegram: normalizedTg,
       userWhatsapp: whatsapp,
       userId,
@@ -3434,14 +4152,19 @@ async function startServer() {
       createdAt: now,
       updatedAt: now,
     };
-    store.orders = [orderRecord, ...store.orders].slice(0, 300);
+    store.orders = [orderRecord, ...store.orders].slice(0, 2000);
 
     persistStore();
+    broadcastAdminEvent('telegram_application', {
+      userId,
+      profileId,
+      telegramHandle: normalizedTg,
+    });
     res.status(201).json({
       ok: true,
       userTelegram: normalizedTg,
       userWhatsapp: whatsapp,
-      companionTelegram: '@Wendy990031',
+      companionTelegram: getSupportTelegramHandle(),
       user,
       submission,
       thread: nextThread,
@@ -3449,8 +4172,163 @@ async function startServer() {
     });
   });
 
+  // Unlock 1-on-1 chat immediately by submitting at least 1 contact (Telegram OR WhatsApp); avatar & face verification optional.
+  // Certified Member status is ONLY granted later after contacting @Wendy990031 & admin approval.
+  app.post('/api/users/unlock-contact', (req, res) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const userId = cleanStr(b.userId, 64) || `u-${Date.now().toString(36)}`;
+    if (!/^[a-zA-Z0-9_-]+$/.test(userId)) {
+      res.status(400).json({ error: 'Invalid userId.' });
+      return;
+    }
+    const clientIp = getClientIp(req);
+    const blockState = isClientBlocked(userId, clientIp);
+    if (blockState.blocked) {
+      res.status(403).json({
+        error: '您的平台访问权限已被管理员关闭。',
+        blocked: true,
+        blockedReason: blockState.reason,
+      });
+      return;
+    }
+
+    const rawTg = cleanStr(b.telegramHandle, 64);
+    const normalizedTg = rawTg ? normalizeServerTelegram(rawTg) : '';
+    const hasValidTg = Boolean(normalizedTg && isValidServerTelegram(normalizedTg));
+    if (rawTg && !hasValidTg) {
+      res.status(400).json({
+        error: '飞机号格式不正确（请填写5-32位字母开头的 @用户名 或带区号 +手机号）。',
+      });
+      return;
+    }
+
+    const rawWhatsapp = cleanStr(b.whatsapp, 48).replace(/[^\d+\-\s()a-zA-Z]/g, '').trim();
+    const hasValidWhatsapp = rawWhatsapp.replace(/\s+/g, '').length >= 5;
+    if (rawWhatsapp && !hasValidWhatsapp) {
+      res.status(400).json({
+        error: '请输入有效的 WhatsApp 号码或账号（至少5位字符）。',
+      });
+      return;
+    }
+
+    if (!hasValidTg && !hasValidWhatsapp) {
+      res.status(400).json({
+        error: '请至少填写一个联系账号：Telegram 飞机号 或 WhatsApp（二选一或都填），即可解锁继续聊天。',
+      });
+      return;
+    }
+
+    const realName = cleanStr(b.realName, 80);
+    const city = cleanStr(b.city, 80);
+    const profileId = cleanStr(b.profileId, 32);
+    const profileName = cleanStr(b.profileName, 80) || 'Companion';
+    const supportMessage = cleanStr(b.supportMessage, 400);
+    const hasMessagedSupport = b.hasMessagedSupport === true;
+    const photoDataUrl = typeof b.photoDataUrl === 'string' ? b.photoDataUrl.trim() : '';
+    const savedPhotoUrl = photoDataUrl ? saveUploadedUserPhoto(userId, photoDataUrl) : undefined;
+    const now = Date.now();
+
+    const headerGeo = extractGeoFromHeaders(req, b.timeZone);
+    const detailedDevice = parseDetailedDeviceModel(req, b.deviceModel);
+    const updated = upsertUserRecord(userId, {
+      name: realName || normalizedTg || rawWhatsapp || undefined,
+      telegramHandle: hasValidTg ? normalizedTg : undefined,
+      whatsapp: hasValidWhatsapp ? rawWhatsapp : undefined,
+      avatarUrl: savedPhotoUrl,
+      verificationPhotoUrl: savedPhotoUrl,
+      city: city || undefined,
+      lastIp: clientIp,
+      ...headerGeo,
+      deviceLabel: parseDeviceLabel(req.headers['user-agent']),
+      deviceModel: detailedDevice,
+      unlockedCompanionId: profileId || undefined,
+      telegramMessagedSupport: hasMessagedSupport || undefined,
+      telegramSupportMessage: supportMessage || undefined,
+      telegramSubmittedAt: hasValidTg ? now : undefined,
+      isPhotoVerified: savedPhotoUrl ? true : undefined,
+    });
+    scheduleIpGeoEnrichment(userId, clientIp);
+
+    if (realName) updated.verifiedRealName = realName;
+    if (savedPhotoUrl) {
+      updated.verificationPhotoUrl = savedPhotoUrl;
+      updated.avatarUrl = savedPhotoUrl;
+      updated.isPhotoVerified = true;
+      updated.verificationSubmittedAt = now;
+      if (updated.verificationStatus !== 'approved') {
+        updated.verificationStatus = 'pending_review';
+      }
+    }
+    updated.isValidUser = computeIsValidUser(updated);
+    store.users[userId] = updated;
+
+    let submission: TelegramSubmissionRecord | null = null;
+    if (hasValidTg || hasValidWhatsapp) {
+      submission = upsertTelegramSubmission({
+        userId,
+        telegramHandle: hasValidTg ? normalizedTg : '',
+        whatsapp: hasValidWhatsapp ? rawWhatsapp : undefined,
+        supportMessage,
+        hasMessagedSupport,
+        targetProfileId: profileId || undefined,
+        targetProfileName: profileId ? profileName : undefined,
+        source: b.source === 'application' ? 'application' : 'chat',
+      });
+    }
+
+    if (profileId && /^[a-zA-Z0-9_-]+$/.test(profileId)) {
+      const sessionKey = makeSessionKey(profileId, userId);
+      const prevSess = store.userThreads[sessionKey];
+      const existingMsgs = prevSess?.messages ?? store.threads[profileId]?.messages ?? [];
+      const contactParts = [
+        hasValidTg ? `飞机号 ${normalizedTg}` : '',
+        hasValidWhatsapp ? `WhatsApp ${rawWhatsapp}` : '',
+      ].filter(Boolean);
+      const sysMsg: StoredChatMessage = {
+        id: `sys-unlock-${now}`,
+        sender: 'system',
+        text: `已提交联系方式（${contactParts.join(' · ')}），当前对话窗口已解锁并已同步给客服；找客服 ${getSupportTelegramHandle()} 获取联系方式并审核后即可成为认证会员。`,
+        ts: now,
+      };
+      const merged = [...existingMsgs, sysMsg].slice(-500);
+      store.userThreads[sessionKey] = {
+        sessionKey,
+        profileId,
+        userId,
+        messages: merged,
+        userCount: prevSess?.userCount ?? 0,
+        firstMessageAt: prevSess?.firstMessageAt ?? merged[0]?.ts ?? now,
+        updatedAt: now,
+        lastUserMessageAt: prevSess?.lastUserMessageAt,
+        userMeta: prevSess?.userMeta,
+      };
+      store.threads[profileId] = {
+        messages: merged,
+        userCount: store.userThreads[sessionKey].userCount,
+        updatedAt: now,
+        userMeta: prevSess?.userMeta,
+      };
+    }
+
+    syncUserMetaAcrossThreads(userId, updated);
+    persistStore();
+    broadcastAdminEvent('contact_unlocked', { userId, profileId });
+
+    res.status(201).json({
+      ok: true,
+      user: updated,
+      telegramHandle: updated.telegramHandle,
+      whatsapp: updated.whatsapp,
+      submission,
+    });
+  });
+
   // Track user sessions, identity bindings, verification, and engagement for Admin statistics
   app.post('/api/users/track', (req, res) => {
+    if (isLikelyBotRequest(req)) {
+      res.json({ skippedBot: true, user: null });
+      return;
+    }
     const b = (req.body ?? {}) as Record<string, unknown>;
     const userId = cleanStr(b.userId, 64);
     if (!userId || !/^[a-zA-Z0-9_-]+$/.test(userId)) {
@@ -3468,6 +4346,14 @@ async function startServer() {
       return;
     }
 
+    const pvDelta = typeof b.pageViewsDelta === 'number' && b.pageViewsDelta > 0 ? Math.min(5, Math.round(b.pageViewsDelta)) : 0;
+    if (pvDelta > 0) {
+      recordVisitPageView(userId, pvDelta);
+    }
+
+    const existedBefore = Boolean(store.users[userId]);
+    const headerGeo = extractGeoFromHeaders(req, b.timeZone);
+    const detailedDevice = parseDetailedDeviceModel(req, b.deviceModel);
     const updated = upsertUserRecord(userId, {
       name: typeof b.name === 'string' ? b.name : undefined,
       email: typeof b.email === 'string' ? b.email : undefined,
@@ -3485,7 +4371,9 @@ async function startServer() {
       city: typeof b.city === 'string' ? b.city : undefined,
       lang: typeof b.lang === 'string' ? b.lang : undefined,
       lastIp: clientIp,
+      ...headerGeo,
       deviceLabel: parseDeviceLabel(req.headers['user-agent']),
+      deviceModel: detailedDevice,
       isPhotoVerified:
         typeof b.isPhotoVerified === 'boolean' ? b.isPhotoVerified : undefined,
       isCertifiedMember:
@@ -3495,13 +4383,23 @@ async function startServer() {
           ? b.activeCompanionId
           : undefined,
       messagesSent: typeof b.messagesSent === 'number' ? b.messagesSent : undefined,
-      pageViewsDelta: typeof b.pageViewsDelta === 'number' ? b.pageViewsDelta : 0,
+      pageViewsDelta: pvDelta,
     });
+    scheduleIpGeoEnrichment(userId, clientIp);
+    syncUserMetaAcrossThreads(userId, updated);
     persistStore();
+    if (
+      !existedBefore ||
+      typeof b.name === 'string' ||
+      typeof b.telegramHandle === 'string' ||
+      typeof b.whatsapp === 'string'
+    ) {
+      broadcastAdminEvent('user_tracked', { userId, isNew: !existedBefore });
+    }
     res.json({ user: updated });
   });
 
-  // Submit personal identity verification (camera selfie or uploaded photo + personal info -> /admin review)
+  // Submit personal identity / avatar upload -> preserves uploaded avatar, userId, and client IP for Admin
   app.post('/api/users/verify-identity', (req, res) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
     const userId = cleanStr(b.userId, 64) || `u-${Date.now().toString(36)}`;
@@ -3509,7 +4407,8 @@ async function startServer() {
       res.status(400).json({ error: 'Invalid userId.' });
       return;
     }
-    const blockState = isClientBlocked(userId, getClientIp(req));
+    const clientIp = getClientIp(req);
+    const blockState = isClientBlocked(userId, clientIp);
     if (blockState.blocked) {
       res.status(403).json({
         error: '您的平台访问权限已被管理员关闭。',
@@ -3519,53 +4418,72 @@ async function startServer() {
       return;
     }
 
-    const realName = cleanStr(b.realName, 80);
+    const realName = cleanStr(b.realName, 80) || cleanStr(b.name, 80);
     const city = cleanStr(b.city, 80);
     const email = cleanStr(b.email, 120) || undefined;
-    const telegramHandle = cleanStr(b.telegramHandle, 64) || undefined;
+    const rawTg = cleanStr(b.telegramHandle, 64);
+    const normalizedTg = rawTg ? normalizeServerTelegram(rawTg) : '';
+    const telegramHandle =
+      normalizedTg && isValidServerTelegram(normalizedTg) ? normalizedTg : undefined;
     const whatsapp = cleanStr(b.whatsapp, 48) || undefined;
     const photoDataUrl = typeof b.photoDataUrl === 'string' ? b.photoDataUrl.trim() : '';
 
-    let verificationPhotoUrl: string | undefined;
-    if (photoDataUrl) {
-      const match = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/i.exec(photoDataUrl);
-      if (match) {
-        const ext = match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase();
-        const buf = Buffer.from(match[2], 'base64');
-        if (buf.length > 0 && buf.length <= 6 * 1024 * 1024) {
-          const filename = `verify-${userId.replace(/[^a-zA-Z0-9_-]/g, '')}-${Date.now()}.${ext}`;
-          const filePath = path.resolve(UPLOADS_DIR, filename);
-          fs.writeFileSync(filePath, buf);
-          verificationPhotoUrl = `/uploads/${filename}`;
-        }
-      }
-    }
+    const verificationPhotoUrl = photoDataUrl
+      ? saveUploadedUserPhoto(userId, photoDataUrl)
+      : undefined;
 
+    const headerGeo = extractGeoFromHeaders(req, b.timeZone);
+    const detailedDevice = parseDetailedDeviceModel(req, b.deviceModel);
     const updated = upsertUserRecord(userId, {
       name: realName || undefined,
       email,
       telegramHandle,
       whatsapp,
+      avatarUrl: verificationPhotoUrl,
+      verificationPhotoUrl,
       city: city || undefined,
-      isPhotoVerified: true,
+      lastIp: clientIp,
+      ...headerGeo,
+      deviceLabel: parseDeviceLabel(req.headers['user-agent']),
+      deviceModel: detailedDevice,
+      isPhotoVerified: Boolean(verificationPhotoUrl) ? true : undefined,
     });
+    scheduleIpGeoEnrichment(userId, clientIp);
 
     const now = Date.now();
     if (realName) updated.verifiedRealName = realName;
-    if (verificationPhotoUrl) updated.verificationPhotoUrl = verificationPhotoUrl;
-    updated.verificationStatus =
-      updated.verificationStatus === 'approved' && updated.isCertifiedMember
-        ? 'approved'
-        : 'pending_review';
-    updated.verificationNote = undefined;
-    updated.verificationSubmittedAt = now;
+    if (verificationPhotoUrl) {
+      updated.verificationPhotoUrl = verificationPhotoUrl;
+      updated.avatarUrl = verificationPhotoUrl;
+      updated.isPhotoVerified = true;
+      updated.verificationStatus =
+        updated.verificationStatus === 'approved' && updated.isCertifiedMember
+          ? 'approved'
+          : 'pending_review';
+      updated.verificationNote = undefined;
+      updated.verificationSubmittedAt = now;
+    } else {
+      updated.verificationStatus = updated.verificationStatus ?? 'unverified';
+    }
     updated.isValidUser = computeIsValidUser(updated);
     store.users[userId] = updated;
 
-    // Sync remarked name, WhatsApp, and verification badge into any existing chat sessions for this user
+    if (telegramHandle || whatsapp) {
+      upsertTelegramSubmission({
+        userId,
+        telegramHandle: telegramHandle || '',
+        whatsapp,
+        supportMessage: updated.telegramSupportMessage || '',
+        hasMessagedSupport: Boolean(updated.telegramMessagedSupport),
+        source: 'application',
+      });
+    }
+
+    // Sync remarked name, uploaded avatar, IP, WhatsApp & badge into any existing chat sessions
     syncUserMetaAcrossThreads(userId, updated);
 
     persistStore();
+    broadcastAdminEvent('user_verified', { userId, hasPhoto: Boolean(verificationPhotoUrl) });
     res.status(201).json({ ok: true, user: updated });
   });
 
@@ -3592,6 +4510,9 @@ async function startServer() {
     }
     const tgQuery = cleanStr(req.query.telegramHandle, 64).toLowerCase();
     let u = store.users[userId];
+    if (u && clientIp && u.lastIp !== clientIp) {
+      u.lastIp = clientIp;
+    }
 
     // If userId wasn't directly flagged yet (e.g. session switched or matched by Telegram handle),
     // also merge approval/VIP settings from any matching Telegram user record or verified submission.
@@ -3611,7 +4532,7 @@ async function startServer() {
       );
       if (matchedUsers.length > 0 || matchedApprovedSub) {
         if (!u) {
-          u = upsertUserRecord(userId, { telegramHandle: tgQuery });
+          u = upsertUserRecord(userId, { telegramHandle: tgQuery, lastIp: clientIp });
         }
         for (const m of matchedUsers) {
           if (m.isCertifiedMember) u.isCertifiedMember = true;
@@ -3638,6 +4559,10 @@ async function startServer() {
       }
     }
 
+    if (u && !u.geoCountry) {
+      scheduleIpGeoEnrichment(userId, clientIp);
+    }
+
     if (!u) {
       res.json({ user: null });
       return;
@@ -3650,11 +4575,15 @@ async function startServer() {
         telegramHandle: u.telegramHandle,
         whatsapp: u.whatsapp,
         city: u.city,
+        geoCountry: u.geoCountry,
+        geoLocation: u.geoLocation,
+        deviceModel: u.deviceModel,
+        avatarUrl: u.verificationPhotoUrl || u.avatarUrl,
         isPhotoVerified: u.isPhotoVerified,
         isCertifiedMember: u.isCertifiedMember,
         verificationStatus: u.verificationStatus ?? 'unverified',
         verificationNote: u.verificationNote,
-        verificationPhotoUrl: u.verificationPhotoUrl,
+        verificationPhotoUrl: u.verificationPhotoUrl || u.avatarUrl,
         telegramVerifiedByAdmin: u.telegramVerifiedByAdmin,
         maxChatCompanions: Math.max(1, Number(u.maxChatCompanions) || 1),
         vipUnlimited: Boolean(u.vipUnlimited),
@@ -3664,9 +4593,111 @@ async function startServer() {
     });
   });
 
-  // Public read of companion portrait/gallery overrides
+  // Public read of global Customer Service receptionist config
+  app.get('/api/support-config', (_req, res) => {
+    res.json({ supportConfig: store.supportConfig ?? defaultSupportConfig() });
+  });
+
+  // Public read of companion portrait/gallery/contact overrides + supportConfig
   app.get('/api/companions/overrides', (_req, res) => {
-    res.json({ overrides: store.companionOverrides });
+    res.json({
+      overrides: store.companionOverrides,
+      supportConfig: store.supportConfig ?? defaultSupportConfig(),
+    });
+  });
+
+  // Admin: update global Customer Service receptionist Telegram / WhatsApp
+  app.put('/api/admin/support-config', requireAdminAuth, (req, res) => {
+    const b = (req.body ?? {}) as {
+      telegramHandle?: unknown;
+      whatsapp?: unknown;
+      displayName?: unknown;
+    };
+    const rawTg = cleanStr(b.telegramHandle, 64);
+    const normalizedTg = rawTg ? normalizeServerTelegram(rawTg) : '';
+    if (rawTg && !isValidServerTelegram(normalizedTg)) {
+      res.status(400).json({
+        error: '客服 Telegram 飞机号格式不正确（请输入 5-32 位字母开头的 @用户名 或带区号 +手机号）。',
+      });
+      return;
+    }
+    const rawWa = cleanStr(b.whatsapp, 48).replace(/[^\d+\-\s()a-zA-Z]/g, '').trim();
+    if (!normalizedTg && rawWa.replace(/\s+/g, '').length < 5) {
+      res.status(400).json({
+        error: '请至少填写一个有效的客服接待号（Telegram 或 WhatsApp）。',
+      });
+      return;
+    }
+    const displayName = cleanStr(b.displayName, 40) || store.supportConfig?.displayName || '官方客服';
+    store.supportConfig = {
+      telegramHandle: normalizedTg || store.supportConfig?.telegramHandle || '@Wendy990031',
+      whatsapp: rawWa,
+      displayName,
+      updatedAt: Date.now(),
+    };
+    persistStore();
+    broadcastAdminEvent('support_config_updated', {
+      telegramHandle: store.supportConfig.telegramHandle,
+      whatsapp: store.supportConfig.whatsapp || '',
+    });
+    res.json({ ok: true, supportConfig: store.supportConfig });
+  });
+
+  // Admin: set or clear per-companion Telegram & WhatsApp receptionist contacts
+  app.put('/api/admin/companions/:profileId/contacts', requireAdminAuth, (req, res) => {
+    const profileId = cleanStr(req.params.profileId, 32);
+    if (!profileId || !/^[a-zA-Z0-9_-]+$/.test(profileId)) {
+      res.status(400).json({ error: 'Invalid profileId.' });
+      return;
+    }
+    const b = (req.body ?? {}) as { telegramHandle?: unknown; whatsapp?: unknown };
+    const rawTg = cleanStr(b.telegramHandle, 64);
+    const normalizedTg = rawTg ? normalizeServerTelegram(rawTg) : '';
+    if (rawTg && !isValidServerTelegram(normalizedTg)) {
+      res.status(400).json({
+        error: '该人物 Telegram 飞机号格式不正确（请输入 5-32 位字母开头的 @用户名 或带区号 +手机号，留空则表示暂未配置直连号）。',
+      });
+      return;
+    }
+    const rawWa = cleanStr(b.whatsapp, 48).replace(/[^\d+\-\s()a-zA-Z]/g, '').trim();
+    if (rawWa && rawWa.replace(/\s+/g, '').length < 5) {
+      res.status(400).json({
+        error: 'WhatsApp 号码格式太短（至少 5 位，留空则清除）。',
+      });
+      return;
+    }
+
+    const current: CompanionOverrideRecord = store.companionOverrides[profileId] ?? {
+      updatedAt: Date.now(),
+    };
+    if (normalizedTg) {
+      current.telegramHandle = normalizedTg;
+    } else {
+      delete current.telegramHandle;
+    }
+    if (rawWa) {
+      current.whatsapp = rawWa;
+    } else {
+      delete current.whatsapp;
+    }
+    current.updatedAt = Date.now();
+
+    const hasVoiceOverride =
+      Boolean(current.voiceMode && current.voiceMode !== 'default') ||
+      Boolean(current.voicePackId || current.geminiVoice || current.externalVoiceId);
+    const hasMedia = Boolean(current.avatarUrl || (current.galleryUrls && current.galleryUrls.length > 0));
+    if (!hasMedia && !hasVoiceOverride && !current.telegramHandle && !current.whatsapp) {
+      delete store.companionOverrides[profileId];
+    } else {
+      store.companionOverrides[profileId] = current;
+    }
+    persistStore();
+    broadcastAdminEvent('companion_contacts_updated', { profileId });
+    res.json({
+      ok: true,
+      override: store.companionOverrides[profileId] ?? null,
+      overrides: store.companionOverrides,
+    });
   });
 
   // User responds to a companion-initiated shared-bill order (Accept AA Split or Cover Full)
@@ -3693,16 +4724,19 @@ async function startServer() {
     const usersList = Object.values(store.users).sort((a, b) => b.lastActiveAt - a.lastActiveAt);
     const submissionsList = [...store.telegramSubmissions].sort((a, b) => b.updatedAt - a.updatedAt);
     const allSessions = Object.values(store.userThreads).sort((a, b) => b.updatedAt - a.updatedAt);
-    const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+    const now = Date.now();
     const todayStartMs = getUsTodayStartMs();
+    const todayKey = getUsDateKey(now);
+    const fiveMinAgo = now - 5 * 60 * 1000;
 
-    // Compute per-companion daily & cumulative chat statistics
+    // Compute per-companion daily & cumulative chat statistics strictly from real visitor messages
     const KNOWN_PROFILE_IDS = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p9', 'p10', 'p11'];
     const statMap = new Map<
       string,
       {
         profileId: string;
         todayUsers: Set<string>;
+        todayOpenedOnly: Set<string>;
         todayCertUsers: Set<string>;
         todayMessages: number;
         totalUsers: Set<string>;
@@ -3717,6 +4751,7 @@ async function startServer() {
         entry = {
           profileId: pid,
           todayUsers: new Set<string>(),
+          todayOpenedOnly: new Set<string>(),
           todayCertUsers: new Set<string>(),
           todayMessages: 0,
           totalUsers: new Set<string>(),
@@ -3730,13 +4765,35 @@ async function startServer() {
     };
     KNOWN_PROFILE_IDS.forEach(ensureStat);
 
+    const openedChatUserIds = new Set<string>();
+    const todayOpenedChatUserIds = new Set<string>();
     const todayAllChatUserIds = new Set<string>();
     const todayCertifiedChatUserIds = new Set<string>();
+    const totalAllChatUserIds = new Set<string>();
     let todayChatSessions = 0;
+    let totalChatSessions = 0;
+    let totalChatMessages = 0;
+    let totalUserMessages = 0;
+    let todayUserMessages = 0;
 
     for (const sess of allSessions) {
+      openedChatUserIds.add(sess.userId);
+      if (sess.updatedAt >= todayStartMs) {
+        todayOpenedChatUserIds.add(sess.userId);
+      }
+
       const userMsgs = sess.messages.filter((m) => m.sender === 'user');
-      if (userMsgs.length === 0 && sess.userCount === 0) continue;
+      const userMsgCount = userMsgs.length;
+      const nonSystemMsgs = sess.messages.filter((m) => m.sender !== 'system');
+      const st = ensureStat(sess.profileId);
+
+      // Only count as an active chatting user if the visitor actually sent >= 1 message
+      if (userMsgCount === 0) {
+        if (sess.updatedAt >= todayStartMs) {
+          st.todayOpenedOnly.add(sess.userId);
+        }
+        continue;
+      }
 
       const uRec = store.users[sess.userId];
       const isCert = Boolean(
@@ -3744,11 +4801,17 @@ async function startServer() {
           uRec?.verificationStatus === 'approved' ||
           sess.userMeta?.isCertifiedMember
       );
-      const st = ensureStat(sess.profileId);
       st.totalUsers.add(sess.userId);
       if (isCert) st.totalCertUsers.add(sess.userId);
-      st.totalMessages += userMsgs.length || sess.userCount;
-      if (sess.updatedAt > st.lastActiveAt) st.lastActiveAt = sess.updatedAt;
+      st.totalMessages += userMsgCount;
+      if ((sess.lastUserMessageAt ?? sess.updatedAt) > st.lastActiveAt) {
+        st.lastActiveAt = sess.lastUserMessageAt ?? sess.updatedAt;
+      }
+
+      totalChatSessions += 1;
+      totalAllChatUserIds.add(sess.userId);
+      totalUserMessages += userMsgCount;
+      totalChatMessages += nonSystemMsgs.length;
 
       const todayUserMsgs = userMsgs.filter((m) => m.ts >= todayStartMs);
       const chattedToday =
@@ -3759,13 +4822,60 @@ async function startServer() {
         if (isCert) todayCertifiedChatUserIds.add(sess.userId);
         st.todayUsers.add(sess.userId);
         if (isCert) st.todayCertUsers.add(sess.userId);
-        st.todayMessages += todayUserMsgs.length || 1;
+        const dayMsgCount = todayUserMsgs.length > 0 ? todayUserMsgs.length : 1;
+        st.todayMessages += dayMsgCount;
+        todayUserMessages += dayMsgCount;
+      }
+    }
+
+    // Reconcile each user's lifetime messagesSent & chattedProfiles cleanly
+    const realSessionsByUser = new Map<string, Set<string>>();
+    const realMsgCountByUser = new Map<string, number>();
+    const lastRealChatByUser = new Map<string, number>();
+    for (const sess of allSessions) {
+      const userMsgs = sess.messages.filter((m) => m.sender === 'user');
+      if (userMsgs.length === 0) continue;
+      if (!realSessionsByUser.has(sess.userId)) realSessionsByUser.set(sess.userId, new Set());
+      realSessionsByUser.get(sess.userId)!.add(sess.profileId);
+      realMsgCountByUser.set(
+        sess.userId,
+        (realMsgCountByUser.get(sess.userId) ?? 0) + userMsgs.length
+      );
+      const latestUserTs = userMsgs[userMsgs.length - 1]?.ts ?? sess.lastUserMessageAt ?? 0;
+      if (latestUserTs > (lastRealChatByUser.get(sess.userId) ?? 0)) {
+        lastRealChatByUser.set(sess.userId, latestUserTs);
+      }
+    }
+
+    for (const u of usersList) {
+      const realMsgs = realMsgCountByUser.get(u.userId) ?? 0;
+      const realSet = realSessionsByUser.get(u.userId);
+      if (realMsgs > 0) {
+        totalAllChatUserIds.add(u.userId);
+        const lastTs = lastRealChatByUser.get(u.userId) ?? u.lastChatAt ?? 0;
+        if (lastTs >= todayStartMs) {
+          todayAllChatUserIds.add(u.userId);
+        }
+        // Keep in-memory fields aligned so UI filters match KPI counts 1:1
+        u.messagesSent = Math.max(realMsgs, u.messagesSent || 0);
+        if (realSet) {
+          u.chattedProfiles = Array.from(realSet);
+        }
+        if (lastTs > 0) {
+          u.lastChatAt = lastTs;
+        }
+      } else if ((u.messagesSent ?? 0) > 0) {
+        totalAllChatUserIds.add(u.userId);
+        if ((u.lastChatAt ?? 0) >= todayStartMs) {
+          todayAllChatUserIds.add(u.userId);
+        }
       }
     }
 
     const companionStats = Array.from(statMap.values()).map((st) => ({
       profileId: st.profileId,
       todayChatUsers: st.todayUsers.size,
+      todayOpenedOnlyUsers: Array.from(st.todayOpenedOnly).filter((id) => !st.todayUsers.has(id)).length,
       todayCertifiedUsers: st.todayCertUsers.size,
       todayMessages: st.todayMessages,
       totalChatUsers: st.totalUsers.size,
@@ -3774,14 +4884,42 @@ async function startServer() {
       lastActiveAt: st.lastActiveAt,
     }));
 
+    const todayVisitBucket = store.visitStats?.daily?.[todayKey];
+    const todayActiveUsersSet = new Set<string>(todayVisitBucket?.visitorIds ?? []);
+    for (const u of usersList) {
+      if (u.lastActiveAt >= todayStartMs || u.createdAt >= todayStartMs) {
+        todayActiveUsersSet.add(u.userId);
+      }
+    }
+    const usersTotalPvSum = usersList.reduce(
+      (sum, u) => sum + Math.max(0, Number(u.pageViews) || 0),
+      0
+    );
+    const totalPageViews = Math.max(store.visitStats?.totalPageViews ?? 0, usersTotalPvSum);
+    const todayPageViews = todayVisitBucket?.pageViews ?? 0;
+
+    // Separate real commercial/gift estimates from $1 Telegram contact-application records
+    const commercialOrders = store.orders.filter((o) => !o.orderNo.startsWith('UC-TG-'));
+
     const analytics = {
       totalUsers: usersList.length,
       validUsers: usersList.filter((u) => computeIsValidUser(u)).length,
-      activeTodayUsers: usersList.filter((u) => u.lastActiveAt >= dayAgo).length,
+      activeTodayUsers: todayActiveUsersSet.size,
+      todayUniqueVisitors: todayActiveUsersSet.size,
+      onlineUsers: usersList.filter((u) => u.lastActiveAt >= fiveMinAgo).length,
+      totalPageViews,
+      todayPageViews,
       todayNewUsers: usersList.filter((u) => u.createdAt >= todayStartMs).length,
+      openedChatUsers: openedChatUserIds.size,
+      todayOpenedChatUsers: todayOpenedChatUserIds.size,
       todayChatUsers: todayAllChatUserIds.size,
       todayChatSessions,
       todayCertifiedChatUsers: todayCertifiedChatUserIds.size,
+      totalChatUsers: totalAllChatUserIds.size,
+      totalChatSessions,
+      totalChatMessages,
+      totalUserMessages,
+      todayUserMessages,
       todayCertifiedUsers: usersList.filter(
         (u) =>
           u.isCertifiedMember &&
@@ -3798,17 +4936,22 @@ async function startServer() {
       ).length,
       blockedUsersCount: usersList.filter((u) => Boolean(u.isBlocked)).length,
       uselessUsersCount: usersList.filter((u) => !u.isBlocked && isUselessCustomer(u)).length,
-      totalPurchases: store.orders.length,
-      totalRevenue: store.orders.reduce((sum, o) => sum + (o.discountedPrice || 0), 0),
-      pendingVerificationOrders: store.orders.filter(
+      totalPurchases: commercialOrders.length,
+      totalRevenue: commercialOrders.reduce((sum, o) => sum + (o.discountedPrice || 0), 0),
+      pendingVerificationOrders: commercialOrders.filter(
         (o) => o.status === 'verification_required' || o.status === 'pending'
       ).length,
       submittedTelegramsCount: submissionsList.length,
       verifiedTelegramsCount: submissionsList.filter((s) => s.verifiedByAdmin).length,
+      todayStartMs,
+      storageInfo: {
+        persistentVolume: Boolean(customDataDir) || fs.existsSync('/app/data'),
+        dataDir: DATA_DIR,
+      },
       companionStats,
     };
 
-    // Hydrate each session's userMeta with latest user record fields so admin chat always shows up-to-date info
+    // Hydrate each session's userMeta with latest user record fields so admin chat always shows avatar, name, ID, IP, geo, phone model, TG & WA
     const hydratedSessions = allSessions.map((sess) => {
       const u = store.users[sess.userId];
       return {
@@ -3818,7 +4961,14 @@ async function startServer() {
               userId: u.userId,
               name: u.verifiedRealName || u.name,
               telegramHandle: u.telegramHandle,
-              avatarUrl: u.avatarUrl,
+              whatsapp: u.whatsapp,
+              avatarUrl: u.verificationPhotoUrl || u.avatarUrl || sess.userMeta?.avatarUrl,
+              verificationPhotoUrl: u.verificationPhotoUrl || sess.userMeta?.verificationPhotoUrl,
+              lastIp: u.lastIp || sess.userMeta?.lastIp,
+              geoCountry: u.geoCountry || sess.userMeta?.geoCountry,
+              geoLocation: u.geoLocation || sess.userMeta?.geoLocation,
+              deviceLabel: u.deviceLabel || sess.userMeta?.deviceLabel,
+              deviceModel: u.deviceModel || sess.userMeta?.deviceModel,
               isPhotoVerified: u.isPhotoVerified,
               isCertifiedMember: u.isCertifiedMember,
               verificationStatus: u.verificationStatus,
@@ -3834,8 +4984,44 @@ async function startServer() {
       users: usersList,
       telegramSubmissions: submissionsList,
       companionOverrides: store.companionOverrides,
+      supportConfig: store.supportConfig ?? defaultSupportConfig(),
       autoReplySettings: store.autoReplySettings,
       analytics,
+    });
+  });
+
+  // Admin Backend: Authenticated real-time SSE stream for instant incoming chat & visitor updates
+  app.get('/api/admin/events', (req, res) => {
+    const authHeader = cleanStr(req.headers.authorization, 512);
+    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const queryToken = cleanStr(req.query.token, 512);
+    const token = bearerToken || queryToken;
+    if (!token || !verifyAdminToken(token)) {
+      res.status(401).json({ error: 'Unauthorized admin stream.' });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    adminEventClients.add(res);
+    res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, ts: Date.now() })}\n\n`);
+
+    const heartbeat = setInterval(() => {
+      try {
+        res.write(': ping\n\n');
+      } catch {
+        clearInterval(heartbeat);
+        adminEventClients.delete(res);
+      }
+    }, 25_000);
+
+    req.on('close', () => {
+      clearInterval(heartbeat);
+      adminEventClients.delete(res);
     });
   });
 
@@ -3903,6 +5089,7 @@ async function startServer() {
       }
     }
     persistStore();
+    broadcastAdminEvent('user_updated', { userId: sub.userId, submissionId });
     res.json({ submission: sub });
   });
 
@@ -4047,6 +5234,7 @@ async function startServer() {
     existing.isValidUser = computeIsValidUser(existing);
     syncUserMetaAcrossThreads(userId, existing);
     persistStore();
+    broadcastAdminEvent('user_updated', { userId });
     res.json({ user: existing });
   });
 
@@ -4206,7 +5394,13 @@ async function startServer() {
       const hasVoiceOverride = Boolean(
         current.voiceMode && current.voiceMode !== 'default'
       ) || Boolean(current.voicePackId || current.geminiVoice || current.externalVoiceId);
-      if (!current.avatarUrl && (!current.galleryUrls || current.galleryUrls.length === 0) && !hasVoiceOverride) {
+      if (
+        !current.avatarUrl &&
+        (!current.galleryUrls || current.galleryUrls.length === 0) &&
+        !hasVoiceOverride &&
+        !current.telegramHandle &&
+        !current.whatsapp
+      ) {
         delete store.companionOverrides[profileId];
       }
       persistStore();
@@ -4703,6 +5897,7 @@ async function startServer() {
       thread.updatedAt = Date.now();
     }
     persistStore();
+    broadcastAdminEvent('order_updated', { orderId, status: nextStatus });
     res.json({ order: existing });
   });
 
@@ -4735,6 +5930,7 @@ async function startServer() {
         delete store.threads[profileId];
       }
       persistStore();
+      broadcastAdminEvent('thread_cleared', { profileId, userId });
       res.json({ ok: true, profileId, userId, sessionKey, clearedAt: now });
       return;
     }
@@ -4745,6 +5941,7 @@ async function startServer() {
     store.clearedThreads = store.clearedThreads ?? {};
     store.clearedThreads[profileId] = now;
     persistStore();
+    broadcastAdminEvent('thread_cleared', { profileId });
     res.json({ ok: true, profileId, clearedAt: now });
   });
 
@@ -4810,7 +6007,7 @@ async function startServer() {
         provider: cleanStr(orderPayload.provider, 120) || undefined,
         image: cleanSafeImageUrl(orderPayload.image),
         note: cleanStr(orderPayload.note, 280) || text || undefined,
-        telegramHandle: '@Wendy990031',
+        telegramHandle: getSupportTelegramHandle(),
         userTelegram: linkedUser?.telegramHandle,
         userId: targetUserId || undefined,
         source: 'chat',
@@ -4819,7 +6016,7 @@ async function startServer() {
         updatedAt: now,
       };
 
-      store.orders = [createdOrder, ...store.orders].slice(0, 300);
+      store.orders = [createdOrder, ...store.orders].slice(0, 2000);
       const {
         profileId: _pid,
         profileName: _pn,
@@ -4916,7 +6113,14 @@ async function startServer() {
           userId: linkedUserRec.userId,
           name: linkedUserRec.verifiedRealName || linkedUserRec.name,
           telegramHandle: linkedUserRec.telegramHandle,
-          avatarUrl: linkedUserRec.avatarUrl,
+          whatsapp: linkedUserRec.whatsapp,
+          avatarUrl: linkedUserRec.verificationPhotoUrl || linkedUserRec.avatarUrl,
+          verificationPhotoUrl: linkedUserRec.verificationPhotoUrl,
+          lastIp: linkedUserRec.lastIp,
+          geoCountry: linkedUserRec.geoCountry,
+          geoLocation: linkedUserRec.geoLocation,
+          deviceLabel: linkedUserRec.deviceLabel,
+          deviceModel: linkedUserRec.deviceModel,
           isPhotoVerified: linkedUserRec.isPhotoVerified,
           isCertifiedMember: linkedUserRec.isCertifiedMember,
           verificationStatus: linkedUserRec.verificationStatus,
@@ -4944,6 +6148,7 @@ async function startServer() {
     };
     store.threads[profileId] = nextThread;
     persistStore();
+    broadcastAdminEvent('chat_reply', { profileId, userId: resolvedUserId });
 
     res.status(201).json({
       message,
@@ -5454,8 +6659,25 @@ async function startServer() {
             }`
           : `Write a VERY SHORT, natural, high-EQ reply (strictly 1 short sentence, 5-18 Chinese characters or 4-14 English words). NEVER dump a big block of multiple sentences at once, and NEVER use "..." or "……" dots.${englishAccentStyleRule}`;
 
+      const companionOv = store.companionOverrides[profileId];
+      const companionTg = (companionOv?.telegramHandle || '').trim();
+      const companionWa = (companionOv?.whatsapp || '').trim();
+      const supportTg = getSupportTelegramHandle();
+      const supportWa = getSupportWhatsapp();
+      const companionHasDirect = Boolean(companionTg || companionWa);
+      const contactPromptContext = companionHasDirect
+        ? `CONTACT RULE: You DO have your own direct contact configured (${[
+            companionTg ? `Telegram: ${companionTg}` : '',
+            companionWa ? `WhatsApp: ${companionWa}` : '',
+          ]
+            .filter(Boolean)
+            .join(', ')}). If the user asks how to add/contact you or wants your Telegram/WhatsApp, happily share it naturally (the app will also show your interactive contact card right below).`
+        : `CONTACT RULE: You have NOT published a direct Telegram/WhatsApp here yet. If the user asks for your contact or wants to add you, NEVER invent a fake Telegram or phone number; politely tell them to apply via Official Customer Service (${supportTg}${
+            supportWa ? ` / WhatsApp ${supportWa}` : ''
+          }) or submit their own Telegram / WhatsApp in chat for Customer Service to coordinate.`;
+
       const contactRule = shouldInviteContact
-        ? ' Also casually and naturally suggest adding each other on private contact / Telegram (e.g. because this app delays notifications) — keep it brief and natural.'
+        ? ' Also casually suggest exchanging contact info / Telegram or WhatsApp (e.g. because this app delays notifications) — keep it brief and natural.'
         : '';
 
       const usTime = getUsCityTimeContext(profileCity);
@@ -5478,6 +6700,7 @@ async function startServer() {
         effectiveChatLang === 'zh' ? usTime.promptRuleZh : usTime.promptRuleEn,
         noSelfNarrationRule,
         acquaintanceBoundaryRule,
+        contactPromptContext,
         `Always reply in ${langLabel}.`,
         recentBotLines.length
           ? `Avoid repeating these recent openings/patterns: ${recentBotLines.join(' | ')}.`

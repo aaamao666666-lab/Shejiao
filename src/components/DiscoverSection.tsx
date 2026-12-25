@@ -11,6 +11,7 @@ import {
 } from '../catalog/profiles';
 import { EditorialPortrait } from './EditorialPortrait';
 import { getWabotChatAttrs, useCompanionOverrides } from '../lib/companionOverrides';
+import { useSiteSupportConfig } from '../lib/siteSupport';
 
 interface DiscoverSectionProps {
   lang: Lang;
@@ -51,6 +52,7 @@ export function DiscoverSection({
   });
   const [draft, setDraft] = useState<FilterState>(applied);
   const overrides = useCompanionOverrides();
+  const supportConfig = useSiteSupportConfig();
 
   const t = (k: string, vars?: Record<string, string | number>) => translate(lang, k, vars);
 
@@ -184,11 +186,11 @@ export function DiscoverSection({
                   <Lock className="w-3.5 h-3.5 text-[#8A7452] inline mr-1.5 -mt-0.5" />
                   {safeMax === 1
                     ? lang === 'zh'
-                      ? `${isAdminApproved ? '1 对 1 认证已解锁' : '当前 1 对 1 对话'}（${lockedProfile.name} · 1/1）。如需与其他人物聊天，请联系客服 @Wendy990031 申请 VIP 免费认证。`
+                      ? `${isAdminApproved ? '1 对 1 认证已解锁' : '当前 1 对 1 对话'}（${lockedProfile.name} · 1/1）。如需与其他人物聊天，请联系客服 ${supportConfig.telegramHandle} 申请 VIP 免费认证。`
                       : t('excl.banner', { name: lockedProfile.name })
                     : lang === 'zh'
-                      ? `VIP 聊天名额：当前已解锁 ${activeIds.length} / ${safeMax} 位人物（${activeIds.map((id) => PROFILES.find((p) => p.id === id)?.firstName || id).join('、')}）。如需增加人数，请联系客服 @Wendy990031。`
-                      : `VIP Quota: ${activeIds.length} / ${safeMax} companions unlocked. Contact @Wendy990031 to expand.`}
+                      ? `VIP 聊天名额：当前已解锁 ${activeIds.length} / ${safeMax} 位人物（${activeIds.map((id) => PROFILES.find((p) => p.id === id)?.firstName || id).join('、')}）。如需增加人数，请联系客服 ${supportConfig.telegramHandle}。`
+                      : `VIP Quota: ${activeIds.length} / ${safeMax} companions unlocked. Contact ${supportConfig.telegramHandle} to expand.`}
                 </p>
               </div>
               <button

@@ -32,6 +32,7 @@ export function AdminDailyCompanionStats({
     return {
       profile,
       todayChatUsers: s?.todayChatUsers ?? 0,
+      todayOpenedOnlyUsers: s?.todayOpenedOnlyUsers ?? 0,
       todayCertifiedUsers: s?.todayCertifiedUsers ?? 0,
       todayMessages: s?.todayMessages ?? 0,
       totalChatUsers: s?.totalChatUsers ?? 0,
@@ -42,11 +43,13 @@ export function AdminDailyCompanionStats({
   }).sort(
     (a, b) =>
       b.todayChatUsers - a.todayChatUsers ||
+      b.todayMessages - a.todayMessages ||
       b.totalChatUsers - a.totalChatUsers ||
       b.lastActiveAt - a.lastActiveAt
   );
 
   const sumTodayChat = rows.reduce((acc, r) => acc + r.todayChatUsers, 0);
+  const sumTodayOpenedOnly = rows.reduce((acc, r) => acc + r.todayOpenedOnlyUsers, 0);
   const sumTodayCert = rows.reduce((acc, r) => acc + r.todayCertifiedUsers, 0);
   const sumTodayMsgs = rows.reduce((acc, r) => acc + r.todayMessages, 0);
 
@@ -55,18 +58,23 @@ export function AdminDailyCompanionStats({
       <div className="px-4 sm:px-5 py-3.5 border-b border-[#EFECE6] flex flex-wrap items-center justify-between gap-2">
         <div>
           <h4 className="text-[14.5px] font-semibold text-[#171614]">
-            {isZh ? '各人物今日独立聊天与认证数据统计' : 'Per-Companion Daily Chat & Certification Breakdown'}
+            {isZh ? '各人物今日真实发起聊天与认证统计' : 'Per-Companion Active Chat & Certification Breakdown'}
           </h4>
           <p className="text-[12px] text-[#6B655D] mt-0.5">
             {isZh
-              ? '按美国东部当日实时统计每位人物的独立来聊客户数与认证转化 · 点击任意行进入该人物专属聊天窗'
-              : 'Real-time US operational day breakdown by companion · click any row to open her isolated inbox'}
+              ? '按美国东部当日统计真实发送过消息的访客人数（仅点开未说话单独标示）· 点击任意行进入该人物专属聊天窗'
+              : 'US Eastern operational day stats counting visitors who sent ≥1 message · click any row to open inbox'}
           </p>
         </div>
-        <div className="flex items-center gap-3 text-[12px] text-[#5C564E] font-mono-tabular">
+        <div className="flex flex-wrap items-center gap-2.5 text-[12px] text-[#5C564E] font-mono-tabular">
           <span>
-            {isZh ? '今日窗口' : 'Today Sessions'}{' '}
+            {isZh ? '今日实聊' : 'Active Chatters'}{' '}
             <strong className="text-[#171614]">{sumTodayChat}</strong>
+            {sumTodayOpenedOnly > 0 && (
+              <span className="text-[#8D867B] ml-1">
+                (+{sumTodayOpenedOnly} {isZh ? '仅开窗' : 'opened'})
+              </span>
+            )}
           </span>
           <span aria-hidden="true" className="text-[#D7D1C6]">
             ·
@@ -79,7 +87,7 @@ export function AdminDailyCompanionStats({
             ·
           </span>
           <span>
-            {isZh ? '今日消息' : 'Today Msgs'}{' '}
+            {isZh ? '访客消息' : 'Visitor Msgs'}{' '}
             <strong className="text-[#8A7452]">{sumTodayMsgs}</strong>
           </span>
         </div>
@@ -90,10 +98,10 @@ export function AdminDailyCompanionStats({
           <thead>
             <tr className="border-b border-[#EFECE6] bg-[#FAF8F4] text-[11.5px] font-semibold text-[#6B655D]">
               <th className="py-2.5 pl-4 sm:pl-5 pr-3">{isZh ? '人物' : 'Companion'}</th>
-              <th className="py-2.5 px-3 text-right">{isZh ? '今日来聊人数' : 'Today Chatters'}</th>
+              <th className="py-2.5 px-3 text-right">{isZh ? '今日实聊人数' : 'Today Chatters'}</th>
               <th className="py-2.5 px-3 text-right">{isZh ? '今日已认证' : 'Today Certified'}</th>
-              <th className="py-2.5 px-3 text-right">{isZh ? '今日消息数' : 'Today Msgs'}</th>
-              <th className="py-2.5 px-3 text-right">{isZh ? '累计来聊 / 认证' : 'Total / Cert'}</th>
+              <th className="py-2.5 px-3 text-right">{isZh ? '访客消息数' : 'Visitor Msgs'}</th>
+              <th className="py-2.5 px-3 text-right">{isZh ? '累计实聊 / 认证' : 'Total / Cert'}</th>
               <th className="py-2.5 px-3 text-right">{isZh ? '最近互动' : 'Last Active'}</th>
               <th className="py-2.5 pl-3 pr-4 sm:pr-5 text-right">{isZh ? '独立聊天窗' : 'Inbox'}</th>
             </tr>
@@ -128,6 +136,11 @@ export function AdminDailyCompanionStats({
                   >
                     {r.todayChatUsers}
                   </span>
+                  {r.todayOpenedOnlyUsers > 0 && (
+                    <span className="ml-1 text-[11px] text-[#8D867B]">
+                      (+{r.todayOpenedOnlyUsers})
+                    </span>
+                  )}
                 </td>
                 <td className="py-2.5 px-3 text-right font-mono-tabular">
                   <span

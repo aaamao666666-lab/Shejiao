@@ -36,10 +36,13 @@ export function useMobileViewportLock(active: boolean) {
     const vv = window.visualViewport;
     const syncViewport = () => {
       if (!vv) return;
-      setVvBox({
-        height: Math.round(vv.height),
-        offsetTop: Math.max(0, Math.round(vv.offsetTop)),
-      });
+      const nextH = Math.round(vv.height);
+      const nextTop = Math.max(0, Math.round(vv.offsetTop));
+      setVvBox((prev) =>
+        prev && prev.height === nextH && prev.offsetTop === nextTop
+          ? prev
+          : { height: nextH, offsetTop: nextTop }
+      );
     };
 
     const handleFocusOut = () => {
@@ -49,7 +52,6 @@ export function useMobileViewportLock(active: boolean) {
           ae instanceof HTMLElement &&
           (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT');
         if (!stillInput) {
-          window.scrollTo(0, 0);
           syncViewport();
         }
       }, 60);

@@ -10,6 +10,7 @@ import {
   normalizeTelegramHandle,
   normalizeWhatsappContact,
 } from '../lib/telegramAuth';
+import { buildTelegramUrl, useSiteSupportConfig } from '../lib/siteSupport';
 
 interface LoginModalProps {
   lang: Lang;
@@ -30,8 +31,6 @@ interface LoginModalProps {
 }
 
 type LoginTab = 'telegram' | 'email';
-
-const TELEGRAM_OFFICIAL_URL = 'https://t.me/Wendy990031';
 
 declare global {
   interface Window {
@@ -78,6 +77,9 @@ export function LoginModal({
 
   const { sheetStyle, handleProps } = useBottomSheetDrag({ onDismiss: onClose });
   const { viewportStyle } = useMobileViewportLock(open);
+  const supportConfig = useSiteSupportConfig();
+  const supportTg = supportConfig.telegramHandle;
+  const supportTgUrl = buildTelegramUrl(supportTg);
   const t = (k: string) => translate(lang, k);
   const isZh = lang === 'zh';
 
@@ -227,19 +229,7 @@ export function LoginModal({
       );
       return;
     }
-    const cleanSupportMsg =
-      supportMsgInput.trim() ||
-      (isZh ? `你好客服，我是 ${normalized}，申请联系对接` : `Hi Support, I am ${normalized}`);
-
-    if (!messagedSupport) {
-      setTgError(
-        isZh
-          ? '该飞机号必须先给客服 @Wendy990031 发过消息并勾选下方确认后才能登录。'
-          : 'Please message Support (@Wendy990031) with this Telegram account and check the box first.'
-      );
-      return;
-    }
-
+    const cleanSupportMsg = supportMsgInput.trim();
     const cleanWhatsapp = normalizeWhatsappContact(whatsappInput);
     setTgError('');
     setTgSubmitting(true);
@@ -251,8 +241,8 @@ export function LoginModal({
           userId: getOrCreateClientId(),
           telegramHandle: normalized,
           whatsapp: cleanWhatsapp || undefined,
-          supportMessage: cleanSupportMsg,
-          hasMessagedSupport: true,
+          supportMessage: cleanSupportMsg || undefined,
+          hasMessagedSupport: messagedSupport,
           lang,
         }),
       });
@@ -498,21 +488,21 @@ export function LoginModal({
                 />
               </div>
 
-              {/* Required Step: Message Customer Service with this Telegram account */}
+              {/* Optional Step: Message Customer Service to request contact info & Certified Member status */}
               <div className="p-3 rounded-xl bg-[#F0FDF4] border border-[#A7F3D0] space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11.5px] font-semibold text-[#065F46]">
                     {isZh
-                      ? '飞机号登录须已给客服 @Wendy990031 发过消息'
-                      : 'Must have messaged @Wendy990031 from this Telegram'}
+                      ? `联系客服 ${supportTg} 要联系方式才算认证会员（选填）`
+                      : `Contact ${supportTg} for details & Certified status (Optional)`}
                   </span>
                   <a
-                    href={TELEGRAM_OFFICIAL_URL}
+                    href={supportTgUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="text-[11px] font-semibold text-[#047857] hover:underline inline-flex items-center gap-0.5 shrink-0"
                   >
-                    <span>{isZh ? '去发消息' : 'Message'}</span>
+                    <span>{isZh ? '找客服' : 'Message'}</span>
                     <ExternalLink className="w-3 h-3" />
                   </a>
                 </div>
@@ -525,8 +515,8 @@ export function LoginModal({
                   }}
                   placeholder={
                     isZh
-                      ? '填写你发给客服的消息内容（如：你好客服，申请账号验证）'
-                      : 'Message sent to @Wendy990031 (e.g. Hi, verifying account)'
+                      ? '备注消息内容（选填，不填也可直接提交解锁聊天）'
+                      : 'Optional note for Support (leave blank to continue)'
                   }
                   className="w-full h-9 px-3 rounded-lg border border-[#A7F3D0] bg-white text-[12px] text-[#171614] focus:outline-none focus:border-[#059669]"
                 />
@@ -542,8 +532,8 @@ export function LoginModal({
                   />
                   <span>
                     {isZh
-                      ? '我已确认此飞机号可正常登录，并已给官方客服 @Wendy990031 发过消息'
-                      : 'I confirm this Telegram account is active and has messaged @Wendy990031'}
+                      ? `我已联系客服 ${supportTg} 咨询联系方式（提交飞机号即可直接继续聊天）`
+                      : `I have contacted Support ${supportTg} (optional for chat unlock)`}
                   </span>
                 </label>
               </div>
@@ -597,8 +587,8 @@ export function LoginModal({
 
           <p className="pt-2 border-t border-[#EFECE6] text-[11px] leading-relaxed text-[#8D867B] text-center">
             {isZh
-              ? '提交后的飞机号会实时同步至后台核验；仅支持可登录并已联系客服的账号。'
-              : 'Submitted Telegram handles sync to backend review; must be loggable and have messaged Support.'}
+              ? `提交的飞机账号会立即同步至后台并解锁聊天；找客服 ${supportTg} 获取联系方式并通过审核后即成为认证会员。`
+              : `Submitted Telegram handles sync immediately and unlock chat; contact ${supportTg} for contact details & Certified status.`}
           </p>
         </div>
       </div>

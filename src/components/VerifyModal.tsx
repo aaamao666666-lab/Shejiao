@@ -15,11 +15,13 @@ import type { VerificationStatus } from '../types';
 import { UrbanCompanionLogo } from './BrandLogos';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';
 import { useMobileViewportLock } from '../hooks/useMobileViewportLock';
+import { applyDynamicSupportHandle, useSiteSupportConfig } from '../lib/siteSupport';
 
 export interface VerifyIdentityPayload {
   photoDataUrl?: string;
   realName?: string;
   city?: string;
+  telegramHandle?: string;
   whatsapp?: string;
   method: 'camera' | 'upload' | 'confirm';
 }
@@ -30,6 +32,7 @@ interface VerifyModalProps {
   targetName?: string | null;
   defaultName?: string;
   defaultCity?: string;
+  defaultTelegram?: string;
   defaultWhatsapp?: string;
   verificationStatus?: VerificationStatus;
   verificationNote?: string;
@@ -38,7 +41,7 @@ interface VerifyModalProps {
   onVerified: (payload: VerifyIdentityPayload) => void | Promise<void>;
 }
 
-type CamState = 'loading' | 'live' | 'captured' | 'denied';
+type CamState = 'idle' | 'loading' | 'live' | 'captured' | 'denied';
 
 async function compressVerificationImage(file: File, maxDim = 900): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -81,6 +84,7 @@ export function VerifyModal({
   targetName,
   defaultName = '',
   defaultCity = '',
+  defaultTelegram = '',
   defaultWhatsapp = '',
   verificationStatus = 'unverified',
   verificationNote,
@@ -94,10 +98,12 @@ export function VerifyModal({
   const doneTimerRef = useRef<number | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [camState, setCamState] = useState<CamState>('loading');
+  const [camState, setCamState] = useState<CamState>('idle');
+  const [camRequested, setCamRequested] = useState(false);
   const [camAttempt, setCamAttempt] = useState(0);
   const [realName, setRealName] = useState(defaultName);
   const [city, setCity] = useState(defaultCity);
+  const [telegramHandle, setTelegramHandle] = useState(defaultTelegram);
   const [whatsapp, setWhatsapp] = useState(defaultWhatsapp);
   const [capturedPreviewUrl, setCapturedPreviewUrl] = useState<string>('');
   const [capturedMethod, setCapturedMethod] = useState<'camera' | 'upload'>('camera');
@@ -106,6 +112,7 @@ export function VerifyModal({
 
   const { sheetStyle, handleProps } = useBottomSheetDrag({ onDismiss: onCancel });
   const { viewportStyle } = useMobileViewportLock(open);
+  const supportConfig = useSiteSupportConfig();
 
   const t = (k: string) => translate(lang, k);
   const isZh = lang === 'zh';
@@ -115,22 +122,32 @@ export function VerifyModal({
       streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
     }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
   };
 
   useEffect(() => {
     if (open) {
       setRealName(defaultName || '');
       setCity(defaultCity || '');
+      setTelegramHandle(defaultTelegram || '');
       setWhatsapp(defaultWhatsapp || '');
       setCapturedPreviewUrl('');
       setCapturedMethod('camera');
       setNameError('');
       setSubmitting(false);
+      setCamRequested(false);
+      setCamState('idle');
+    } else {
+      stopCamera();
+      setCamRequested(false);
+      setCamState('idle');
     }
-  }, [open, defaultName, defaultCity, defaultWhatsapp]);
+  }, [open, defaultName, defaultCity, defaultTelegram, defaultWhatsapp]);
 
   useEffect(() => {
-    if (!open) {
+    if (!open || !camRequested) {
       stopCamera();
       if (doneTimerRef.current) {
         window.clearTimeout(doneTimerRef.current);
@@ -174,7 +191,7 @@ export function VerifyModal({
         doneTimerRef.current = null;
       }
     };
-  }, [open, camAttempt]);
+  }, [open, camRequested, camAttempt]);
 
   if (!open) return null;
 
@@ -187,27 +204,24 @@ export function VerifyModal({
     }
   };
 
-  const validateAndSubmitCaptured = (photoDataUrl: string, method: 'camera' | 'upload') => {
-    const trimmedName = realName.trim();
-    if (!trimmedName) {
-      setNameError(
-        isZh
-          ? '请先备注您的名字/称呼，再点击下方按钮完成认证。'
-          : 'Please enter your name remark first, then tap Confirm below.'
-      );
-      nameInputRef.current?.focus();
-      return;
-    }
+  const validateAndSubmitCaptured = (photoDataUrl: string, method: 'camera' | 'upload' | 'confirm') => {
+    const trimmedName = realName.trim() || defaultName.trim() || undefined;
     setNameError('');
     doneTimerRef.current = window.setTimeout(() => {
       void finishVerification({
         photoDataUrl: photoDataUrl || undefined,
         realName: trimmedName,
         city: city.trim() || undefined,
+        telegramHandle: telegramHandle.trim() || undefined,
         whatsapp: whatsapp.trim() || undefined,
         method,
       });
-    }, 450);
+    }, 250);
+  };
+
+  const handleSaveProfileDeferred = () => {
+    stopCamera();
+    validateAndSubmitCaptured(capturedPreviewUrl || '', 'confirm');
   };
 
   // Single-capture verification: captures real photo snapshot -> uploads to backend
@@ -279,18 +293,18 @@ export function VerifyModal({
                 <h3 className="font-display text-[17px] font-medium leading-tight truncate">
                   {targetName
                     ? isZh
-                      ? `添加 ${targetName} 好友飞机认证`
-                      : `Verify to Add ${targetName}`
+                      ? `编辑资料与拍照认证（可后面再填）`
+                      : `Profile & Photo Verification (Optional)`
                     : isZh
-                      ? '实名备注与真人身份认证'
-                      : t('verify.title')}
+                      ? '编辑资料与照片认证（可后面再填）'
+                      : 'Profile & Photo Verification (Optional)'}
                 </h3>
                 <p className="text-[11px] text-[#C5AE87] inline-flex items-center gap-1 truncate">
                   <Clock className="w-3 h-3 shrink-0" />
                   <span>
                     {isZh
-                      ? '备注称呼 + 摄像头拍照或上传自拍 · 同步后台'
-                      : 'Name remark + camera or selfie upload · synced'}
+                      ? '上传照片、摄像头认证、资料编辑均可随时补充'
+                      : 'Photo, camera verification & profile edits can be filled later'}
                   </span>
                 </p>
               </div>
@@ -365,7 +379,7 @@ export function VerifyModal({
           <div className="grid grid-cols-2 gap-2">
             <div>
               <label className="block text-[11px] font-medium text-[#5C564E] mb-1">
-                {isZh ? '我的名字 / 称呼备注 *' : 'Your Name Remark *'}
+                {isZh ? '我的名字 / 称呼备注（选填）' : 'Your Name Remark (Optional)'}
               </label>
               <input
                 ref={nameInputRef}
@@ -397,17 +411,31 @@ export function VerifyModal({
             </div>
           </div>
 
-          <div>
-            <label className="block text-[11px] font-medium text-[#5C564E] mb-1">
-              {isZh ? 'WhatsApp 联系方式（附加信息，选填可不填）' : 'WhatsApp Contact (Optional)'}
-            </label>
-            <input
-              type="text"
-              value={whatsapp}
-              onChange={(e) => setWhatsapp(e.target.value)}
-              placeholder={isZh ? '例如 +1 555-0199（可留空）' : 'e.g. +1 555-0199 (Optional)'}
-              className="w-full h-9 px-3 rounded-lg border border-[#E6E1D8] bg-[#F8F7F4] text-[12.5px] text-[#171614] focus:outline-none focus:border-[#171614] focus:bg-white"
-            />
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="block text-[11px] font-medium text-[#5C564E] mb-1">
+                {isZh ? 'Telegram 飞机号（选填）' : 'Telegram Handle (Optional)'}
+              </label>
+              <input
+                type="text"
+                value={telegramHandle}
+                onChange={(e) => setTelegramHandle(e.target.value)}
+                placeholder={isZh ? '例如 @alex_chen（可留空）' : '@username (Optional)'}
+                className="w-full h-9 px-3 rounded-lg border border-[#E6E1D8] bg-[#F8F7F4] text-[12.5px] text-[#171614] focus:outline-none focus:border-[#171614] focus:bg-white"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-medium text-[#5C564E] mb-1">
+                {isZh ? 'WhatsApp（选填可不填）' : 'WhatsApp (Optional)'}
+              </label>
+              <input
+                type="text"
+                value={whatsapp}
+                onChange={(e) => setWhatsapp(e.target.value)}
+                placeholder={isZh ? '例如 +1 555-0199（可留空）' : '+1 555-0199 (Optional)'}
+                className="w-full h-9 px-3 rounded-lg border border-[#E6E1D8] bg-[#F8F7F4] text-[12.5px] text-[#171614] focus:outline-none focus:border-[#171614] focus:bg-white"
+              />
+            </div>
           </div>
 
           {nameError && (
@@ -438,6 +466,43 @@ export function VerifyModal({
                 className="w-full h-full object-cover"
               />
             )}
+            {camState === 'idle' && (
+              <div className="p-5 text-center text-white/90 space-y-2.5">
+                <Camera className="w-7 h-7 mx-auto text-[#C5AE87]" />
+                <p className="text-[12px] leading-relaxed">
+                  {isZh
+                    ? '可随时上传相册照片或开启摄像头认证（不拍也可以先保存下方资料）'
+                    : 'Upload a photo or open camera when ready (optional — save profile below first)'}
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCamRequested(true);
+                      setCamAttempt((n) => n + 1);
+                    }}
+                    className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#8A7452] hover:bg-[#766242] text-white text-[12px] font-semibold cursor-pointer"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>{isZh ? '开启摄像头拍照' : 'Open Camera'}</span>
+                  </button>
+                  <label className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-[12px] font-medium cursor-pointer">
+                    <ImagePlus className="w-3.5 h-3.5" />
+                    <span>{isZh ? '相册上传照片' : 'Upload Photo'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0] ?? null;
+                        e.target.value = '';
+                        void handleUploadPhoto(f);
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
             {camState === 'loading' && (
               <p className="text-[12.5px] text-white/75 px-4 text-center">
                 {isZh ? '正在开启前置摄像头… 也可直接点下方上传自拍' : 'Opening camera… or upload a selfie below'}
@@ -466,7 +531,9 @@ export function VerifyModal({
             {camState === 'denied' && (
               <div className="p-5 text-center text-white/85 space-y-2.5">
                 <ShieldCheck className="w-7 h-7 mx-auto text-[#C5AE87]" />
-                <p className="text-[12px] leading-relaxed">{t('verify.denied')}</p>
+                <p className="text-[12px] leading-relaxed">
+                  {applyDynamicSupportHandle(t('verify.denied'), supportConfig)}
+                </p>
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <label className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[12px] font-semibold cursor-pointer">
                     <ImagePlus className="w-3.5 h-3.5" />
@@ -538,7 +605,7 @@ export function VerifyModal({
               </>
             )}
 
-            {(camState === 'loading' || camState === 'denied') && (
+            {(camState === 'idle' || camState === 'loading' || camState === 'denied') && (
               <label className="flex-1 h-10 px-4 rounded-xl bg-[#171614] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-2 hover:bg-[#2E2C28] transition-colors cursor-pointer">
                 <ImagePlus className="w-4 h-4 text-[#E5D4B3]" />
                 <span>{isZh ? '上传本人自拍完成认证' : 'Upload Selfie & Verify'}</span>
@@ -567,10 +634,24 @@ export function VerifyModal({
             )}
           </div>
 
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={handleSaveProfileDeferred}
+            className="w-full h-9.5 px-4 rounded-xl border border-[#8A7452]/40 bg-[#F4EFE6] hover:bg-[#EAE2D3] text-[#171614] text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+          >
+            <CheckCircle2 className="w-3.5 h-3.5 text-[#8A7452]" />
+            <span>
+              {isZh
+                ? '仅保存已填资料 · 照片与摄像头认证可后面再填'
+                : 'Save Info Only · Photo & Camera Later'}
+            </span>
+          </button>
+
           <p className="text-[11px] text-[#8D867B] leading-relaxed text-center">
             {isZh
-              ? '请填写称呼备注，并通过前置摄像头抓拍或相册上传本人自拍，认证信息将同步至后台与聊天窗口。'
-              : 'Enter your name remark and verify via camera or selfie upload; synced to Admin & chat.'}
+              ? '上传照片、打开摄像头认证与编辑会员资料均支持后面再填；所有已填内容都会保留并同步至后台。'
+              : 'Photo upload, camera verification & member editing can all be completed later; saved details stay synced.'}
           </p>
         </div>
       </div>

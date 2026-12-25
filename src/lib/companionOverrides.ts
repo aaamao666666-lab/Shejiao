@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { CompanionProfile } from '../catalog/profiles';
-import type { CompanionOverridesMap } from '../types';
+import { setSiteSupportConfig } from './siteSupport';
+import type { CompanionOverridesMap, SiteSupportConfig } from '../types';
 
 let cachedOverrides: CompanionOverridesMap = {};
+let cachedOverridesJson = '{}';
 let initialized = false;
 const listeners = new Set<(map: CompanionOverridesMap) => void>();
 
@@ -13,9 +15,20 @@ function notifyAll() {
 }
 
 export function setCompanionOverrides(next: CompanionOverridesMap) {
-  cachedOverrides = next && typeof next === 'object' ? next : {};
+  const normalized = next && typeof next === 'object' ? next : {};
+  let nextJson = '{}';
+  try {
+    nextJson = JSON.stringify(normalized);
+  } catch {
+    nextJson = '';
+  }
+  const changed = !initialized || !nextJson || nextJson !== cachedOverridesJson;
+  cachedOverrides = normalized;
+  if (nextJson) cachedOverridesJson = nextJson;
   initialized = true;
-  notifyAll();
+  if (changed) {
+    notifyAll();
+  }
 }
 
 export function getCompanionOverridesSnapshot(): CompanionOverridesMap {
@@ -53,9 +66,15 @@ export async function refreshCompanionOverrides(): Promise<CompanionOverridesMap
   try {
     const res = await fetch('/api/companions/overrides');
     if (!res.ok) return cachedOverrides;
-    const data = (await res.json()) as { overrides?: CompanionOverridesMap };
+    const data = (await res.json()) as {
+      overrides?: CompanionOverridesMap;
+      supportConfig?: SiteSupportConfig;
+    };
     if (data.overrides && typeof data.overrides === 'object') {
       setCompanionOverrides(data.overrides);
+    }
+    if (data.supportConfig && typeof data.supportConfig === 'object') {
+      setSiteSupportConfig(data.supportConfig);
     }
   } catch {
     // ignore offline error

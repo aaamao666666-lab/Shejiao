@@ -35,6 +35,7 @@ import type {
 } from '../types';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';
 import { LuxuryChristmasTreeSvg, SantaClausEmblemSvg } from './ChristmasOrnaments';
+import { getSiteSupportConfigSnapshot } from '../lib/siteSupport';
 
 interface ChatOrderShareSheetProps {
   lang: Lang;
@@ -76,7 +77,6 @@ interface LiveApiItem {
 }
 
 const DISCOUNT_RATE = 0.8;
-const TELEGRAM_HANDLE = '@Wendy990031';
 
 const CATEGORY_IMAGE_POOL: Record<ShareOrderCategory, string[]> = {
   flight: TRAVEL_FLIGHTS.map((x) => x.image),
@@ -422,7 +422,7 @@ export function ChatOrderShareSheet({
       provider: selected.provider,
       image: selected.image,
       note: note.trim() || undefined,
-      telegramHandle: TELEGRAM_HANDLE,
+      telegramHandle: getSiteSupportConfigSnapshot().telegramHandle,
     };
     onSendOrder(card);
     onClose();

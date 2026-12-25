@@ -18,6 +18,11 @@ import {
 import { EditorialPortrait } from './EditorialPortrait';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';
 import { getWabotChatAttrs, useCompanionOverrides } from '../lib/companionOverrides';
+import {
+  applyDynamicSupportHandle,
+  buildTelegramUrl,
+  useSiteSupportConfig,
+} from '../lib/siteSupport';
 
 interface MatchmakerModalProps {
   lang: Lang;
@@ -33,9 +38,6 @@ interface AdvisorMessage {
   text: string;
   matches?: CompanionProfile[];
 }
-
-const TELEGRAM_HANDLE = '@Wendy990031';
-const TELEGRAM_URL = 'https://t.me/Wendy990031';
 
 const PURPOSES = [
   { key: 'travel', en: 'Travel together', zh: '一起旅游', tags: ['Travel', 'Resort Suites', 'Scenic'] },
@@ -65,7 +67,10 @@ export function MatchmakerModal({
   const { sheetStyle, handleProps } = useBottomSheetDrag({
     onDismiss: onClose,
   });
-  const t = (k: string) => translate(lang, k);
+  const supportConfig = useSiteSupportConfig();
+  const supportTg = supportConfig.telegramHandle;
+  const supportTgUrl = buildTelegramUrl(supportTg);
+  const t = (k: string) => applyDynamicSupportHandle(translate(lang, k), supportConfig);
   const overrides = useCompanionOverrides();
   const allCities = Array.from(new Set(PROFILES.map((p) => p.city)));
 
@@ -140,8 +145,8 @@ export function MatchmakerModal({
 
     const replyText =
       lang === 'zh'
-        ? `已收到您的留言：「${cleaned}」。我们已为您记录需求，并优先列出当前最契合的本地人选；如需人工协调行程或预算花费参考（平台禁止资金交易），请随时联系专属接待客服 ${TELEGRAM_HANDLE}。`
-        : `Noted your request: "${cleaned}". Here are compatible members matching your inquiry. For live itinerary setup or cost estimates (no financial transactions on platform), contact reception customer service ${TELEGRAM_HANDLE} directly.`;
+        ? `已收到您的留言：「${cleaned}」。我们已为您记录需求，并优先列出当前最契合的本地人选；如需人工协调行程或预算花费参考（平台禁止资金交易），请随时联系专属接待客服 ${supportTg}。`
+        : `Noted your request: "${cleaned}". Here are compatible members matching your inquiry. For live itinerary setup or cost estimates (no financial transactions on platform), contact reception customer service ${supportTg} directly.`;
 
     setMessages((prev) => [
       ...prev,
@@ -159,7 +164,7 @@ export function MatchmakerModal({
 
   const handleCopyTg = async () => {
     try {
-      await navigator.clipboard.writeText(TELEGRAM_HANDLE);
+      await navigator.clipboard.writeText(supportTg);
     } catch {
       // ignore
     }
@@ -191,14 +196,14 @@ export function MatchmakerModal({
                   </h3>
                   <p className="text-[11.5px] sm:text-[12.5px] text-white/70 truncate">
                     {lang === 'zh'
-                      ? '找另一半聊天与 1 对 1 专属配对统一由官方客服 (@Wendy990031) 对接'
-                      : 'Partner chat & 1-on-1 matching coordinated via Support (@Wendy990031)'}
+                      ? `找另一半聊天与 1 对 1 专属配对统一由官方客服 (${supportTg}) 对接`
+                      : `Partner chat & 1-on-1 matching coordinated via Support (${supportTg})`}
                   </p>
                 </div>
 
               <div className="flex items-center gap-2 shrink-0">
                 <a
-                  href={TELEGRAM_URL}
+                  href={supportTgUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="h-9 px-3 rounded-lg bg-white text-[#171614] text-[12px] font-semibold hover:bg-[#F1EFEA] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
@@ -353,14 +358,14 @@ export function MatchmakerModal({
                       className="h-7 px-2.5 rounded-md bg-white/15 hover:bg-white/25 text-[11.5px] font-medium text-white inline-flex items-center gap-1 cursor-pointer"
                     >
                       {copiedTg ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                      <span>{copiedTg ? t('travel.copied') : TELEGRAM_HANDLE}</span>
+                      <span>{copiedTg ? t('travel.copied') : supportTg}</span>
                     </button>
                   </div>
                   <p className="text-[12px] text-white/75 leading-relaxed">
                     {t('agent.csDesc')}
                   </p>
                   <a
-                    href={TELEGRAM_URL}
+                    href={supportTgUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="w-full h-9 rounded-lg bg-white text-[#171614] text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-[#F1EFEA] transition-colors"

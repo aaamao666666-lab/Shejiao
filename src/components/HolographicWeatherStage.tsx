@@ -108,11 +108,12 @@ function SpatialAtmosphereCanvas({
 
     let width = window.innerWidth;
     let height = window.innerHeight;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let dpr = Math.min(window.devicePixelRatio || 1, width < 768 ? 1 : 1.25);
 
     const resize = () => {
       width = window.innerWidth;
       height = window.innerHeight;
+      dpr = Math.min(window.devicePixelRatio || 1, width < 768 ? 1 : 1.25);
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -121,31 +122,31 @@ function SpatialAtmosphereCanvas({
     window.addEventListener('resize', resize);
 
     // Rain state: clinging optical droplets + sliding beads + misty streaks
-    const dropletCount = width < 640 ? 28 : 44;
+    const dropletCount = width < 640 ? 14 : 24;
     const droplets: GlassDroplet[] = Array.from({ length: dropletCount }, (_, idx) => {
-      const sliding = idx < (width < 640 ? 5 : 8);
+      const sliding = idx < (width < 640 ? 3 : 5);
       return {
         x: Math.random() * width,
         y: Math.random() * height,
-        r: sliding ? 4.2 + Math.random() * 3.4 : 1.8 + Math.random() * 4.4,
-        vy: sliding ? 0.55 + Math.random() * 0.95 : 0,
+        r: sliding ? 4.2 + Math.random() * 3.0 : 1.8 + Math.random() * 3.8,
+        vy: sliding ? 0.9 + Math.random() * 1.1 : 0,
         sliding,
         wobblePhase: Math.random() * Math.PI * 2,
-        opacity: 0.48 + Math.random() * 0.36,
+        opacity: 0.48 + Math.random() * 0.34,
         elongation: sliding ? 1.32 : 1.06 + Math.random() * 0.14,
       };
     });
     const trails: TrailBead[] = [];
-    const streaks: RainStreak[] = Array.from({ length: width < 640 ? 22 : 36 }, () => ({
+    const streaks: RainStreak[] = Array.from({ length: width < 640 ? 14 : 24 }, () => ({
       x: Math.random() * width,
       y: Math.random() * height,
-      len: 28 + Math.random() * 42,
-      vy: 11 + Math.random() * 7,
-      alpha: 0.12 + Math.random() * 0.18,
+      len: 28 + Math.random() * 38,
+      vy: 14 + Math.random() * 9,
+      alpha: 0.12 + Math.random() * 0.16,
     }));
 
     // Snow state: 3-depth bokeh + crystalline flakes
-    const snowCount = width < 640 ? 44 : 74;
+    const snowCount = width < 640 ? 22 : 42;
     const flakes: SnowFlake[] = Array.from({ length: snowCount }, (_, idx) => {
       const layer: 0 | 1 | 2 = idx % 8 === 0 ? 2 : idx % 3 === 0 ? 1 : 0;
       return {
@@ -153,31 +154,34 @@ function SpatialAtmosphereCanvas({
         y: Math.random() * height,
         r:
           layer === 2
-            ? 5.5 + Math.random() * 4.5
+            ? 5.0 + Math.random() * 4.0
             : layer === 1
-              ? 3.2 + Math.random() * 2.2
-              : 1.4 + Math.random() * 1.6,
-        vy: layer === 2 ? 0.85 + Math.random() * 0.55 : layer === 1 ? 0.6 + Math.random() * 0.45 : 0.32 + Math.random() * 0.3,
-        vx: -0.25 + Math.random() * 0.5,
+              ? 3.0 + Math.random() * 2.0
+              : 1.4 + Math.random() * 1.5,
+        vy: layer === 2 ? 1.2 + Math.random() * 0.7 : layer === 1 ? 0.85 + Math.random() * 0.6 : 0.48 + Math.random() * 0.4,
+        vx: -0.3 + Math.random() * 0.6,
         layer,
         phase: Math.random() * Math.PI * 2,
         rot: Math.random() * Math.PI,
-        vRot: (Math.random() - 0.5) * 0.015,
+        vRot: (Math.random() - 0.5) * 0.025,
         alpha: layer === 2 ? 0.34 : layer === 1 ? 0.78 : 0.6,
       };
     });
 
     // Subtle Christmas gold stardust motes when clear + christmasMode
-    const goldMotes = Array.from({ length: width < 640 ? 14 : 24 }, () => ({
+    const goldMotes = Array.from({ length: width < 640 ? 10 : 18 }, () => ({
       x: Math.random() * width,
       y: Math.random() * (height * 0.55),
-      r: 1.2 + Math.random() * 1.8,
-      vy: 0.12 + Math.random() * 0.18,
+      r: 1.2 + Math.random() * 1.6,
+      vy: 0.22 + Math.random() * 0.26,
       phase: Math.random() * Math.PI * 2,
     }));
 
     let rafId = 0;
     let tick = 0;
+    let lastFrameAt = 0;
+    const frameIntervalMs = width < 768 ? 42 : 33; // ~24fps on mobile, ~30fps on desktop
+    let isDisposed = false;
 
     const drawCrystal = (x: number, y: number, r: number, rot: number, alpha: number) => {
       ctx.save();
@@ -250,7 +254,17 @@ function SpatialAtmosphereCanvas({
       ctx.restore();
     };
 
-    const render = () => {
+    const render = (nowTs: number) => {
+      if (isDisposed) return;
+      if (document.hidden) {
+        rafId = 0;
+        return;
+      }
+      if (nowTs - lastFrameAt < frameIntervalMs) {
+        rafId = window.requestAnimationFrame(render);
+        return;
+      }
+      lastFrameAt = nowTs;
       tick += 1;
       ctx.clearRect(0, 0, width, height);
 
@@ -258,6 +272,7 @@ function SpatialAtmosphereCanvas({
         // 1. Subtle distant diagonal atmospheric rain streaks
         ctx.save();
         ctx.lineCap = 'round';
+        ctx.lineWidth = 1.1;
         for (const s of streaks) {
           s.y += s.vy;
           s.x -= s.vy * 0.16;
@@ -265,11 +280,7 @@ function SpatialAtmosphereCanvas({
             s.y = -s.len;
             s.x = Math.random() * (width + 120);
           }
-          const lg = ctx.createLinearGradient(s.x, s.y, s.x - s.len * 0.16, s.y + s.len);
-          lg.addColorStop(0, 'rgba(203, 232, 248, 0)');
-          lg.addColorStop(1, `rgba(186, 226, 248, ${s.alpha})`);
-          ctx.strokeStyle = lg;
-          ctx.lineWidth = 1.1;
+          ctx.strokeStyle = `rgba(186, 226, 248, ${s.alpha})`;
           ctx.beginPath();
           ctx.moveTo(s.x, s.y);
           ctx.lineTo(s.x - s.len * 0.16, s.y + s.len);
@@ -333,14 +344,14 @@ function SpatialAtmosphereCanvas({
           if (f.layer === 1) {
             drawCrystal(f.x, f.y, f.r, f.rot, f.alpha);
           } else if (f.layer === 2) {
-            // Soft foreground bokeh snow orb
-            const g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r);
-            g.addColorStop(0, `rgba(255, 255, 255, ${f.alpha})`);
-            g.addColorStop(0.65, `rgba(224, 242, 254, ${f.alpha * 0.45})`);
-            g.addColorStop(1, 'rgba(255, 255, 255, 0)');
+            // Soft foreground bokeh snow orb (lightweight concentric circles, no per-frame gradient allocation)
             ctx.beginPath();
             ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
-            ctx.fillStyle = g;
+            ctx.fillStyle = `rgba(224, 242, 254, ${f.alpha * 0.42})`;
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(f.x, f.y, f.r * 0.55, 0, Math.PI * 2);
+            ctx.fillStyle = `rgba(255, 255, 255, ${f.alpha * 0.85})`;
             ctx.fill();
           } else {
             ctx.beginPath();
@@ -352,18 +363,19 @@ function SpatialAtmosphereCanvas({
       } else if (showGoldDust) {
         for (const m of goldMotes) {
           m.y += m.vy;
-          m.x += Math.sin(tick * 0.012 + m.phase) * 0.18;
+          m.x += Math.sin(tick * 0.015 + m.phase) * 0.22;
           if (m.y > height * 0.6) {
             m.y = -6;
             m.x = Math.random() * width;
           }
-          const twinkle = 0.25 + 0.45 * Math.abs(Math.sin(tick * 0.025 + m.phase));
-          const g = ctx.createRadialGradient(m.x, m.y, 0, m.x, m.y, m.r * 2.2);
-          g.addColorStop(0, `rgba(253, 230, 154, ${twinkle})`);
-          g.addColorStop(1, 'rgba(212, 180, 117, 0)');
+          const twinkle = 0.25 + 0.45 * Math.abs(Math.sin(tick * 0.03 + m.phase));
           ctx.beginPath();
-          ctx.arc(m.x, m.y, m.r * 2.2, 0, Math.PI * 2);
-          ctx.fillStyle = g;
+          ctx.arc(m.x, m.y, m.r * 1.8, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(212, 180, 117, ${twinkle * 0.35})`;
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(253, 230, 154, ${twinkle})`;
           ctx.fill();
         }
       }
@@ -371,10 +383,22 @@ function SpatialAtmosphereCanvas({
       rafId = window.requestAnimationFrame(render);
     };
 
-    rafId = window.requestAnimationFrame(render);
+    const onVisibilityChange = () => {
+      if (!document.hidden && !isDisposed && rafId === 0) {
+        lastFrameAt = 0;
+        rafId = window.requestAnimationFrame(render);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    if (!document.hidden) {
+      rafId = window.requestAnimationFrame(render);
+    }
     return () => {
-      window.cancelAnimationFrame(rafId);
+      isDisposed = true;
+      if (rafId) window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [showRain, showSnow, showGoldDust]);
 
@@ -720,7 +744,7 @@ export function HolographicWeatherStage({
           />
         )}
 
-        {/* Celestial Sun / Moon Soft Ambient Halo */}
+        {/* Celestial Sun / Moon Soft Ambient Halo (CSS radial gradient without blur-3xl offscreen pass) */}
         <div
           className="absolute -translate-x-1/2 -translate-y-1/2 transition-all duration-700 ease-out"
           style={{
@@ -728,19 +752,18 @@ export function HolographicWeatherStage({
             top: `${Math.min(24, 5 + weather.celestialY * 0.22)}%`,
           }}
         >
-          {weather.isSunUp ? (
-            <span
-              className={`block rounded-full blur-3xl transition-all duration-700 ${
-                weather.phase === 'golden'
-                  ? 'w-56 h-56 bg-[#F97316]/22'
+          <span
+            className="block w-60 h-60 rounded-full"
+            style={{
+              background: weather.isSunUp
+                ? weather.phase === 'golden'
+                  ? 'radial-gradient(circle, rgba(249,115,22,0.22) 0%, rgba(249,115,22,0) 70%)'
                   : weather.phase === 'dawn'
-                    ? 'w-48 h-48 bg-[#FB923C]/18'
-                    : 'w-48 h-48 bg-[#FDE047]/16'
-              }`}
-            />
-          ) : (
-            <span className="block w-52 h-52 rounded-full bg-[#93C5FD]/18 blur-3xl" />
-          )}
+                    ? 'radial-gradient(circle, rgba(251,146,60,0.18) 0%, rgba(251,146,60,0) 70%)'
+                    : 'radial-gradient(circle, rgba(253,224,71,0.16) 0%, rgba(253,224,71,0) 70%)'
+                : 'radial-gradient(circle, rgba(147,197,253,0.18) 0%, rgba(147,197,253,0) 70%)',
+            }}
+          />
         </div>
       </div>
 
@@ -754,7 +777,7 @@ export function HolographicWeatherStage({
       {panelOpen && (
         <div
           ref={panelRef}
-          className={`fixed z-50 inset-x-3 sm:inset-x-auto sm:w-[350px] max-h-[78dvh] overflow-y-auto rounded-[26px] border border-white/22 bg-[#0B1420]/84 backdrop-blur-3xl shadow-[0_30px_84px_rgba(4,12,24,0.52)] text-white animate-modal-in ${
+          className={`fixed z-50 inset-x-3 sm:inset-x-auto sm:w-[350px] max-h-[78dvh] overflow-y-auto rounded-[26px] border border-white/22 bg-[#0B1420]/94 backdrop-blur-md shadow-[0_24px_60px_rgba(4,12,24,0.48)] text-white animate-modal-in ${
             dock.side === 'left' ? 'sm:left-5' : 'sm:right-5'
           }`}
           style={{
@@ -775,7 +798,7 @@ export function HolographicWeatherStage({
             />
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute -top-12 -right-12 w-40 h-40 rounded-full bg-white/10 blur-2xl"
+              className="pointer-events-none absolute -top-12 -right-12 w-40 h-40 rounded-full bg-white/10"
             />
 
             {/* Top Row: Large Thin Apple-Style Temperature + Actions */}
@@ -1100,7 +1123,7 @@ export function HolographicWeatherStage({
         onPointerUp={handleDockPointerEnd}
         onPointerCancel={handleDockPointerEnd}
         style={dockStyle}
-        className={`fixed z-40 ${dockBgClass} backdrop-blur-2xl text-white touch-none select-none cursor-grab active:cursor-grabbing overflow-hidden shadow-[0_10px_28px_rgba(6,15,26,0.28)] ${
+        className={`fixed z-40 ${dockBgClass} backdrop-blur-md text-white touch-none select-none cursor-grab active:cursor-grabbing overflow-hidden shadow-[0_10px_28px_rgba(6,15,26,0.28)] ${
           dragPos ? '' : 'transition-all duration-300 ease-out'
         } ${dockCornerClass} ${
           panelOpen ? 'opacity-100' : 'opacity-82 hover:opacity-100'

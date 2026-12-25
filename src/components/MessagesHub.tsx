@@ -4,6 +4,7 @@ import { PROFILES, profileJob, type CompanionProfile } from '../catalog/profiles
 import type { AppPage, ChatThread, SavedOrder } from '../types';
 import { EditorialPortrait } from './EditorialPortrait';
 import { getWabotChatAttrs, useCompanionOverrides } from '../lib/companionOverrides';
+import { useSiteSupportConfig } from '../lib/siteSupport';
 
 interface MessagesHubProps {
   lang: Lang;
@@ -41,6 +42,7 @@ export function MessagesHub({
   const t = (k: string, vars?: Record<string, string | number>) =>
     translate(lang, k, vars);
   const overrides = useCompanionOverrides();
+  const supportConfig = useSiteSupportConfig();
 
   const safeMax = Math.max(1, maxChatCompanions);
   const activeProfileIds =
@@ -86,10 +88,10 @@ export function MessagesHub({
               {lockedProfile
                 ? safeMax === 1
                   ? lang === 'zh'
-                    ? `当前仅限 1 对 1 与 ${lockedProfile.name} 对话（${activeProfileIds.length}/${safeMax}）。如需与其他人物继续聊天，请联系客服 @Wendy990031 申请 VIP 免费认证。`
+                    ? `当前仅限 1 对 1 与 ${lockedProfile.name} 对话（${activeProfileIds.length}/${safeMax}）。如需与其他人物继续聊天，请联系客服 ${supportConfig.telegramHandle} 申请 VIP 免费认证。`
                     : t('excl.banner', { name: lockedProfile.name })
                   : lang === 'zh'
-                    ? `后台已为您开放最多 ${safeMax} 位聊天名额（当前已用 ${activeProfileIds.length}/${safeMax}）。如需增加上限请联系客服 @Wendy990031。`
+                    ? `后台已为您开放最多 ${safeMax} 位聊天名额（当前已用 ${activeProfileIds.length}/${safeMax}）。如需增加上限请联系客服 ${supportConfig.telegramHandle}。`
                     : `VIP limit: ${activeProfileIds.length} / ${safeMax} companions unlocked.`
                 : t('excl.desc')}
             </p>

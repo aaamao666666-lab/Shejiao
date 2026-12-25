@@ -16,6 +16,7 @@ interface NavbarProps {
   onSelectLang: (lang: Lang) => void;
   userEmail: string | null;
   telegramAccount: string | null;
+  userAvatarUrl?: string;
   loginProvider?: 'google' | 'telegram' | 'email' | null;
   verificationStatus?: VerificationStatus;
   onOpenVerify?: () => void;
@@ -35,6 +36,7 @@ export function Navbar({
   onSelectLang,
   userEmail,
   telegramAccount,
+  userAvatarUrl,
   loginProvider,
   verificationStatus = 'unverified',
   onOpenVerify,
@@ -228,10 +230,10 @@ export function Navbar({
               onClick={onOpenVerify}
               title={
                 lang === 'zh'
-                  ? '个人信息与真人身份认证'
-                  : 'Personal Info & Identity Verification'
+                  ? '上传个人头像与资料（选填）'
+                  : 'Upload Avatar & Profile Info (Optional)'
               }
-              className={`h-7 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              className={`h-7 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 verificationStatus === 'approved'
                   ? 'bg-[#E7F8F0] text-[#065F46] border border-[#A7F3D0]'
                   : verificationStatus === 'pending_review'
@@ -241,23 +243,35 @@ export function Navbar({
                       : 'bg-[#F4EFE6] text-[#4D4943] border border-[#E6E1D8] hover:border-[#8A7452] hover:text-[#171614]'
               }`}
             >
-              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              {userAvatarUrl ? (
+                <img
+                  src={userAvatarUrl}
+                  alt="Avatar"
+                  className="w-4.5 h-4.5 rounded-full object-cover border border-[#8A7452]/50 shrink-0"
+                />
+              ) : (
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              )}
               <span className="hidden sm:inline">
                 {verificationStatus === 'approved'
                   ? lang === 'zh'
-                    ? '已认证'
-                    : 'Verified'
-                  : verificationStatus === 'pending_review'
+                    ? '认证会员'
+                    : 'Certified'
+                  : userAvatarUrl
                     ? lang === 'zh'
-                      ? '审核中'
-                      : 'Pending'
-                    : verificationStatus === 'rejected'
+                      ? '我的头像'
+                      : 'My Avatar'
+                    : verificationStatus === 'pending_review'
                       ? lang === 'zh'
-                        ? '需重验'
-                        : 'Retry ID'
-                      : lang === 'zh'
-                        ? '身份认证'
-                        : 'Verify ID'}
+                        ? '审核中'
+                        : 'Pending'
+                      : verificationStatus === 'rejected'
+                        ? lang === 'zh'
+                          ? '需重传'
+                          : 'Retry'
+                        : lang === 'zh'
+                          ? '上传头像'
+                          : 'Avatar'}
               </span>
             </button>
           )}

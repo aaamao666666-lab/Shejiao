@@ -26,10 +26,14 @@ import type { NotificationKind } from './MessageAlertToast';
 import {
   isValidLoggableTelegramHandle,
   normalizeTelegramHandle,
+  normalizeWhatsappContact,
 } from '../lib/telegramAuth';
-
-const TELEGRAM_HANDLE = '@Wendy990031';
-const TELEGRAM_URL = 'https://t.me/Wendy990031';
+import { PROFILES } from '../catalog/profiles';
+import {
+  buildTelegramUrl,
+  buildWhatsappUrl,
+  useSiteSupportConfig,
+} from '../lib/siteSupport';
 
 export interface MembershipGateContext {
   open: boolean;
@@ -42,15 +46,28 @@ interface MembershipGateModalProps {
   lang: Lang;
   context: MembershipGateContext;
   telegramAccount?: string | null;
+  whatsappAccount?: string;
   onSubmitTelegramApplication?: (
     userTelegram: string,
     profile?: CompanionProfile | null,
-    meta?: { supportMessage?: string; hasMessagedSupport?: boolean; source?: 'application' | 'chat' }
+    meta?: { supportMessage?: string; hasMessagedSupport?: boolean; whatsapp?: string; source?: 'application' | 'chat' }
   ) => Promise<{
     ok: boolean;
     error?: string;
     normalizedHandle?: string;
     companionName?: string;
+  }>;
+  onUnlockChatContact?: (payload: {
+    profile: CompanionProfile;
+    telegramHandle?: string;
+    whatsapp?: string;
+    supportMessage?: string;
+    hasMessagedSupport?: boolean;
+  }) => Promise<{
+    ok: boolean;
+    error?: string;
+    telegramHandle?: string;
+    whatsapp?: string;
   }>;
   onClose: () => void;
 }
@@ -59,36 +76,41 @@ export function MembershipGateModal({
   lang,
   context,
   telegramAccount = null,
+  whatsappAccount = '',
   onSubmitTelegramApplication,
+  onUnlockChatContact,
   onClose,
 }: MembershipGateModalProps) {
   const [copied, setCopied] = useState(false);
   const [tgInput, setTgInput] = useState(telegramAccount ?? '');
+  const [waInput, setWaInput] = useState(whatsappAccount ?? '');
   const [supportMessage, setSupportMessage] = useState('');
   const [messagedSupport, setMessagedSupport] = useState(false);
   const [tgErr, setTgErr] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [appliedInfo, setAppliedInfo] = useState<{
-    handle: string;
+    contactSummary: string;
     companionName: string;
   } | null>(null);
   const { sheetStyle, handleProps } = useBottomSheetDrag({ onDismiss: onClose });
   const { viewportStyle } = useMobileViewportLock(context.open);
+  const supportConfig = useSiteSupportConfig();
+  const supportHandle = supportConfig.telegramHandle;
+  const supportUrl = buildTelegramUrl(supportHandle);
+  const supportWa = (supportConfig.whatsapp || '').trim();
+  const supportWaUrl = buildWhatsappUrl(supportWa);
   const isZh = lang === 'zh';
 
   useEffect(() => {
     if (context.open) {
       setTgInput(telegramAccount ?? '');
-      setSupportMessage(
-        isZh
-          ? `你好客服 @Wendy990031，我已登录飞机号申请添加 ${context.profile?.firstName || '对方'}`
-          : `Hi @Wendy990031, I logged in on Telegram and apply to add ${context.profile?.firstName || 'companion'}`
-      );
+      setWaInput(whatsappAccount ?? '');
+      setSupportMessage('');
       setMessagedSupport(Boolean(telegramAccount));
       setTgErr('');
       setAppliedInfo(null);
     }
-  }, [context.open, telegramAccount, context.profile?.id, context.profile?.firstName, isZh]);
+  }, [context.open, telegramAccount, whatsappAccount, context.profile?.id, context.profile?.firstName, isZh]);
 
   useEffect(() => {
     if (!context.open) return;
@@ -103,7 +125,7 @@ export function MembershipGateModal({
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(TELEGRAM_HANDLE);
+      await navigator.clipboard.writeText(supportHandle);
     } catch {
       // ignore clipboard fallback
     }
@@ -113,50 +135,90 @@ export function MembershipGateModal({
 
   const handleApplyTelegram = async (e: React.FormEvent) => {
     e.preventDefault();
-    const normalized = normalizeTelegramHandle(tgInput);
-    if (!isValidLoggableTelegramHandle(normalized)) {
+    const rawTg = tgInput.trim();
+    const normalized = rawTg ? normalizeTelegramHandle(rawTg) : '';
+    const cleanWa = normalizeWhatsappContact(waInput);
+
+    if (!rawTg && !cleanWa) {
+      setTgErr(
+        isZh
+          ? '请至少填写一项联系方式：Telegram 飞机号 或 WhatsApp 账号（不用注册可直接提交）。'
+          : 'Enter at least one contact: Telegram handle or WhatsApp (no registration required).'
+      );
+      return;
+    }
+
+    if (rawTg && !isValidLoggableTelegramHandle(normalized)) {
       setTgErr(
         pickLang(lang, {
-          en: 'Enter a valid loggable Telegram @username (5–32 chars starting with a letter) or +phone.',
-          zh: '请输入可正常登录的 Telegram 飞机号（5-32位字母开头的 @用户名 或带区号 +手机号）',
-          ko: '로그인 가능한 유효한 텔레그램 @아이디를 입력해 주세요.',
-          ja: 'ログイン可能な有効な Telegram ID を入力してください。',
-          fr: 'Saisissez un identifiant Telegram valide et actif.',
+          en: 'Enter a valid Telegram @username (5–32 chars starting with a letter) or +phone, or leave Telegram blank and use WhatsApp.',
+          zh: 'Telegram 飞机号格式不正确（5-32位字母开头的 @用户名 或 +手机号），也可以只填写 WhatsApp',
+          ko: '유효한 텔레그램 @아이디를 입력하거나 WhatsApp만 입력해 주세요.',
+          ja: '有効な Telegram ID または WhatsApp を入力してください。',
+          fr: 'Saisissez un identifiant Telegram valide ou votre WhatsApp.',
         })
       );
       return;
     }
 
-    if (!messagedSupport || !supportMessage.trim()) {
+    if (!rawTg && cleanWa.length < 5) {
       setTgErr(
         isZh
-          ? '飞机号必须已登录并给客服 @Wendy990031 发过消息，请先发送消息、填写内容并勾选确认。'
-          : 'Please log into Telegram, message @Wendy990031 first, enter your message and check the box.'
+          ? '请输入有效的 WhatsApp 号码或账号（至少 5 位字符）。'
+          : 'Please enter a valid WhatsApp contact (at least 5 characters).'
       );
       return;
     }
 
-    if (!onSubmitTelegramApplication) return;
     setTgErr('');
     setSubmitting(true);
+    const targetProfile = context.profile ?? PROFILES[0];
     try {
-      const res = await onSubmitTelegramApplication(normalized, context.profile, {
-        supportMessage: supportMessage.trim(),
-        hasMessagedSupport: true,
-        source: 'application',
-      });
-      if (res.ok) {
-        setAppliedInfo({
-          handle: res.normalizedHandle || normalized,
-          companionName: res.companionName || context.profile?.firstName || (isZh ? '对方' : 'Companion'),
+      if (onUnlockChatContact) {
+        const res = await onUnlockChatContact({
+          profile: targetProfile,
+          telegramHandle: normalized || undefined,
+          whatsapp: cleanWa || undefined,
+          supportMessage: supportMessage.trim() || undefined,
+          hasMessagedSupport: messagedSupport,
         });
-      } else {
-        setTgErr(
-          res.error ||
-            (isZh
-              ? '提交失败：请确认该飞机号可登录且已给客服 @Wendy990031 发过消息。'
-              : 'Failed: please verify your Telegram handle is loggable and messaged Support.')
-        );
+        if (res.ok) {
+          const summary = [res.telegramHandle || normalized, res.whatsapp || cleanWa]
+            .filter(Boolean)
+            .join(' · ');
+          setAppliedInfo({
+            contactSummary: summary,
+            companionName: targetProfile.firstName,
+          });
+        } else {
+          setTgErr(
+            res.error ||
+              (isZh ? '提交失败，请检查填写格式后重试。' : 'Failed to submit contact.')
+          );
+        }
+        return;
+      }
+
+      if (normalized && onSubmitTelegramApplication) {
+        const res = await onSubmitTelegramApplication(normalized, targetProfile, {
+          supportMessage: supportMessage.trim() || undefined,
+          hasMessagedSupport: messagedSupport,
+          whatsapp: cleanWa || undefined,
+          source: 'application',
+        });
+        if (res.ok) {
+          setAppliedInfo({
+            contactSummary: [res.normalizedHandle || normalized, cleanWa].filter(Boolean).join(' · '),
+            companionName: res.companionName || targetProfile.firstName,
+          });
+        } else {
+          setTgErr(
+            res.error ||
+              (isZh
+                ? '提交失败，请检查输入的联系方式后重试。'
+                : 'Failed: please verify your contact format.')
+          );
+        }
       }
     } finally {
       setSubmitting(false);
@@ -263,11 +325,11 @@ export function MembershipGateModal({
               <div className="min-w-0">
                 <h3 className="font-display text-[17.5px] font-medium leading-tight truncate">
                   {pickLang(lang, {
-                    en: 'Concierge & Telegram Exchange',
-                    zh: '申请联系添加飞机号 · 客服核验',
-                    ko: '회원 인증 및 텔레그램 연결',
-                    ja: '認証・Telegram交換申請',
-                    fr: 'Vérification & Échange Telegram',
+                    en: 'Add Friend · Submit Your Contact',
+                    zh: '添加好友 · 直接提交联系方式',
+                    ko: '친구 추가 · 연락처 제출',
+                    ja: '友達追加・連絡先を送信',
+                    fr: 'Ajouter en ami · Envoyer votre contact',
                   })}
                 </h3>
                 <p className="text-[11px] text-[#C5AE87] inline-flex items-center gap-1 truncate">
@@ -302,29 +364,29 @@ export function MembershipGateModal({
                 <p className="mt-0.5 text-[12px] text-[#6B655D] line-clamp-2">
                   {context.previewText ||
                     pickLang(lang, {
-                      en: 'Partner chat & Telegram exchange require an active Telegram account that messaged Support.',
-                      zh: '联系添加飞机号需使用可登录账号并给客服发过消息，后台核验后发送给对方。',
-                      ko: '파트너 채팅 및 텔레그램 연결은 고객센터를 통해 전달됩니다.',
-                      ja: 'Telegram連絡先の伝達はコンシェルジュを通じて手配されます。',
-                      fr: 'L’échange Telegram est coordonné via notre support.',
+                      en: 'No registration needed — submit your Telegram or WhatsApp so we can sync it to her and Concierge.',
+                      zh: '无需注册账号，填写您的 Telegram 飞机号或 WhatsApp（二选一或都填）即可发送添加好友并同步后台；照片与资料可后面再填。',
+                      ko: '회원가입 없이 텔레그램 또는 WhatsApp을 바로 제출해 친구 추가를 신청할 수 있습니다.',
+                      ja: '登録不要で Telegram または WhatsApp を送信できます。',
+                      fr: 'Aucune inscription requise : envoyez simplement votre Telegram ou WhatsApp.',
                     })}
                 </p>
               </div>
             </div>
           )}
 
-          {/* Direct Application Form */}
+          {/* Direct Contact Submission Form (No registration required) */}
           <div className="p-3.5 rounded-xl bg-[#F0FDF4] border border-[#86EFAC] space-y-2.5">
             <div className="flex items-center justify-between gap-2 text-[12.5px] font-semibold text-[#065F46]">
               <span className="inline-flex items-center gap-1.5">
                 <TelegramLogo size="xs" />
                 <span>
                   {pickLang(lang, {
-                    en: 'Send Loggable Telegram (Messaged Support)',
-                    zh: '提交飞机号给客服并发送给对方（须已给客服发消息）',
-                    ko: '고객센터로 내 텔레그램 전달 신청하기',
-                    ja: 'サポート経由で相手に Telegram ID を送信',
-                    fr: 'Envoyer votre Telegram via le support',
+                    en: 'Send Telegram or WhatsApp (No Sign-Up)',
+                    zh: '留下您的联系方式（飞机号或 WhatsApp，免注册直接提交）',
+                    ko: '내 연락처 제출 (텔레그램 / WhatsApp)',
+                    ja: '連絡先を送信（Telegram / WhatsApp）',
+                    fr: 'Envoyer Telegram ou WhatsApp (sans inscription)',
                   })}
                 </span>
               </span>
@@ -336,14 +398,14 @@ export function MembershipGateModal({
                   <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
                   <span>
                     {isZh
-                      ? `已将可登录飞机号 ${appliedInfo.handle} 发送给 ${appliedInfo.companionName}，后台已记录！`
-                      : `Sent ${appliedInfo.handle} to ${appliedInfo.companionName} and logged in backend!`}
+                      ? `已将您的联系方式（${appliedInfo.contactSummary}）提交给 ${appliedInfo.companionName} 与后台！`
+                      : `Sent your contact (${appliedInfo.contactSummary}) to ${appliedInfo.companionName} & desk!`}
                   </span>
                 </p>
                 <p className="text-[11.5px] text-[#4D4943] leading-relaxed">
                   {isZh
-                    ? `后台「飞机账号」列表与客服 ${TELEGRAM_HANDLE} 均已收到您的申请与发信记录，可直接使用此飞机号登录平台。`
-                    : `Logged in admin Telegram registry and Concierge ${TELEGRAM_HANDLE}. You can also sign in with this Telegram handle anytime.`}
+                    ? `后台与客服 ${supportHandle} 均已同步保存，您可继续直接聊天；照片、摄像头认证或个人资料也可随时在顶部补充。`
+                    : `Saved cleanly to backend and Concierge ${supportHandle}. You can keep chatting immediately and fill in photo/profile details later.`}
                 </p>
               </div>
             ) : (
@@ -357,23 +419,40 @@ export function MembershipGateModal({
                   }}
                   placeholder={
                     isZh
-                      ? '填写可登录的飞机号（例如 @alex_chen，5-32位）'
-                      : 'Your loggable Telegram @username'
+                      ? 'Telegram 飞机号（例如 @alex_chen，若填 WhatsApp 则此项可留空）'
+                      : 'Telegram @username (optional if WhatsApp filled)'
+                  }
+                  className="w-full h-9.5 px-3 rounded-lg border border-[#A7F3D0] bg-white text-[13px] text-[#171614] placeholder:text-[#8D867B] focus:outline-none focus:border-[#059669]"
+                />
+
+                <input
+                  type="text"
+                  value={waInput}
+                  onChange={(e) => {
+                    setWaInput(e.target.value);
+                    if (tgErr) setTgErr('');
+                  }}
+                  placeholder={
+                    isZh
+                      ? 'WhatsApp 号码或账号（例如 +1 555-0199，若已填飞机号可留空）'
+                      : 'WhatsApp number or account (optional if Telegram filled)'
                   }
                   className="w-full h-9.5 px-3 rounded-lg border border-[#A7F3D0] bg-white text-[13px] text-[#171614] placeholder:text-[#8D867B] focus:outline-none focus:border-[#059669]"
                 />
 
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-medium text-[#065F46]">
-                    {isZh ? '第 1 步：用该飞机号给客服发一条消息' : 'Step 1: Message @Wendy990031'}
+                    {isZh
+                      ? `找客服 ${supportHandle} 可要联系方式并认证会员（选填）`
+                      : `Message ${supportHandle} for details & Certified status`}
                   </span>
                   <a
-                    href={TELEGRAM_URL}
+                    href={supportUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="text-[11px] font-semibold text-[#047857] hover:underline inline-flex items-center gap-0.5"
                   >
-                    <span>{isZh ? `点此联系 ${TELEGRAM_HANDLE}` : `Open ${TELEGRAM_HANDLE}`}</span>
+                    <span>{isZh ? `找客服 ${supportHandle}` : `Open ${supportHandle}`}</span>
                     <ExternalLink className="w-3 h-3" />
                   </a>
                 </div>
@@ -387,8 +466,8 @@ export function MembershipGateModal({
                   }}
                   placeholder={
                     isZh
-                      ? '填写您给客服发送的消息内容（后台将同步显示）'
-                      : 'Message sent to Support (shown in backend)'
+                      ? '附加留言备注（选填，不填也可立即发送）'
+                      : 'Optional note (can leave blank)'
                   }
                   className="w-full h-9 px-3 rounded-lg border border-[#A7F3D0] bg-white text-[12px] text-[#171614] focus:outline-none focus:border-[#059669]"
                 />
@@ -405,8 +484,8 @@ export function MembershipGateModal({
                   />
                   <span>
                     {isZh
-                      ? `第 2 步：我已使用此飞机号登录并给客服 ${TELEGRAM_HANDLE} 发过消息`
-                      : `Step 2: Confirmed this Telegram logged in & messaged ${TELEGRAM_HANDLE}`}
+                      ? `我已联系过客服 ${supportHandle}（未联系也可直接提交）`
+                      : `I have messaged ${supportHandle} (optional)`}
                   </span>
                 </label>
 
@@ -424,11 +503,11 @@ export function MembershipGateModal({
                   )}
                   <span>
                     {pickLang(lang, {
-                      en: `Verify & Send to ${context.profile?.firstName || 'Her'}`,
-                      zh: `提交给后台与客服 · 发送飞机号给${context.profile?.firstName || '对方'}`,
-                      ko: '고객센터 신청 · 내 텔레그램 보내기',
-                      ja: 'サポートへ申請 · 相手にIDを送る',
-                      fr: 'Valider & Envoyer mon Telegram',
+                      en: `Submit Contact & Add ${context.profile?.firstName || 'Friend'}`,
+                      zh: `直接提交联系方式 · 添加 ${context.profile?.firstName || '对方'} 为好友`,
+                      ko: '연락처 제출 · 친구 추가 신청',
+                      ja: '連絡先を送信して友達追加',
+                      fr: 'Envoyer mon contact & ajouter',
                     })}
                   </span>
                 </button>
@@ -464,7 +543,7 @@ export function MembershipGateModal({
           {/* Customer Service CTA Block */}
           <div className="space-y-2">
             <a
-              href={TELEGRAM_URL}
+              href={supportUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="w-full h-10 px-4 rounded-xl bg-[#171614] hover:bg-[#2E2C28] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-2 transition-colors"
@@ -472,14 +551,31 @@ export function MembershipGateModal({
               <TelegramLogo size="xs" />
               <span>
                 {pickLang(lang, {
-                  en: `Message Concierge (${TELEGRAM_HANDLE})`,
-                  zh: `直接打开客服飞机 (${TELEGRAM_HANDLE})`,
-                  ko: `공식 고객센터 연결 (${TELEGRAM_HANDLE})`,
-                  ja: `公式サポートへ連絡 (${TELEGRAM_HANDLE})`,
-                  fr: `Contacter le support (${TELEGRAM_HANDLE})`,
+                  en: `Message Concierge (${supportHandle})`,
+                  zh: `直接打开客服飞机 (${supportHandle})`,
+                  ko: `공식 고객센터 연결 (${supportHandle})`,
+                  ja: `公式サポートへ連絡 (${supportHandle})`,
+                  fr: `Contacter le support (${supportHandle})`,
                 })}
               </span>
             </a>
+
+            {supportWa && (
+              <a
+                href={supportWaUrl || undefined}
+                target={supportWaUrl ? '_blank' : undefined}
+                rel={supportWaUrl ? 'noopener noreferrer' : undefined}
+                className="w-full h-9.5 px-4 rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#065F46] text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                <span>
+                  {isZh
+                    ? `官方客服 WhatsApp：${supportWa}`
+                    : `Concierge WhatsApp: ${supportWa}`}
+                </span>
+                {supportWaUrl && <ExternalLink className="w-3 h-3" />}
+              </a>
+            )}
 
             <div className="grid grid-cols-2 gap-2">
               <button
@@ -491,7 +587,7 @@ export function MembershipGateModal({
                 <span>
                   {copied
                     ? pickLang(lang, { en: 'Copied', zh: '已复制客服号', ko: '복사됨', ja: 'コピー済み', fr: 'Copié' })
-                    : TELEGRAM_HANDLE}
+                    : supportHandle}
                 </span>
               </button>
               <button

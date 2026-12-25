@@ -4,6 +4,7 @@ import { profileJob, type CompanionProfile } from '../catalog/profiles';
 import { EditorialPortrait } from './EditorialPortrait';
 import { TelegramLogo } from './BrandLogos';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';
+import { buildTelegramUrl, useSiteSupportConfig } from '../lib/siteSupport';
 
 interface ExclusiveLockModalProps {
   lang: Lang;
@@ -18,8 +19,6 @@ interface ExclusiveLockModalProps {
   onSwitchExclusive: (nextProfile: CompanionProfile) => void;
 }
 
-const TELEGRAM_URL = 'https://t.me/Wendy990031';
-
 export function ExclusiveLockModal({
   lang,
   lockedProfile,
@@ -30,6 +29,9 @@ export function ExclusiveLockModal({
   onContinueLocked,
 }: ExclusiveLockModalProps) {
   const { sheetStyle, handleProps } = useBottomSheetDrag({ onDismiss: onClose });
+  const supportConfig = useSiteSupportConfig();
+  const supportTg = supportConfig.telegramHandle;
+  const supportTgUrl = buildTelegramUrl(supportTg);
   const activeUnlocked =
     unlockedProfiles.length > 0
       ? unlockedProfiles
@@ -112,15 +114,15 @@ export function ExclusiveLockModal({
           {pickLang(lang, {
             zh:
               safeMax === 1
-                ? `您当前已开启与 ${activeNames} 的 1 对 1 专属聊天，无法直接开启与 ${attemptedProfile.firstName} 的新对话。想要与其他人物聊天，请联系官方客服 @Wendy990031 申请 VIP 免费认证，由后台为您开通更多可聊人数后即可解锁。`
-                : `后台当前为您开放了最多与 ${safeMax} 位人物聊天（当前已聊：${activeNames}）。如需继续与 ${attemptedProfile.firstName} 等更多人物聊天，请联系官方客服 @Wendy990031 申请 VIP 免费认证提升人数上限。`,
+                ? `您当前已开启与 ${activeNames} 的 1 对 1 专属聊天，无法直接开启与 ${attemptedProfile.firstName} 的新对话。想要与其他人物聊天，请联系官方客服 ${supportTg} 申请 VIP 免费认证，由后台为您开通更多可聊人数后即可解锁。`
+                : `后台当前为您开放了最多与 ${safeMax} 位人物聊天（当前已聊：${activeNames}）。如需继续与 ${attemptedProfile.firstName} 等更多人物聊天，请联系官方客服 ${supportTg} 申请 VIP 免费认证提升人数上限。`,
             en:
               safeMax === 1
-                ? `Your account is currently limited to 1-on-1 chat with ${activeNames}. To chat with ${attemptedProfile.firstName} or other companions, please contact concierge @Wendy990031 to apply for free VIP verification and admin unlock.`
-                : `Your account currently allows chatting with up to ${safeMax} companions (${activeNames}). To unlock ${attemptedProfile.firstName}, contact concierge @Wendy990031 to apply for free VIP expansion.`,
-            ko: `현재 계정은 ${safeMax}명(${activeNames})까지 대화 가능하도록 설정되어 있습니다. ${attemptedProfile.firstName}님과 대화하려면 고객센터 @Wendy990031에 VIP 무료 인증을 신청해 주세요.`,
-            ja: `現在の設定では最大${safeMax}名（${activeNames}）までチャット可能です。${attemptedProfile.firstName}と話すには @Wendy990031 へVIP無料認証をご申請ください。`,
-            fr: `Votre compte est limité à ${safeMax} personne(s) (${activeNames}). Contactez @Wendy990031 pour demander la vérification VIP gratuite.`,
+                ? `Your account is currently limited to 1-on-1 chat with ${activeNames}. To chat with ${attemptedProfile.firstName} or other companions, please contact concierge ${supportTg} to apply for free VIP verification and admin unlock.`
+                : `Your account currently allows chatting with up to ${safeMax} companions (${activeNames}). To unlock ${attemptedProfile.firstName}, contact concierge ${supportTg} to apply for free VIP expansion.`,
+            ko: `현재 계정은 ${safeMax}명(${activeNames})까지 대화 가능하도록 설정되어 있습니다. ${attemptedProfile.firstName}님과 대화하려면 고객센터 ${supportTg}에 VIP 무료 인증을 신청해 주세요.`,
+            ja: `現在の設定では最大${safeMax}名（${activeNames}）までチャット可能です。${attemptedProfile.firstName}と話すには ${supportTg} へVIP無料認証をご申請ください。`,
+            fr: `Votre compte est limité à ${safeMax} personne(s) (${activeNames}). Contactez ${supportTg} pour demander la vérification VIP gratuite.`,
           })}
         </p>
 
@@ -162,7 +164,7 @@ export function ExclusiveLockModal({
         {/* Apply for VIP Free Verification via Concierge */}
         <div className="space-y-2.5 pt-1">
           <a
-            href={TELEGRAM_URL}
+            href={supportTgUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="w-full h-11 px-4 rounded-xl bg-[#008069] hover:bg-[#075E54] text-white text-[13.5px] font-semibold transition-colors inline-flex items-center justify-center gap-2 shadow-xs"
@@ -171,11 +173,11 @@ export function ExclusiveLockModal({
             <Sparkles className="w-4 h-4 text-[#A7F3D0]" />
             <span>
               {pickLang(lang, {
-                zh: '联系客服 @Wendy990031 申请 VIP 免费认证',
-                en: 'Contact @Wendy990031 for Free VIP Verification',
-                ko: '고객센터 @Wendy990031 VIP 무료 인증 신청',
-                ja: 'サポート @Wendy990031 にVIP無料認証を申請',
-                fr: 'Contacter @Wendy990031 pour le VIP gratuit',
+                zh: `联系客服 ${supportTg} 申请 VIP 免费认证`,
+                en: `Contact ${supportTg} for Free VIP Verification`,
+                ko: `고객센터 ${supportTg} VIP 무료 인증 신청`,
+                ja: `サポート ${supportTg} にVIP無料認証を申請`,
+                fr: `Contacter ${supportTg} pour le VIP gratuit`,
               })}
             </span>
           </a>

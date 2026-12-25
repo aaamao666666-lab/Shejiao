@@ -830,7 +830,7 @@ export function CityFarmModule({
 
   return (
     <div
-      className={`relative overflow-hidden space-y-5 rounded-3xl p-3.5 sm:p-5 backdrop-blur-xl transition-all duration-700 ${
+      className={`relative overflow-hidden space-y-5 rounded-3xl p-3.5 sm:p-5 transition-all duration-700 ${
         isRaining
           ? 'bg-gradient-to-br from-[#0284C7]/18 via-[#E0F2FE]/55 to-[#059669]/20 border border-[#38BDF8]/40 shadow-[0_20px_50px_rgba(3,105,161,0.16)]'
           : 'bg-gradient-to-br from-[#10B981]/14 via-[#ECFDF5]/65 to-[#059669]/16 border border-[#10B981]/25 shadow-[0_20px_50px_rgba(6,95,70,0.08)]'
@@ -871,15 +871,15 @@ export function CityFarmModule({
 
       {/* Top Botanical Garden Status HUD (Glassmorphic Translucent Green) */}
       <div
-        className={`relative z-10 backdrop-blur-xl text-white rounded-2xl p-4 sm:p-5 border shadow-[0_14px_38px_rgba(6,78,59,0.22)] flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-colors duration-700 ${
+        className={`relative z-10 text-white rounded-2xl p-4 sm:p-5 border shadow-[0_14px_38px_rgba(6,78,59,0.22)] flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-colors duration-700 ${
           isRaining
-            ? 'bg-gradient-to-r from-[#0F3D56]/80 via-[#0C5266]/76 to-[#065F46]/76 border-[#7DD3FC]/40'
-            : 'bg-gradient-to-r from-[#064E3B]/72 via-[#065F46]/68 to-[#047857]/72 border-[#6EE7B7]/35'
+            ? 'bg-gradient-to-r from-[#0F3D56]/92 via-[#0C5266]/88 to-[#065F46]/90 border-[#7DD3FC]/40'
+            : 'bg-gradient-to-r from-[#064E3B]/92 via-[#065F46]/88 to-[#047857]/90 border-[#6EE7B7]/35'
         }`}
       >
         <div className="flex flex-wrap items-center gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-[#10B981]/85 backdrop-blur-md border border-[#6EE7B7]/40 text-white flex items-center justify-center font-display text-[20px] font-bold shadow-md">
+            <div className="w-11 h-11 rounded-xl bg-[#10B981]/90 border border-[#6EE7B7]/40 text-white flex items-center justify-center font-display text-[20px] font-bold shadow-md">
               Lv.{state.level}
             </div>
             <div>
@@ -1039,7 +1039,7 @@ export function CityFarmModule({
       {farmTab === 'my' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* Farmland 3x3 Grid */}
-          <div className="lg:col-span-8 bg-white/80 backdrop-blur-md rounded-2xl border border-[#10B981]/20 p-4 sm:p-5 space-y-4 shadow-xs">
+          <div className="lg:col-span-8 bg-white/92 rounded-2xl border border-[#10B981]/20 p-4 sm:p-5 space-y-4 shadow-xs">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h4 className="text-[16px] font-semibold text-[#171614]">
@@ -1187,7 +1187,7 @@ export function CityFarmModule({
 
           {/* Right: Seed Pouch & Friend Quick Steal Invite */}
           <div className="lg:col-span-4 space-y-4">
-            <div className="bg-white/80 backdrop-blur-md rounded-2xl border border-[#10B981]/20 p-4 space-y-3 shadow-xs">
+            <div className="bg-white/92 rounded-2xl border border-[#10B981]/20 p-4 space-y-3 shadow-xs">
               <div className="flex items-center justify-between">
                 <h5 className="text-[14px] font-semibold text-[#171614]">
                   {isZh ? '选择播种种子袋' : 'Select Seed Pouch'}
@@ -1235,7 +1235,7 @@ export function CityFarmModule({
             </div>
 
             {/* Quick Visit Friends Banner (Glassmorphic Green) */}
-            <div className="bg-gradient-to-br from-[#064E3B]/75 via-[#065F46]/68 to-[#047857]/75 backdrop-blur-xl text-white rounded-2xl p-4 space-y-3 border border-[#6EE7B7]/35 shadow-md">
+            <div className="bg-gradient-to-br from-[#064E3B]/92 via-[#065F46]/88 to-[#047857]/92 text-white rounded-2xl p-4 space-y-3 border border-[#6EE7B7]/35 shadow-md">
               <div className="flex items-center justify-between">
                 <p className="text-[13.5px] font-semibold text-[#A7F3D0]">
                   {pickLang(lang, {
@@ -1283,7 +1283,7 @@ export function CityFarmModule({
 
       {/* TAB 2: VISIT FRIENDS & STEAL CROPS (偷菜) */}
       {farmTab === 'visit' && (
-        <div className="bg-white/80 backdrop-blur-md rounded-2xl border border-[#10B981]/20 p-4 sm:p-5 space-y-5 shadow-xs">
+        <div className="bg-white/92 rounded-2xl border border-[#10B981]/20 p-4 sm:p-5 space-y-5 shadow-xs">
           {/* Friend Selector Bar */}
           <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#EFECE6]">
             <div className="flex items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">

@@ -142,7 +142,7 @@ export function MessageAlertToast({
             onOpen(alert);
           }
         }}
-        className="relative overflow-hidden w-full rounded-2xl bg-gradient-to-r from-[#064E3B]/52 via-[#047857]/46 to-[#059669]/52 backdrop-blur-2xl text-white border border-[#A7F3D0]/45 shadow-[0_20px_50px_rgba(4,120,87,0.32),inset_0_1px_0_rgba(255,255,255,0.28)] p-3.5 flex items-center gap-3 cursor-pointer hover:brightness-[1.06] transition-all"
+        className="relative overflow-hidden w-full rounded-2xl bg-gradient-to-r from-[#064E3B]/88 via-[#047857]/84 to-[#059669]/88 backdrop-blur-md text-white border border-[#A7F3D0]/45 shadow-[0_14px_32px_rgba(4,120,87,0.28)] p-3.5 flex items-center gap-3 cursor-pointer hover:brightness-[1.06] transition-all"
       >
         {/* Translucent Glass Sheen + Red Heartbeat ECG Line Flashing Across */}
         <svg
@@ -158,13 +158,6 @@ export function MessageAlertToast({
               <stop offset="75%" stopColor="#FF6B81" stopOpacity="1" />
               <stop offset="100%" stopColor="#FFE4E6" stopOpacity="0.9" />
             </linearGradient>
-            <filter id="ecgRedGlow" x="-10%" y="-30%" width="120%" height="160%">
-              <feGaussianBlur stdDeviation="1.6" result="blur" />
-              <feMerge>
-                <feMergeNode in="blur" />
-                <feMergeNode in="SourceGraphic" />
-              </feMerge>
-            </filter>
           </defs>
 
           {/* Subtle Faint Red ECG Trace Baseline */}
@@ -187,7 +180,6 @@ export function MessageAlertToast({
             strokeWidth="2"
             strokeLinecap="round"
             strokeLinejoin="round"
-            filter="url(#ecgRedGlow)"
             className="animate-ecg-sweep"
           />
         </svg>

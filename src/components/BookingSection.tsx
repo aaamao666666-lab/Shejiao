@@ -5,7 +5,12 @@ import { PROFILES, profileJob } from '../catalog/profiles';
 import type { SavedOrder } from '../types';
 import { EditorialPortrait } from './EditorialPortrait';
 import { TelegramLogo } from './BrandLogos';
-import { getOrCreateClientId } from '../lib/clientTelemetry';
+import { getCachedDeviceContext, getOrCreateClientId } from '../lib/clientTelemetry';
+import {
+  applyDynamicSupportHandle,
+  buildTelegramUrl,
+  useSiteSupportConfig,
+} from '../lib/siteSupport';
 
 interface BookingSectionProps {
   lang: Lang;
@@ -16,9 +21,6 @@ interface BookingSectionProps {
   onLockExclusiveCompanion: (profileId: string, hardLock?: boolean) => void;
   onOrderConfirmed: (order: SavedOrder) => void;
 }
-
-const TELEGRAM_HANDLE = '@Wendy990031';
-const TELEGRAM_URL = 'https://t.me/Wendy990031';
 
 export function BookingSection({
   lang,
@@ -32,6 +34,7 @@ export function BookingSection({
   const [selectedCompanionId, setSelectedCompanionId] = useState<string>(
     exclusiveCompanionId ?? PROFILES[0].id
   );
+  const [inlineContact, setInlineContact] = useState(telegramAccount ?? '');
   const [fullname, setFullname] = useState('');
   const [city, setCity] = useState('');
   const [meetingTime, setMeetingTime] = useState('');
@@ -40,8 +43,12 @@ export function BookingSection({
   const [submitting, setSubmitting] = useState(false);
   const [confirmedOrder, setConfirmedOrder] = useState<SavedOrder | null>(null);
   const [copiedTg, setCopiedTg] = useState(false);
+  const supportConfig = useSiteSupportConfig();
+  const supportTg = supportConfig.telegramHandle;
+  const supportTgUrl = buildTelegramUrl(supportTg);
 
-  const t = (k: string, vars?: Record<string, string | number>) => translate(lang, k, vars);
+  const t = (k: string, vars?: Record<string, string | number>) =>
+    applyDynamicSupportHandle(translate(lang, k, vars), supportConfig);
 
   // Sync companion selection if exclusive lock changes
   useEffect(() => {
@@ -50,10 +57,9 @@ export function BookingSection({
     }
   }, [exclusiveCompanionId]);
 
-  // Clear Telegram error as soon as user signs in with Telegram
   useEffect(() => {
-    if (telegramAccount && formError === t('f.tgRequiredErr')) {
-      setFormError('');
+    if (telegramAccount && !inlineContact.trim()) {
+      setInlineContact(telegramAccount);
     }
   }, [telegramAccount]);
 
@@ -64,10 +70,13 @@ export function BookingSection({
   const handleBookingSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
-    // Strictly require Telegram login before submitting an appointment request
-    if (!telegramAccount) {
-      setFormError(t('f.tgRequiredErr'));
-      onRequireTelegramLogin();
+    const effectiveContact = (inlineContact.trim() || telegramAccount || '').trim();
+    if (!effectiveContact || effectiveContact.length < 3) {
+      setFormError(
+        lang === 'zh'
+          ? '请先填写您的联系账号（Telegram 飞机号或 WhatsApp，免注册直接填写）'
+          : 'Please enter your Telegram or WhatsApp contact (no registration required).'
+      );
       return;
     }
 
@@ -92,8 +101,8 @@ export function BookingSection({
         companionId: activeCompanion.id,
         companionName: activeCompanion.name,
         billMode: 'split',
-        telegramHandle: TELEGRAM_HANDLE,
-        userTelegram: telegramAccount,
+        telegramHandle: supportTg,
+        userTelegram: effectiveContact,
       };
       setSubmitting(false);
       setConfirmedOrder(order);
@@ -108,7 +117,7 @@ export function BookingSection({
           source: 'booking',
           userId: getOrCreateClientId(),
           userName: fullname.trim(),
-          userTelegram: telegramAccount,
+          userTelegram: effectiveContact,
           profileId: activeCompanion.id,
           profileName: activeCompanion.name,
           category: 'restaurant',
@@ -125,6 +134,7 @@ export function BookingSection({
           splitBill: true,
           provider: 'City Life Concierge',
           itemCount: 1,
+          ...getCachedDeviceContext(),
         }),
       }).catch(() => {
         // ignore offline sync error
@@ -142,7 +152,7 @@ export function BookingSection({
 
   const handleCopyTg = async () => {
     try {
-      await navigator.clipboard.writeText(TELEGRAM_HANDLE);
+      await navigator.clipboard.writeText(supportTg);
     } catch {
       // ignore
     }
@@ -269,7 +279,7 @@ export function BookingSection({
                         {t('travel.tgLabel')}
                       </p>
                       <p className="mt-0.5 font-mono-tabular text-[17px] font-semibold">
-                        {TELEGRAM_HANDLE}
+                        {supportTg}
                       </p>
                     </div>
                     <button
@@ -288,7 +298,7 @@ export function BookingSection({
 
                   <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
                     <a
-                      href={TELEGRAM_URL}
+                      href={supportTgUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="flex-1 h-11 rounded-xl bg-white text-[#171614] text-[13.5px] font-semibold inline-flex items-center justify-center gap-2 hover:bg-[#F1EFEA] transition-colors"
@@ -308,52 +318,42 @@ export function BookingSection({
               </div>
             ) : (
               <form onSubmit={handleBookingSubmit} noValidate className="space-y-5">
-                {/* Step 1: Mandatory Telegram Login Gate */}
-                {telegramAccount ? (
-                  <div className="p-4 rounded-xl bg-[#F4F9FC] border border-[#26A5E4]/35 flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <TelegramLogo size="md" />
-                      <div className="min-w-0">
-                        <p className="text-[11.5px] font-semibold text-[#1E81B5] inline-flex items-center gap-1">
-                          <ShieldCheck className="w-3.5 h-3.5" />
-                          <span>{t('f.tgSignedIn')}</span>
-                        </p>
-                        <p className="font-mono-tabular text-[15px] font-semibold text-[#171614] truncate">
-                          {telegramAccount}
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={onRequireTelegramLogin}
-                      className="h-8 px-3 rounded-lg border border-[#C6DFEE] bg-white text-[12px] font-semibold text-[#171614] hover:border-[#26A5E4] transition-colors cursor-pointer shrink-0"
-                    >
-                      {t('f.tgSwitch')}
-                    </button>
-                  </div>
-                ) : (
-                  <div className="p-4 sm:p-5 rounded-xl bg-[#F4F9FC] border border-[#26A5E4]/40 space-y-3">
-                    <div className="flex items-start gap-3">
-                      <TelegramLogo size="md" className="mt-0.5" />
-                      <div className="min-w-0">
-                        <h3 className="text-[14.5px] font-semibold text-[#171614]">
-                          {t('f.tgGateTitle')}
-                        </h3>
-                        <p className="mt-1 text-[12.5px] leading-relaxed text-[#4D4943]">
-                          {t('f.tgGateDesc')}
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={onRequireTelegramLogin}
-                      className="w-full h-10 rounded-xl bg-[#26A5E4] hover:bg-[#1E92CC] text-white text-[13.5px] font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                    >
+                {/* Step 1: Inline Zero-Registration Contact Input */}
+                <div className="p-4 rounded-xl bg-[#F4F9FC] border border-[#26A5E4]/35 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-[#171614]">
                       <TelegramLogo size="xs" />
-                      <span>{t('f.tgLoginBtn')}</span>
-                    </button>
+                      <span>
+                        {lang === 'zh'
+                          ? '您的联系账号（Telegram 飞机 / WhatsApp，免注册直接填写）'
+                          : 'Your Contact (Telegram / WhatsApp · No Sign-Up Required)'}
+                      </span>
+                    </span>
+                    {telegramAccount && (
+                      <button
+                        type="button"
+                        onClick={onRequireTelegramLogin}
+                        className="h-7 px-2.5 rounded-lg border border-[#C6DFEE] bg-white text-[11.5px] font-semibold text-[#171614] hover:border-[#26A5E4] transition-colors cursor-pointer shrink-0"
+                      >
+                        {t('f.tgSwitch')}
+                      </button>
+                    )}
                   </div>
-                )}
+                  <input
+                    type="text"
+                    value={inlineContact}
+                    onChange={(e) => {
+                      setInlineContact(e.target.value);
+                      if (formError) setFormError('');
+                    }}
+                    placeholder={
+                      lang === 'zh'
+                        ? '填写 Telegram 飞机号（如 @alex）或 WhatsApp 号码即可直接预约'
+                        : 'Enter @telegram_handle or WhatsApp number'
+                    }
+                    className="w-full h-10 px-3.5 rounded-xl border border-[#C6DFEE] bg-white text-[13.5px] text-[#171614] placeholder:text-[#7C766D] focus:outline-none focus:border-[#26A5E4]"
+                  />
+                </div>
 
                 {/* Step 2: Exclusive 1-on-1 Companion Selection */}
                 <div>
@@ -500,23 +500,11 @@ export function BookingSection({
                 <button
                   type="submit"
                   disabled={submitting}
-                  className={`w-full h-12 rounded-xl text-white text-[14px] font-semibold transition-colors inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer ${
-                    telegramAccount
-                      ? 'bg-[#171614] hover:bg-[#2E2C28]'
-                      : 'bg-[#26A5E4] hover:bg-[#1E92CC]'
-                  }`}
+                  className="w-full h-12 rounded-xl bg-[#171614] hover:bg-[#2E2C28] text-white text-[14px] font-semibold transition-colors inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
                 >
-                  {telegramAccount ? (
-                    <Send className="w-4 h-4 text-[#B5A17E]" />
-                  ) : (
-                    <TelegramLogo size="xs" />
-                  )}
+                  <Send className="w-4 h-4 text-[#B5A17E]" />
                   <span>
-                    {submitting
-                      ? t('pay.processing')
-                      : telegramAccount
-                        ? t('f.submit')
-                        : t('f.submitNeedTg')}
+                    {submitting ? t('pay.processing') : t('f.submit')}
                   </span>
                 </button>
                 <p className="text-center text-[11.5px] text-[#7C766D]">{t('f.note')}</p>
