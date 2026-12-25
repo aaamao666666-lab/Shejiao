@@ -1662,6 +1662,20 @@ async function startServer() {
     galleryUrls?: string[];
     telegramHandle?: string;
     whatsapp?: string;
+    name?: string;
+    firstName?: string;
+    age?: number;
+    city?: string;
+    state?: string;
+    job?: string;
+    jobZh?: string;
+    about?: string;
+    aboutZh?: string;
+    tags?: string[];
+    tagsZh?: string[];
+    greeting?: string;
+    greetingZh?: string;
+    featured?: boolean;
     voiceMode?: 'default' | 'voice_pack' | 'gemini' | 'clone_api';
     voicePackId?: string;
     geminiVoice?: CompanionVoiceName;
@@ -1670,10 +1684,45 @@ async function startServer() {
     updatedAt: number;
   }
 
+  interface CustomCompanionRecord {
+    id: string;
+    name: string;
+    firstName: string;
+    age: number;
+    city: string;
+    state: string;
+    coordinates?: string;
+    atelierTone?: string;
+    img: string;
+    featured: boolean;
+    job: string;
+    jobZh: string;
+    tags: string[];
+    tagsZh: string[];
+    about: string;
+    aboutZh: string;
+    greeting?: string;
+    greetingZh?: string;
+    createdAt: number;
+    updatedAt: number;
+  }
+
+  type StoredSupportEntryKey = 'default' | 'chat' | 'travel' | 'verify' | 'matchmaker';
+
+  interface StoredTelegramSupportLink {
+    id: string;
+    label: string;
+    telegramHandle: string;
+    note?: string;
+    enabled: boolean;
+  }
+
   interface StoredSupportConfig {
     telegramHandle: string;
     whatsapp?: string;
     displayName?: string;
+    telegramLinks?: StoredTelegramSupportLink[];
+    entryHandles?: Partial<Record<StoredSupportEntryKey, string>>;
     updatedAt: number;
   }
 
@@ -1719,6 +1768,7 @@ async function startServer() {
     blockedIps: string[];
     telegramSubmissions: TelegramSubmissionRecord[];
     companionOverrides: Record<string, CompanionOverrideRecord>;
+    customCompanions: Record<string, CustomCompanionRecord>;
     voicePacks: Record<string, StoredVoicePack>;
     seededVoicePacksInitialized?: boolean;
     seededUniqueChineseVoicesV3?: boolean;
@@ -2172,13 +2222,125 @@ async function startServer() {
     );
   }
 
-  function defaultSupportConfig(): StoredSupportConfig {
+  const SUPPORT_ENTRY_KEYS: StoredSupportEntryKey[] = [
+    'default',
+    'chat',
+    'travel',
+    'verify',
+    'matchmaker',
+  ];
+
+  function createDefaultTelegramLinks(primaryHandle = '@Wendy990031'): StoredTelegramSupportLink[] {
+    return [
+      {
+        id: 'tg-1',
+        label: '1 号主接待客服',
+        telegramHandle: primaryHandle,
+        note: '全站主接待 / 优先对接',
+        enabled: true,
+      },
+      {
+        id: 'tg-2',
+        label: '2 号对话与解锁客服',
+        telegramHandle: '',
+        note: '聊天窗口 / 会员开通',
+        enabled: false,
+      },
+      {
+        id: 'tg-3',
+        label: '3 号行程与礼宾客服',
+        telegramHandle: '',
+        note: '8 折行程 / 餐厅订座',
+        enabled: false,
+      },
+      {
+        id: 'tg-4',
+        label: '4 号身份认证客服',
+        telegramHandle: '',
+        note: '人工核验 / VIP 审核',
+        enabled: false,
+      },
+      {
+        id: 'tg-5',
+        label: '5 号备用应急客服',
+        telegramHandle: '',
+        note: '分流接待 / 备用路线',
+        enabled: false,
+      },
+    ];
+  }
+
+  function normalizeSupportTelegramTarget(raw: string): string {
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    if (/^https?:\/\/(?:www\.)?(?:t\.me|telegram\.me)\//i.test(trimmed)) {
+      return trimmed.slice(0, 120);
+    }
+    return normalizeServerTelegram(trimmed);
+  }
+
+  function isValidSupportTelegramTarget(raw: string): boolean {
+    const trimmed = raw.trim();
+    if (!trimmed) return false;
+    if (/^https?:\/\/(?:www\.)?(?:t\.me|telegram\.me)\/[a-zA-Z0-9_+/?=-]{3,}$/i.test(trimmed)) {
+      return true;
+    }
+    return isValidServerTelegram(normalizeServerTelegram(trimmed));
+  }
+
+  function sanitizeSupportConfig(
+    rawSup: Partial<StoredSupportConfig> | undefined | null
+  ): StoredSupportConfig {
+    const primaryHandle =
+      typeof rawSup?.telegramHandle === 'string' && rawSup.telegramHandle.trim()
+        ? normalizeSupportTelegramTarget(rawSup.telegramHandle.trim())
+        : '@Wendy990031';
+    const defaults = createDefaultTelegramLinks(primaryHandle);
+    const rawLinks = Array.isArray(rawSup?.telegramLinks) ? rawSup!.telegramLinks : [];
+    const telegramLinks: StoredTelegramSupportLink[] = defaults.map((def, idx) => {
+      const item = rawLinks[idx];
+      if (!item || typeof item !== 'object') return def;
+      const handleRaw = typeof item.telegramHandle === 'string' ? item.telegramHandle.trim() : '';
+      const handle = handleRaw ? normalizeSupportTelegramTarget(handleRaw) : idx === 0 ? primaryHandle : '';
+      return {
+        id: cleanStr(item.id, 24, def.id),
+        label: cleanStr(item.label, 48, def.label),
+        telegramHandle: handle,
+        note: typeof item.note === 'string' ? cleanStr(item.note, 80) : def.note,
+        enabled: typeof item.enabled === 'boolean' ? item.enabled && Boolean(handle) : Boolean(handle),
+      };
+    });
+    const entryHandles: Partial<Record<StoredSupportEntryKey, string>> = {};
+    if (rawSup?.entryHandles && typeof rawSup.entryHandles === 'object') {
+      for (const k of SUPPORT_ENTRY_KEYS) {
+        const rawVal = (rawSup.entryHandles as Record<string, unknown>)[k];
+        if (typeof rawVal === 'string' && rawVal.trim()) {
+          entryHandles[k] = normalizeSupportTelegramTarget(rawVal.trim());
+        }
+      }
+    }
     return {
+      telegramHandle: primaryHandle,
+      whatsapp: typeof rawSup?.whatsapp === 'string' ? rawSup.whatsapp.trim() : '',
+      displayName:
+        typeof rawSup?.displayName === 'string' && rawSup.displayName.trim()
+          ? rawSup.displayName.trim()
+          : '官方客服',
+      telegramLinks,
+      entryHandles,
+      updatedAt: typeof rawSup?.updatedAt === 'number' ? rawSup.updatedAt : Date.now(),
+    };
+  }
+
+  function defaultSupportConfig(): StoredSupportConfig {
+    return sanitizeSupportConfig({
       telegramHandle: '@Wendy990031',
       whatsapp: '',
       displayName: '官方客服',
+      telegramLinks: createDefaultTelegramLinks('@Wendy990031'),
+      entryHandles: {},
       updatedAt: Date.now(),
-    };
+    });
   }
 
   function defaultBotConfig(): StoredBotConfig {
@@ -2660,6 +2822,11 @@ async function startServer() {
             parsed.companionOverrides && typeof parsed.companionOverrides === 'object'
               ? parsed.companionOverrides
               : {},
+          customCompanions:
+            (parsed as Partial<ConciergeStore>).customCompanions &&
+            typeof (parsed as Partial<ConciergeStore>).customCompanions === 'object'
+              ? ((parsed as Partial<ConciergeStore>).customCompanions as Record<string, CustomCompanionRecord>)
+              : {},
           voicePacks:
             parsed.voicePacks && typeof parsed.voicePacks === 'object' ? parsed.voicePacks : {},
           seededVoicePacksInitialized: Boolean(parsed.seededVoicePacksInitialized),
@@ -2718,18 +2885,7 @@ async function startServer() {
           supportConfig: (() => {
             const rawSup = (parsed as Partial<ConciergeStore>).supportConfig;
             if (rawSup && typeof rawSup === 'object') {
-              return {
-                telegramHandle:
-                  typeof rawSup.telegramHandle === 'string' && rawSup.telegramHandle.trim()
-                    ? rawSup.telegramHandle.trim()
-                    : '@Wendy990031',
-                whatsapp: typeof rawSup.whatsapp === 'string' ? rawSup.whatsapp.trim() : '',
-                displayName:
-                  typeof rawSup.displayName === 'string' && rawSup.displayName.trim()
-                    ? rawSup.displayName.trim()
-                    : '官方客服',
-                updatedAt: typeof rawSup.updatedAt === 'number' ? rawSup.updatedAt : Date.now(),
-              };
+              return sanitizeSupportConfig(rawSup);
             }
             return defaultSupportConfig();
           })(),
@@ -2783,6 +2939,7 @@ async function startServer() {
       blockedIps: [],
       telegramSubmissions: [],
       companionOverrides: {},
+      customCompanions: {},
       voicePacks: {},
       seededVoicePacksInitialized: false,
       seededUniqueChineseVoicesV3: false,
@@ -2804,12 +2961,39 @@ async function startServer() {
     }
   }
 
-  function getSupportTelegramHandle(): string {
+  function getSupportTelegramHandle(entry: StoredSupportEntryKey = 'default'): string {
+    const specific = store.supportConfig?.entryHandles?.[entry]?.trim();
+    if (specific) return specific;
+    const def = store.supportConfig?.entryHandles?.default?.trim();
+    if (def) return def;
     return (store.supportConfig?.telegramHandle || '@Wendy990031').trim() || '@Wendy990031';
   }
 
   function getSupportWhatsapp(): string {
     return (store.supportConfig?.whatsapp || '').trim();
+  }
+
+  function getSortedCustomCompanions(): CustomCompanionRecord[] {
+    return Object.values(store.customCompanions ?? {}).sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  function saveCompanionImageFromInput(profileId: string, rawInput: string, tag: string): string | undefined {
+    const trimmed = rawInput.trim();
+    if (!trimmed) return undefined;
+    if (trimmed.startsWith('/uploads/') || trimmed.startsWith('/assets/') || /^https?:\/\//i.test(trimmed)) {
+      return cleanSafeImageUrl(trimmed);
+    }
+    const match = /^data:image\/(png|jpeg|jpg|webp|gif);base64,([\s\S]+)$/i.exec(trimmed);
+    if (!match) return undefined;
+    const ext = match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase();
+    const cleanedB64 = match[2].replace(/\s+/g, '');
+    const buf = Buffer.from(cleanedB64, 'base64');
+    if (buf.length === 0 || buf.length > 6 * 1024 * 1024) return undefined;
+    const safePid = profileId.replace(/[^a-zA-Z0-9_-]/g, '') || 'comp';
+    const filename = `${safePid}-${tag}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}.${ext}`;
+    const filePath = path.resolve(UPLOADS_DIR, filename);
+    fs.writeFileSync(filePath, buf);
+    return `/uploads/${filename}`;
   }
 
   function recordVisitPageView(userId: string, delta: number) {
@@ -4598,26 +4782,29 @@ async function startServer() {
     res.json({ supportConfig: store.supportConfig ?? defaultSupportConfig() });
   });
 
-  // Public read of companion portrait/gallery/contact overrides + supportConfig
+  // Public read of companion portrait/gallery/contact overrides + custom companions + supportConfig
   app.get('/api/companions/overrides', (_req, res) => {
     res.json({
       overrides: store.companionOverrides,
+      customCompanions: getSortedCustomCompanions(),
       supportConfig: store.supportConfig ?? defaultSupportConfig(),
     });
   });
 
-  // Admin: update global Customer Service receptionist Telegram / WhatsApp
+  // Admin: update global Customer Service receptionist Telegram / WhatsApp + 5 receptionist links + per-entry handles
   app.put('/api/admin/support-config', requireAdminAuth, (req, res) => {
     const b = (req.body ?? {}) as {
       telegramHandle?: unknown;
       whatsapp?: unknown;
       displayName?: unknown;
+      telegramLinks?: unknown;
+      entryHandles?: unknown;
     };
-    const rawTg = cleanStr(b.telegramHandle, 64);
-    const normalizedTg = rawTg ? normalizeServerTelegram(rawTg) : '';
-    if (rawTg && !isValidServerTelegram(normalizedTg)) {
+    const rawTg = cleanStr(b.telegramHandle, 120);
+    const normalizedTg = rawTg ? normalizeSupportTelegramTarget(rawTg) : '';
+    if (rawTg && !isValidSupportTelegramTarget(rawTg)) {
       res.status(400).json({
-        error: '客服 Telegram 飞机号格式不正确（请输入 5-32 位字母开头的 @用户名 或带区号 +手机号）。',
+        error: '主客服 Telegram 格式不正确（请输入 @用户名、+手机号 或 https://t.me/... 链接）。',
       });
       return;
     }
@@ -4628,11 +4815,73 @@ async function startServer() {
       });
       return;
     }
+
+    const baseTg = normalizedTg || store.supportConfig?.telegramHandle || '@Wendy990031';
+    let nextLinks = store.supportConfig?.telegramLinks ?? createDefaultTelegramLinks(baseTg);
+    if (Array.isArray(b.telegramLinks)) {
+      const defaults = createDefaultTelegramLinks(baseTg);
+      const parsedLinks: StoredTelegramSupportLink[] = [];
+      for (let idx = 0; idx < 5; idx += 1) {
+        const def = defaults[idx];
+        const rawItem = b.telegramLinks[idx] as Partial<StoredTelegramSupportLink> | undefined;
+        const rawHandle = typeof rawItem?.telegramHandle === 'string' ? rawItem.telegramHandle.trim() : '';
+        if (rawHandle && !isValidSupportTelegramTarget(rawHandle)) {
+          res.status(400).json({
+            error: `第 ${idx + 1} 条飞机客服链接格式不正确（请输入 @用户名、+手机号 或 t.me 链接）。`,
+          });
+          return;
+        }
+        const finalHandle = rawHandle
+          ? normalizeSupportTelegramTarget(rawHandle)
+          : idx === 0
+            ? baseTg
+            : '';
+        parsedLinks.push({
+          id: cleanStr(rawItem?.id, 24, def.id),
+          label: cleanStr(rawItem?.label, 48, def.label),
+          telegramHandle: finalHandle,
+          note: typeof rawItem?.note === 'string' ? cleanStr(rawItem.note, 80) : def.note,
+          enabled:
+            typeof rawItem?.enabled === 'boolean'
+              ? rawItem.enabled && Boolean(finalHandle)
+              : Boolean(finalHandle),
+        });
+      }
+      nextLinks = parsedLinks;
+    } else if (normalizedTg && nextLinks.length > 0) {
+      nextLinks = nextLinks.map((lnk, idx) =>
+        idx === 0 ? { ...lnk, telegramHandle: baseTg, enabled: true } : lnk
+      );
+    }
+
+    const nextEntryHandles: Partial<Record<StoredSupportEntryKey, string>> = {
+      ...(store.supportConfig?.entryHandles ?? {}),
+    };
+    if (b.entryHandles && typeof b.entryHandles === 'object') {
+      const rawMap = b.entryHandles as Record<string, unknown>;
+      for (const k of SUPPORT_ENTRY_KEYS) {
+        const val = typeof rawMap[k] === 'string' ? rawMap[k]!.trim() : '';
+        if (!val) {
+          delete nextEntryHandles[k];
+          continue;
+        }
+        if (!isValidSupportTelegramTarget(val)) {
+          res.status(400).json({
+            error: `入口「${k}」的 Telegram 客服号格式不正确。`,
+          });
+          return;
+        }
+        nextEntryHandles[k] = normalizeSupportTelegramTarget(val);
+      }
+    }
+
     const displayName = cleanStr(b.displayName, 40) || store.supportConfig?.displayName || '官方客服';
     store.supportConfig = {
-      telegramHandle: normalizedTg || store.supportConfig?.telegramHandle || '@Wendy990031',
+      telegramHandle: baseTg,
       whatsapp: rawWa,
       displayName,
+      telegramLinks: nextLinks,
+      entryHandles: nextEntryHandles,
       updatedAt: Date.now(),
     };
     persistStore();
@@ -4730,7 +4979,22 @@ async function startServer() {
     const fiveMinAgo = now - 5 * 60 * 1000;
 
     // Compute per-companion daily & cumulative chat statistics strictly from real visitor messages
-    const KNOWN_PROFILE_IDS = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p9', 'p10', 'p11'];
+    const KNOWN_PROFILE_IDS = Array.from(
+      new Set([
+        'p1',
+        'p2',
+        'p3',
+        'p4',
+        'p5',
+        'p6',
+        'p7',
+        'p8',
+        'p9',
+        'p10',
+        'p11',
+        ...Object.keys(store.customCompanions ?? {}),
+      ])
+    );
     const statMap = new Map<
       string,
       {
@@ -4984,6 +5248,7 @@ async function startServer() {
       users: usersList,
       telegramSubmissions: submissionsList,
       companionOverrides: store.companionOverrides,
+      customCompanions: getSortedCustomCompanions(),
       supportConfig: store.supportConfig ?? defaultSupportConfig(),
       autoReplySettings: store.autoReplySettings,
       analytics,
@@ -5328,6 +5593,229 @@ async function startServer() {
     }
     persistStore();
     res.json({ ok: true, userId });
+  });
+
+  // Admin Backend: Upload/create a brand-new custom companion profile
+  app.post('/api/admin/companions', requireAdminAuth, (req, res) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const name = cleanStr(b.name, 60);
+    if (!name) {
+      res.status(400).json({ error: '请填写人物名称（Name）。' });
+      return;
+    }
+    const now = Date.now();
+    const id = `c-${now}-${crypto.randomBytes(2).toString('hex')}`;
+    const firstName = cleanStr(b.firstName, 40) || name.split(/\s+/)[0] || name;
+    const rawAge = Number(b.age);
+    const age = Number.isFinite(rawAge) ? Math.max(18, Math.min(80, Math.round(rawAge))) : 28;
+    const city = cleanStr(b.city, 60, 'Los Angeles');
+    const state = cleanStr(b.state, 60, 'California');
+    const job = cleanStr(b.job, 100, 'Lifestyle Companion');
+    const jobZh = cleanStr(b.jobZh, 100, job || '同城生活伙伴');
+    const about = cleanStr(b.about, 600, '');
+    const aboutZh = cleanStr(b.aboutZh, 600, about || '');
+    const greeting = cleanStr(b.greeting, 300) || undefined;
+    const greetingZh = cleanStr(b.greetingZh, 300) || undefined;
+    const featured = typeof b.featured === 'boolean' ? b.featured : true;
+
+    const parseTagList = (val: unknown, fallback: string[]) => {
+      if (Array.isArray(val)) {
+        const cleaned = val.map((x) => cleanStr(x, 30)).filter(Boolean).slice(0, 8);
+        return cleaned.length > 0 ? cleaned : fallback;
+      }
+      if (typeof val === 'string') {
+        const cleaned = val
+          .split(/[,，、\n]/)
+          .map((x) => cleanStr(x, 30))
+          .filter(Boolean)
+          .slice(0, 8);
+        return cleaned.length > 0 ? cleaned : fallback;
+      }
+      return fallback;
+    };
+    const tags = parseTagList(b.tags, ['Fine Dining', 'Travel']);
+    const tagsZh = parseTagList(b.tagsZh, ['精致晚餐', '同城漫步']);
+
+    const rawAvatar = typeof b.avatarDataUrl === 'string' ? b.avatarDataUrl : typeof b.img === 'string' ? b.img : '';
+    const savedAvatar = rawAvatar ? saveCompanionImageFromInput(id, rawAvatar, 'avatar') : undefined;
+    const rawGallery = Array.isArray(b.galleryDataUrls) ? b.galleryDataUrls : [];
+    const savedGallery = rawGallery
+      .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+      .slice(0, 8)
+      .map((item, idx) => saveCompanionImageFromInput(id, item, `gal${idx}`))
+      .filter((x): x is string => Boolean(x));
+
+    const rawTg = cleanStr(b.telegramHandle, 64);
+    const normalizedTg = rawTg ? normalizeServerTelegram(rawTg) : '';
+    if (rawTg && !isValidServerTelegram(normalizedTg)) {
+      res.status(400).json({ error: '人物 Telegram 飞机号格式不正确（留空则走客服申请流程）。' });
+      return;
+    }
+    const rawWa = cleanStr(b.whatsapp, 48).replace(/[^\d+\-\s()a-zA-Z]/g, '').trim();
+    if (rawWa && rawWa.replace(/\s+/g, '').length < 5) {
+      res.status(400).json({ error: '人物 WhatsApp 格式太短（至少 5 位，留空则不设置）。' });
+      return;
+    }
+
+    const record: CustomCompanionRecord = {
+      id,
+      name,
+      firstName,
+      age,
+      city,
+      state,
+      coordinates: cleanStr(b.coordinates, 60) || '34.0522° N, 118.2437° W',
+      atelierTone: 'from-[#F2ECE3] to-[#E2D6C5]',
+      img: savedAvatar || '',
+      featured,
+      job,
+      jobZh,
+      tags,
+      tagsZh,
+      about,
+      aboutZh,
+      greeting,
+      greetingZh,
+      createdAt: now,
+      updatedAt: now,
+    };
+    store.customCompanions = store.customCompanions ?? {};
+    store.customCompanions[id] = record;
+
+    if (savedAvatar || savedGallery.length > 0 || normalizedTg || rawWa) {
+      store.companionOverrides[id] = {
+        ...(store.companionOverrides[id] ?? {}),
+        ...(savedAvatar ? { avatarUrl: savedAvatar } : {}),
+        ...(savedGallery.length > 0 ? { galleryUrls: savedGallery } : {}),
+        ...(normalizedTg ? { telegramHandle: normalizedTg } : {}),
+        ...(rawWa ? { whatsapp: rawWa } : {}),
+        updatedAt: now,
+      };
+    }
+
+    persistStore();
+    broadcastAdminEvent('companions_updated', { profileId: id, action: 'created' });
+    res.status(201).json({
+      ok: true,
+      companion: record,
+      customCompanions: getSortedCustomCompanions(),
+      overrides: store.companionOverrides,
+    });
+  });
+
+  // Admin Backend: Edit companion profile details (works for BOTH built-in p1..p11 and custom uploaded companions)
+  app.put('/api/admin/companions/:profileId/profile', requireAdminAuth, (req, res) => {
+    const profileId = cleanStr(req.params.profileId, 48);
+    if (!profileId || !/^[a-zA-Z0-9_-]+$/.test(profileId)) {
+      res.status(400).json({ error: 'Invalid profileId.' });
+      return;
+    }
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const now = Date.now();
+    const parseTagList = (val: unknown): string[] | undefined => {
+      if (Array.isArray(val)) {
+        const cleaned = val.map((x) => cleanStr(x, 30)).filter(Boolean).slice(0, 8);
+        return cleaned.length > 0 ? cleaned : undefined;
+      }
+      if (typeof val === 'string') {
+        const cleaned = val
+          .split(/[,，、\n]/)
+          .map((x) => cleanStr(x, 30))
+          .filter(Boolean)
+          .slice(0, 8);
+        return cleaned.length > 0 ? cleaned : undefined;
+      }
+      return undefined;
+    };
+
+    const name = typeof b.name === 'string' ? cleanStr(b.name, 60) : undefined;
+    const firstName =
+      typeof b.firstName === 'string' && b.firstName.trim()
+        ? cleanStr(b.firstName, 40)
+        : name
+          ? name.split(/\s+/)[0] || name
+          : undefined;
+    const ageNum = b.age !== undefined ? Number(b.age) : undefined;
+    const age =
+      ageNum !== undefined && Number.isFinite(ageNum)
+        ? Math.max(18, Math.min(80, Math.round(ageNum)))
+        : undefined;
+    const city = typeof b.city === 'string' ? cleanStr(b.city, 60) : undefined;
+    const state = typeof b.state === 'string' ? cleanStr(b.state, 60) : undefined;
+    const job = typeof b.job === 'string' ? cleanStr(b.job, 100) : undefined;
+    const jobZh = typeof b.jobZh === 'string' ? cleanStr(b.jobZh, 100) : undefined;
+    const about = typeof b.about === 'string' ? cleanStr(b.about, 600) : undefined;
+    const aboutZh = typeof b.aboutZh === 'string' ? cleanStr(b.aboutZh, 600) : undefined;
+    const tags = parseTagList(b.tags);
+    const tagsZh = parseTagList(b.tagsZh);
+    const greeting = typeof b.greeting === 'string' ? cleanStr(b.greeting, 300) : undefined;
+    const greetingZh = typeof b.greetingZh === 'string' ? cleanStr(b.greetingZh, 300) : undefined;
+    const featured = typeof b.featured === 'boolean' ? b.featured : undefined;
+
+    const customRec = store.customCompanions?.[profileId];
+    if (customRec) {
+      if (name) customRec.name = name;
+      if (firstName) customRec.firstName = firstName;
+      if (age !== undefined) customRec.age = age;
+      if (city) customRec.city = city;
+      if (state) customRec.state = state;
+      if (job !== undefined) customRec.job = job || customRec.job;
+      if (jobZh !== undefined) customRec.jobZh = jobZh || customRec.jobZh;
+      if (about !== undefined) customRec.about = about;
+      if (aboutZh !== undefined) customRec.aboutZh = aboutZh;
+      if (tags) customRec.tags = tags;
+      if (tagsZh) customRec.tagsZh = tagsZh;
+      if (greeting !== undefined) customRec.greeting = greeting || undefined;
+      if (greetingZh !== undefined) customRec.greetingZh = greetingZh || undefined;
+      if (featured !== undefined) customRec.featured = featured;
+      customRec.updatedAt = now;
+    }
+
+    const currentOv: CompanionOverrideRecord = store.companionOverrides[profileId] ?? {
+      updatedAt: now,
+    };
+    if (name) currentOv.name = name;
+    if (firstName) currentOv.firstName = firstName;
+    if (age !== undefined) currentOv.age = age;
+    if (city) currentOv.city = city;
+    if (state) currentOv.state = state;
+    if (job) currentOv.job = job;
+    if (jobZh) currentOv.jobZh = jobZh;
+    if (about !== undefined) currentOv.about = about;
+    if (aboutZh !== undefined) currentOv.aboutZh = aboutZh;
+    if (tags) currentOv.tags = tags;
+    if (tagsZh) currentOv.tagsZh = tagsZh;
+    if (greeting !== undefined) currentOv.greeting = greeting || undefined;
+    if (greetingZh !== undefined) currentOv.greetingZh = greetingZh || undefined;
+    if (featured !== undefined) currentOv.featured = featured;
+    currentOv.updatedAt = now;
+    store.companionOverrides[profileId] = currentOv;
+
+    persistStore();
+    broadcastAdminEvent('companions_updated', { profileId, action: 'updated' });
+    res.json({
+      ok: true,
+      customCompanions: getSortedCustomCompanions(),
+      overrides: store.companionOverrides,
+    });
+  });
+
+  // Admin Backend: Delete a custom uploaded companion profile
+  app.delete('/api/admin/companions/:profileId', requireAdminAuth, (req, res) => {
+    const profileId = cleanStr(req.params.profileId, 48);
+    if (!store.customCompanions?.[profileId]) {
+      res.status(404).json({ error: '仅支持删除后台自定义上传的人物（内置人物可编辑或更换头像）。' });
+      return;
+    }
+    delete store.customCompanions[profileId];
+    delete store.companionOverrides[profileId];
+    persistStore();
+    broadcastAdminEvent('companions_updated', { profileId, action: 'deleted' });
+    res.json({
+      ok: true,
+      customCompanions: getSortedCustomCompanions(),
+      overrides: store.companionOverrides,
+    });
   });
 
   // Admin Backend: Upload companion portrait or gallery photo (base64 data URL -> /uploads/*)
@@ -6473,14 +6961,34 @@ async function startServer() {
     recentTs.push(nowTs);
     autoReplyWindowMap.set(rateKey, recentTs);
 
-    const profileName = cleanStr(body.profileName, 60, 'Serena');
-    const profileAge = Number.isFinite(Number(body.profileAge)) ? Number(body.profileAge) : 37;
-    const profileJobTitle = cleanStr(body.profileJob, 100, 'Consultant');
-    const profileCity = cleanStr(body.profileCity, 80, 'New York, NY');
-    const profileBio = cleanStr(body.profileAbout, 360);
+    const customComp = store.customCompanions?.[profileId];
+    const compOv = store.companionOverrides?.[profileId];
+    const profileName = cleanStr(
+      body.profileName,
+      60,
+      compOv?.firstName || customComp?.firstName || 'Serena'
+    );
+    const profileAge = Number.isFinite(Number(body.profileAge))
+      ? Number(body.profileAge)
+      : compOv?.age ?? customComp?.age ?? 37;
+    const profileJobTitle = cleanStr(
+      body.profileJob,
+      100,
+      compOv?.jobZh || compOv?.job || customComp?.jobZh || customComp?.job || 'Consultant'
+    );
+    const profileCity = cleanStr(
+      body.profileCity,
+      80,
+      compOv?.city || customComp?.city || 'New York, NY'
+    );
+    const profileBio = cleanStr(
+      body.profileAbout,
+      360,
+      compOv?.aboutZh || compOv?.about || customComp?.aboutZh || customComp?.about || ''
+    );
     const profileTagList = Array.isArray(body.profileTags)
       ? body.profileTags.map((t) => cleanStr(t, 40)).filter(Boolean).slice(0, 6)
-      : [];
+      : (compOv?.tagsZh ?? customComp?.tagsZh ?? compOv?.tags ?? customComp?.tags ?? []).slice(0, 6);
     const lang = cleanStr(body.lang, 8, 'zh');
     const replyMode = body.replyMode === 'voice' ? 'voice' : 'text';
     const isFinalVoice = Boolean(body.isFinalVoice);
@@ -6662,7 +7170,7 @@ async function startServer() {
       const companionOv = store.companionOverrides[profileId];
       const companionTg = (companionOv?.telegramHandle || '').trim();
       const companionWa = (companionOv?.whatsapp || '').trim();
-      const supportTg = getSupportTelegramHandle();
+      const supportTg = getSupportTelegramHandle('chat');
       const supportWa = getSupportWhatsapp();
       const companionHasDirect = Boolean(companionTg || companionWa);
       const contactPromptContext = companionHasDirect

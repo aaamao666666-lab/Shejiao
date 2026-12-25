@@ -9,7 +9,6 @@ import {
 } from 'lucide-react';
 import { translate, type Lang } from '../catalog/i18n';
 import {
-  PROFILES,
   profileJob,
   profileTags,
   scoreProfiles,
@@ -17,10 +16,16 @@ import {
 } from '../catalog/profiles';
 import { EditorialPortrait } from './EditorialPortrait';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';
-import { getWabotChatAttrs, useCompanionOverrides } from '../lib/companionOverrides';
+import {
+  getWabotChatAttrs,
+  useCompanionOverrides,
+  useCompanions,
+} from '../lib/companionOverrides';
 import {
   applyDynamicSupportHandle,
   buildTelegramUrl,
+  getActiveTelegramSupportLinks,
+  getSupportHandleForEntry,
   useSiteSupportConfig,
 } from '../lib/siteSupport';
 
@@ -68,11 +73,14 @@ export function MatchmakerModal({
     onDismiss: onClose,
   });
   const supportConfig = useSiteSupportConfig();
-  const supportTg = supportConfig.telegramHandle;
+  const supportTg = getSupportHandleForEntry(supportConfig, 'matchmaker');
   const supportTgUrl = buildTelegramUrl(supportTg);
-  const t = (k: string) => applyDynamicSupportHandle(translate(lang, k), supportConfig);
+  const activeTgLinks = getActiveTelegramSupportLinks(supportConfig);
+  const t = (k: string) =>
+    applyDynamicSupportHandle(translate(lang, k), supportConfig, 'matchmaker');
+  const companions = useCompanions();
   const overrides = useCompanionOverrides();
-  const allCities = Array.from(new Set(PROFILES.map((p) => p.city)));
+  const allCities = Array.from(new Set(companions.map((p) => p.city)));
 
   useEffect(() => {
     if (open && messages.length === 0) {
@@ -102,7 +110,7 @@ export function MatchmakerModal({
     const interests = selectedPurposes.flatMap(
       (key) => PURPOSES.find((p) => p.key === key)?.tags ?? []
     );
-    const ranked = scoreProfiles({ city: city || undefined, interests }).slice(0, 4);
+    const ranked = scoreProfiles({ city: city || undefined, interests }, 4, companions).slice(0, 4);
     const purposeNames = selectedPurposes
       .map((key) => {
         const found = PURPOSES.find((p) => p.key === key);
@@ -139,9 +147,13 @@ export function MatchmakerModal({
 
     const lower = cleaned.toLowerCase();
     const matchedCity = allCities.find((c) => lower.includes(c.toLowerCase()));
-    const ranked = scoreProfiles({
-      city: matchedCity || city || undefined,
-    }).slice(0, 3);
+    const ranked = scoreProfiles(
+      {
+        city: matchedCity || city || undefined,
+      },
+      3,
+      companions
+    ).slice(0, 3);
 
     const replyText =
       lang === 'zh'
@@ -373,6 +385,29 @@ export function MatchmakerModal({
                     <Send className="w-3.5 h-3.5" />
                     <span>{t('agent.csBtn')}</span>
                   </a>
+                  {activeTgLinks.length > 1 && (
+                    <div className="pt-1 border-t border-white/15 space-y-1.5">
+                      <p className="text-[10.5px] text-[#C5AE87] font-semibold">
+                        {lang === 'zh' ? '其他在线飞机接待线：' : 'Other Telegram Lines:'}
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {activeTgLinks.map((lnk) => (
+                          <a
+                            key={lnk.id}
+                            href={buildTelegramUrl(lnk.telegramHandle)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="h-7 px-2 rounded-md bg-white/10 hover:bg-white/20 text-[11px] text-white inline-flex items-center gap-1"
+                          >
+                            <span>{lnk.label}</span>
+                            <span className="font-mono-tabular text-[#E5D4B3]">
+                              {lnk.telegramHandle}
+                            </span>
+                          </a>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 

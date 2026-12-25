@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import {
   applyDynamicSupportHandle,
   buildTelegramUrl,
+  getSupportHandleForEntry,
   useSiteSupportConfig,
 } from '../lib/siteSupport';
+import { useCompanions } from '../lib/companionOverrides';
 import {
   ArrowLeft,
   Building2,
@@ -284,16 +286,17 @@ export function TravelPlanSection({
   const searchSeqRef = useRef(0);
   const modalBodyRef = useRef<HTMLDivElement | null>(null);
 
+  const companions = useCompanions();
   const supportConfig = useSiteSupportConfig();
-  const TELEGRAM_HANDLE = supportConfig.telegramHandle;
+  const TELEGRAM_HANDLE = getSupportHandleForEntry(supportConfig, 'travel');
   const TELEGRAM_URL = buildTelegramUrl(TELEGRAM_HANDLE);
 
   const t = (k: string, vars?: Record<string, string | number>) =>
-    applyDynamicSupportHandle(translate(lang, k, vars), supportConfig);
+    applyDynamicSupportHandle(translate(lang, k, vars), supportConfig, 'travel');
 
-  const destProfile = PROFILES.find((p) => p.city === destCity) ?? PROFILES[0];
+  const destProfile = companions.find((p) => p.city === destCity) ?? companions[0] ?? PROFILES[0];
   const destLabel = `${destProfile.city}, ${destProfile.state}`;
-  const invitedProfile = PROFILES.find((p) => p.id === invitedId) ?? null;
+  const invitedProfile = companions.find((p) => p.id === invitedId) ?? null;
 
   const partnerHosts: Record<TravelTab, string> = {
     flight: `flights.google.com/travel/flights?to=${encodeURIComponent(searchLocation || destProfile.city)}`,
@@ -805,13 +808,13 @@ export function TravelPlanSection({
                   onChange={(e) => {
                     const nextCity = e.target.value;
                     setDestCity(nextCity);
-                    const matched = PROFILES.find((p) => p.city === nextCity);
+                    const matched = companions.find((p) => p.city === nextCity);
                     setSearchLocation(matched ? `${matched.city}, ${matched.state}` : nextCity);
                     setGpsCoords(null);
                   }}
                   className="w-full min-w-0 max-w-full block box-border h-9.5 px-3 rounded-xl border border-[#E6E1D8] bg-[#F8F7F4] text-[13px] text-[#171614] focus:outline-none focus:border-[#171614]"
                 >
-                  {PROFILES.map((p) => (
+                  {companions.map((p) => (
                     <option key={p.id} value={p.city}>
                       {p.city}, {p.state}
                     </option>
@@ -889,7 +892,7 @@ export function TravelPlanSection({
               </div>
 
               <div className="flex gap-2.5 overflow-x-auto pb-1">
-                {PROFILES.map((p) => {
+                {companions.map((p) => {
                   const selected = invitedId === p.id;
                   return (
                     <button

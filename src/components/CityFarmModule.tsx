@@ -16,8 +16,8 @@ import {
   Zap,
 } from 'lucide-react';
 import { pickLang, type Lang } from '../catalog/i18n';
-import { PROFILES, type CompanionProfile } from '../catalog/profiles';
-import { getWabotChatAttrs } from '../lib/companionOverrides';
+import { type CompanionProfile } from '../catalog/profiles';
+import { getWabotChatAttrs, useCompanions } from '../lib/companionOverrides';
 import type { HolographicWeatherState, WeatherCondition } from '../lib/weatherSystem';
 import { EditorialPortrait } from './EditorialPortrait';
 
@@ -304,7 +304,11 @@ export function CityFarmModule({
   const isZh = lang === 'zh';
   const isRaining = weather?.condition === 'rain';
   const prevRainRef = useRef<boolean>(false);
-  const friends = useMemo(() => PROFILES.filter((p) => p.featured).slice(0, 5), []);
+  const allCompanions = useCompanions();
+  const friends = useMemo(() => {
+    const feat = allCompanions.filter((p) => p.featured);
+    return (feat.length > 0 ? feat : allCompanions).slice(0, 6);
+  }, [allCompanions]);
 
   const [state, setState] = useState<FarmState>(() => {
     try {

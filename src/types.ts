@@ -118,10 +118,22 @@ export interface TelegramSubmissionRecord {
   updatedAt: number;
 }
 
+export type SupportEntryKey = 'default' | 'chat' | 'travel' | 'verify' | 'matchmaker';
+
+export interface TelegramSupportLinkItem {
+  id: string;
+  label: string;
+  telegramHandle: string;
+  note?: string;
+  enabled: boolean;
+}
+
 export interface SiteSupportConfig {
   telegramHandle: string;
   whatsapp?: string;
   displayName?: string;
+  telegramLinks?: TelegramSupportLinkItem[];
+  entryHandles?: Partial<Record<SupportEntryKey, string>>;
   updatedAt: number;
 }
 
@@ -235,13 +247,65 @@ export interface CompanionPhotoOverride {
   galleryUrls?: string[];
   telegramHandle?: string;
   whatsapp?: string;
+  name?: string;
+  firstName?: string;
+  age?: number;
+  city?: string;
+  state?: string;
+  job?: string;
+  jobZh?: string;
+  about?: string;
+  aboutZh?: string;
+  tags?: string[];
+  tagsZh?: string[];
+  greeting?: string;
+  greetingZh?: string;
+  featured?: boolean;
   voiceMode?: 'default' | 'voice_pack' | 'gemini' | 'clone_api';
   voicePackId?: string;
-  geminiVoice?: string;
+  geminiVoice?: CompanionVoiceName | string;
   voiceStyleZh?: string;
   externalVoiceId?: string;
   updatedAt?: number;
 }
+
+export interface CustomCompanionRecord {
+  id: string;
+  name: string;
+  firstName: string;
+  age: number;
+  city: string;
+  state: string;
+  coordinates?: string;
+  atelierTone?: string;
+  img: string;
+  featured: boolean;
+  job: string;
+  jobZh: string;
+  tags: string[];
+  tagsZh: string[];
+  about: string;
+  aboutZh: string;
+  greeting?: string;
+  greetingZh?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type CompanionVoiceName =
+  | 'Sulafat'
+  | 'Aoede'
+  | 'Vindemiatrix'
+  | 'Despina'
+  | 'Leda'
+  | 'Kore'
+  | 'Zephyr'
+  | 'Autonoe'
+  | 'Callirrhoe'
+  | 'Erinome'
+  | 'Gacrux'
+  | 'Laomedeia'
+  | 'Achernar';
 
 export type CompanionOverridesMap = Record<string, CompanionPhotoOverride>;
 

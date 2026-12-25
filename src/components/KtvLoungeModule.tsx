@@ -17,9 +17,10 @@ import {
   Volume2,
 } from 'lucide-react';
 import type { Lang } from '../catalog/i18n';
-import { PROFILES, type CompanionProfile } from '../catalog/profiles';
+import { type CompanionProfile } from '../catalog/profiles';
 import { EditorialPortrait } from './EditorialPortrait';
 import { YouTubeLogo } from './BrandLogos';
+import { useCompanions } from '../lib/companionOverrides';
 
 export interface KtvTrack {
   videoId: string;
@@ -94,7 +95,11 @@ interface KtvLoungeModuleProps {
 
 export function KtvLoungeModule({ lang, onFriendMessageAlert }: KtvLoungeModuleProps) {
   const isZh = lang === 'zh';
-  const companions = useMemo(() => PROFILES.filter((p) => p.featured).slice(0, 5), []);
+  const allCompanions = useCompanions();
+  const companions = useMemo(() => {
+    const feat = allCompanions.filter((p) => p.featured);
+    return (feat.length > 0 ? feat : allCompanions).slice(0, 6);
+  }, [allCompanions]);
 
   const [queue, setQueue] = useState<KtvTrack[]>(() => [
     { ...CURATED_KTV_CATALOG[0], requestedBy: isZh ? 'Vivian 点唱' : 'Vivian' },

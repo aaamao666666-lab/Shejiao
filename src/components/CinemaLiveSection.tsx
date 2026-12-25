@@ -19,10 +19,10 @@ import {
   Tv,
 } from 'lucide-react';
 import { translate, type Lang } from '../catalog/i18n';
-import { PROFILES, type CompanionProfile } from '../catalog/profiles';
+import { type CompanionProfile } from '../catalog/profiles';
 import { EditorialPortrait } from './EditorialPortrait';
 import { YouTubeLogo } from './BrandLogos';
-import { getWabotChatAttrs, useCompanionOverrides } from '../lib/companionOverrides';
+import { getWabotChatAttrs, useCompanionOverrides, useCompanions } from '../lib/companionOverrides';
 import {
   FALLBACK_SPORTS,
   extractMatchup,
@@ -172,9 +172,13 @@ export function CinemaLiveSection({
   const [failedThumbIds, setFailedThumbIds] = useState<Record<string, boolean>>({});
 
   // Docked non-overlapping companion panel (below video on mobile, right column on desktop)
-  const featuredCompanions = useMemo(() => PROFILES.filter((p) => p.featured).slice(0, 5), []);
+  const allCompanions = useCompanions();
+  const featuredCompanions = useMemo(() => {
+    const feat = allCompanions.filter((p) => p.featured);
+    return (feat.length > 0 ? feat : allCompanions).slice(0, 6);
+  }, [allCompanions]);
   const [invitedCompanionId, setInvitedCompanionId] = useState<string>(
-    partySession?.friend.id ?? featuredCompanions[0].id
+    partySession?.friend.id ?? featuredCompanions[0]?.id ?? 'p1'
   );
   const [panelVisible, setPanelVisible] = useState<boolean>(true);
   const [panelTab, setPanelTab] = useState<CompanionPanelTab>('chat');

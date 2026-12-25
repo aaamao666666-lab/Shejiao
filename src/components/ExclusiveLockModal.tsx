@@ -4,7 +4,12 @@ import { profileJob, type CompanionProfile } from '../catalog/profiles';
 import { EditorialPortrait } from './EditorialPortrait';
 import { TelegramLogo } from './BrandLogos';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';
-import { buildTelegramUrl, useSiteSupportConfig } from '../lib/siteSupport';
+import {
+  buildTelegramUrl,
+  getActiveTelegramSupportLinks,
+  getSupportHandleForEntry,
+  useSiteSupportConfig,
+} from '../lib/siteSupport';
 
 interface ExclusiveLockModalProps {
   lang: Lang;
@@ -30,8 +35,9 @@ export function ExclusiveLockModal({
 }: ExclusiveLockModalProps) {
   const { sheetStyle, handleProps } = useBottomSheetDrag({ onDismiss: onClose });
   const supportConfig = useSiteSupportConfig();
-  const supportTg = supportConfig.telegramHandle;
+  const supportTg = getSupportHandleForEntry(supportConfig, 'chat');
   const supportTgUrl = buildTelegramUrl(supportTg);
+  const activeTgLinks = getActiveTelegramSupportLinks(supportConfig);
   const activeUnlocked =
     unlockedProfiles.length > 0
       ? unlockedProfiles
@@ -181,6 +187,24 @@ export function ExclusiveLockModal({
               })}
             </span>
           </a>
+
+          {activeTgLinks.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {activeTgLinks.map((lnk) => (
+                <a
+                  key={lnk.id}
+                  href={buildTelegramUrl(lnk.telegramHandle)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="h-8 px-2.5 rounded-lg border border-[#D7D1C6] bg-[#FAF8F4] hover:border-[#171614] text-[11.5px] font-medium text-[#171614] inline-flex items-center gap-1.5"
+                >
+                  <TelegramLogo size="xs" />
+                  <span>{lnk.label}</span>
+                  <span className="font-mono-tabular text-[#0284C7]">{lnk.telegramHandle}</span>
+                </a>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Admin-controlled lock notice */}

@@ -28,6 +28,7 @@ import {
   Phone,
   Plane,
   Play,
+  Plus,
   ReceiptText,
   RefreshCw,
   RotateCcw,
@@ -67,22 +68,28 @@ import type {
   ChatThread,
   CompanionChatSession,
   CompanionOverridesMap,
+  CustomCompanionRecord,
   CustomerQuality,
   ShareOrderCategory,
   ShareOrderMode,
   ShareOrderStatus,
   SiteSupportConfig,
+  SupportEntryKey,
   TelegramSubmissionRecord,
+  TelegramSupportLinkItem,
   VoicePackRecord,
 } from '../types';
 import { EditorialPortrait } from './EditorialPortrait';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';
 import { useMobileViewportLock } from '../hooks/useMobileViewportLock';
-import { setCompanionOverrides } from '../lib/companionOverrides';
+import { setCompanionOverrides, setCustomCompanions, useCompanions } from '../lib/companionOverrides';
 import {
   DEFAULT_SUPPORT_TELEGRAM,
+  SUPPORT_ENTRY_META,
   buildTelegramUrl,
   buildWhatsappUrl,
+  createDefaultTelegramLinks,
+  getActiveTelegramSupportLinks,
   setSiteSupportConfig,
 } from '../lib/siteSupport';
 import {
@@ -211,6 +218,7 @@ export function AdminConsoleModal({
 
   // Console tabs & data
   const [activeTab, setActiveTab] = useState<AdminTab>('analytics');
+  const companions = useCompanions();
   const [selectedProfileId, setSelectedProfileId] = useState<string>(PROFILES[0].id);
   const [selectedChatUserId, setSelectedChatUserId] = useState<string | null>(null);
   const [chatCustomerFilter, setChatCustomerFilter] = useState<
@@ -261,11 +269,20 @@ export function AdminConsoleModal({
     telegramHandle: DEFAULT_SUPPORT_TELEGRAM,
     whatsapp: '',
     displayName: '官方客服',
+    telegramLinks: createDefaultTelegramLinks(DEFAULT_SUPPORT_TELEGRAM),
+    entryHandles: {},
     updatedAt: 0,
   });
   const [supportTgDraft, setSupportTgDraft] = useState(DEFAULT_SUPPORT_TELEGRAM);
   const [supportWaDraft, setSupportWaDraft] = useState('');
   const [supportNameDraft, setSupportNameDraft] = useState('官方客服');
+  const [supportLinksDraft, setSupportLinksDraft] = useState<TelegramSupportLinkItem[]>(() =>
+    createDefaultTelegramLinks(DEFAULT_SUPPORT_TELEGRAM)
+  );
+  const [supportEntryHandlesDraft, setSupportEntryHandlesDraft] = useState<
+    Partial<Record<SupportEntryKey, string>>
+  >({});
+  const [copiedSupportLinkId, setCopiedSupportLinkId] = useState<string | null>(null);
   const [supportDirty, setSupportDirty] = useState(false);
   const [savingSupportConfig, setSavingSupportConfig] = useState(false);
   const [supportFeedback, setSupportFeedback] = useState('');
@@ -328,9 +345,48 @@ export function AdminConsoleModal({
   const [orderDateLabel, setOrderDateLabel] = useState('2026-12-24 19:30');
   const [orderNote, setOrderNote] = useState('');
 
-  // Companion photo upload & voice pack state
+  // Companion photo upload, custom upload & profile edit state
   const [uploadingPhotoKey, setUploadingPhotoKey] = useState<string | null>(null);
   const [photoFeedback, setPhotoFeedback] = useState<string>('');
+  const [newCompOpen, setNewCompOpen] = useState(false);
+  const [newCompSaving, setNewCompSaving] = useState(false);
+  const [newCompError, setNewCompError] = useState('');
+  const [newCompAvatarDataUrl, setNewCompAvatarDataUrl] = useState('');
+  const [newCompGalleryDataUrls, setNewCompGalleryDataUrls] = useState<string[]>([]);
+  const [newCompForm, setNewCompForm] = useState({
+    name: '',
+    age: '26',
+    city: 'Los Angeles',
+    state: 'California',
+    jobZh: '精品艺术策展人',
+    job: 'Fine Art Curator',
+    aboutZh: '',
+    about: '',
+    tagsZh: '精致晚餐, 艺术展览, 私人旅伴',
+    tags: 'Fine Dining, Art Galleries, Travel',
+    greetingZh: '',
+    telegramHandle: '',
+    whatsapp: '',
+    featured: true,
+  });
+  const [editingCompId, setEditingCompId] = useState<string | null>(null);
+  const [editCompSaving, setEditCompSaving] = useState(false);
+  const [editCompError, setEditCompError] = useState('');
+  const [editCompForm, setEditCompForm] = useState({
+    name: '',
+    age: '28',
+    city: '',
+    state: '',
+    jobZh: '',
+    job: '',
+    aboutZh: '',
+    about: '',
+    tagsZh: '',
+    tags: '',
+    greetingZh: '',
+    featured: true,
+  });
+  const [deletingCompId, setDeletingCompId] = useState<string | null>(null);
   const [voicePacks, setVoicePacks] = useState<VoicePackRecord[]>([]);
   const [builtinVoices, setBuiltinVoices] = useState<BuiltinVoiceOption[]>(DEFAULT_BUILTIN_VOICES);
   const [cloneAccountVoices, setCloneAccountVoices] = useState<CloneAccountVoiceOption[]>([]);
@@ -359,7 +415,7 @@ export function AdminConsoleModal({
   const isZh = lang === 'zh';
 
   const selectedProfile =
-    PROFILES.find((p) => p.id === selectedProfileId) ?? PROFILES[0];
+    companions.find((p) => p.id === selectedProfileId) ?? companions[0] ?? PROFILES[0];
 
   const usersById = useMemo(() => {
     const map = new Map<string, AdminUserRecord>();
@@ -540,6 +596,7 @@ export function AdminConsoleModal({
         users?: AdminUserRecord[];
         telegramSubmissions?: TelegramSubmissionRecord[];
         companionOverrides?: CompanionOverridesMap;
+        customCompanions?: CustomCompanionRecord[];
         supportConfig?: SiteSupportConfig;
         autoReplySettings?: AutoReplySettings;
         analytics?: AdminAnalyticsSummary;
@@ -557,21 +614,36 @@ export function AdminConsoleModal({
         setSupportConfig(data.supportConfig);
         setSiteSupportConfig(data.supportConfig);
         if (!supportDirty) {
-          setSupportTgDraft(data.supportConfig.telegramHandle || DEFAULT_SUPPORT_TELEGRAM);
+          const primaryHandle = data.supportConfig.telegramHandle || DEFAULT_SUPPORT_TELEGRAM;
+          setSupportTgDraft(primaryHandle);
           setSupportWaDraft(data.supportConfig.whatsapp || '');
           setSupportNameDraft(data.supportConfig.displayName || '官方客服');
+          setSupportLinksDraft(
+            Array.isArray(data.supportConfig.telegramLinks) &&
+              data.supportConfig.telegramLinks.length > 0
+              ? data.supportConfig.telegramLinks
+              : createDefaultTelegramLinks(primaryHandle)
+          );
+          setSupportEntryHandlesDraft(data.supportConfig.entryHandles ?? {});
         }
+      }
+      if (Array.isArray(data.customCompanions)) {
+        setCustomCompanions(data.customCompanions);
       }
       if (data.companionOverrides) {
         const nextOverrides = data.companionOverrides;
         setOverrides(nextOverrides);
         setCompanionOverrides(nextOverrides);
+        const idsToSeed = new Set<string>([
+          ...PROFILES.map((p) => p.id),
+          ...(Array.isArray(data.customCompanions) ? data.customCompanions.map((c) => c.id) : []),
+        ]);
         setCompanionContactDrafts((prev) => {
           const next = { ...prev };
-          for (const p of PROFILES) {
-            if (!dirtyCompanionContactIds[p.id]) {
-              const ov = nextOverrides[p.id];
-              next[p.id] = {
+          for (const pid of idsToSeed) {
+            if (!dirtyCompanionContactIds[pid]) {
+              const ov = nextOverrides[pid];
+              next[pid] = {
                 telegramHandle: ov?.telegramHandle || '',
                 whatsapp: ov?.whatsapp || '',
               };
@@ -678,6 +750,14 @@ export function AdminConsoleModal({
             setLastLiveSyncAt(Date.now());
           });
           es.addEventListener('admin_update', () => {
+            setSseConnected(true);
+            triggerCoalescedSync();
+          });
+          es.addEventListener('companions_updated', () => {
+            setSseConnected(true);
+            triggerCoalescedSync();
+          });
+          es.addEventListener('support_config_updated', () => {
             setSseConnected(true);
             triggerCoalescedSync();
           });
@@ -1541,7 +1621,7 @@ export function AdminConsoleModal({
     const preset = presets[selectedPresetIdx] ?? presets[0];
 
     const targetProfile = overrideOrder
-      ? PROFILES.find((p) => p.id === overrideOrder.profileId) ?? selectedProfile
+      ? companions.find((p) => p.id === overrideOrder.profileId) ?? selectedProfile
       : selectedProfile;
     const targetUserId = overrideOrder?.userId || activeSession?.userId;
 
@@ -1772,6 +1852,16 @@ export function AdminConsoleModal({
     setSavingSupportConfig(true);
     setSupportFeedback('');
     try {
+      const cleanedLinks = supportLinksDraft.slice(0, 5).map((item, idx) => ({
+        id: item.id || `tg-${idx + 1}`,
+        label: item.label.trim() || `${idx + 1} 号客服`,
+        telegramHandle:
+          idx === 0 && !item.telegramHandle.trim()
+            ? supportTgDraft.trim()
+            : item.telegramHandle.trim(),
+        note: item.note?.trim() || '',
+        enabled: item.enabled && Boolean((idx === 0 && !item.telegramHandle.trim() ? supportTgDraft.trim() : item.telegramHandle.trim())),
+      }));
       const res = await fetch('/api/admin/support-config', {
         method: 'PUT',
         headers: {
@@ -1782,6 +1872,8 @@ export function AdminConsoleModal({
           telegramHandle: supportTgDraft.trim(),
           whatsapp: supportWaDraft.trim(),
           displayName: supportNameDraft.trim(),
+          telegramLinks: cleanedLinks,
+          entryHandles: supportEntryHandlesDraft,
         }),
       });
       if (res.status === 401) {
@@ -1802,17 +1894,227 @@ export function AdminConsoleModal({
       setSupportTgDraft(data.supportConfig.telegramHandle);
       setSupportWaDraft(data.supportConfig.whatsapp || '');
       setSupportNameDraft(data.supportConfig.displayName || '官方客服');
+      setSupportLinksDraft(
+        Array.isArray(data.supportConfig.telegramLinks) &&
+          data.supportConfig.telegramLinks.length > 0
+          ? data.supportConfig.telegramLinks
+          : createDefaultTelegramLinks(data.supportConfig.telegramHandle)
+      );
+      setSupportEntryHandlesDraft(data.supportConfig.entryHandles ?? {});
       setSupportDirty(false);
+      const activeCount = getActiveTelegramSupportLinks(data.supportConfig).length;
       setSupportFeedback(
         isZh
-          ? `已保存客服接待号（${data.supportConfig.telegramHandle}${data.supportConfig.whatsapp ? ` · WA ${data.supportConfig.whatsapp}` : ''}）并全站实时生效`
-          : `Saved support receptionist (${data.supportConfig.telegramHandle}) live across the site`
+          ? `已保存主客服 ${data.supportConfig.telegramHandle} 与 ${activeCount} 条启用飞机客服连接及各入口接待分配，全站已同步！`
+          : `Saved ${data.supportConfig.telegramHandle} + ${activeCount} Telegram lines & entry routing live across site`
       );
-      window.setTimeout(() => setSupportFeedback(''), 4000);
+      window.setTimeout(() => setSupportFeedback(''), 5000);
     } catch {
       setSupportFeedback(isZh ? '网络异常，请重试' : 'Network error');
     } finally {
       setSavingSupportConfig(false);
+    }
+  };
+
+  const handleCreateCustomCompanion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token || newCompSaving) return;
+    if (!newCompForm.name.trim()) {
+      setNewCompError(isZh ? '请填写人物名称' : 'Companion name is required');
+      return;
+    }
+    setNewCompSaving(true);
+    setNewCompError('');
+    try {
+      const res = await fetch('/api/admin/companions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          name: newCompForm.name.trim(),
+          age: Number(newCompForm.age) || 26,
+          city: newCompForm.city.trim() || 'Los Angeles',
+          state: newCompForm.state.trim() || 'California',
+          jobZh: newCompForm.jobZh.trim() || '同城生活伙伴',
+          job: newCompForm.job.trim() || newCompForm.jobZh.trim() || 'Lifestyle Companion',
+          aboutZh: newCompForm.aboutZh.trim(),
+          about: newCompForm.about.trim() || newCompForm.aboutZh.trim(),
+          tagsZh: newCompForm.tagsZh,
+          tags: newCompForm.tags,
+          greetingZh: newCompForm.greetingZh.trim() || undefined,
+          telegramHandle: newCompForm.telegramHandle.trim() || undefined,
+          whatsapp: newCompForm.whatsapp.trim() || undefined,
+          featured: newCompForm.featured,
+          avatarDataUrl: newCompAvatarDataUrl || undefined,
+          galleryDataUrls: newCompGalleryDataUrls,
+        }),
+      });
+      if (res.status === 401) {
+        setToken(null);
+        return;
+      }
+      const data = (await res.json()) as {
+        ok?: boolean;
+        companion?: CustomCompanionRecord;
+        customCompanions?: CustomCompanionRecord[];
+        overrides?: CompanionOverridesMap;
+        error?: string;
+      };
+      if (!res.ok || !data.companion) {
+        setNewCompError(data.error || (isZh ? '上传人物失败，请检查输入' : 'Failed to create companion'));
+        return;
+      }
+      if (Array.isArray(data.customCompanions)) setCustomCompanions(data.customCompanions);
+      if (data.overrides) {
+        setOverrides(data.overrides);
+        setCompanionOverrides(data.overrides);
+      }
+      setPhotoFeedback(
+        isZh
+          ? `已上传新人物「${data.companion.name}」，前台与后台即时生效！`
+          : `Uploaded companion "${data.companion.name}" live across site!`
+      );
+      window.setTimeout(() => setPhotoFeedback(''), 4000);
+      setNewCompOpen(false);
+      setNewCompAvatarDataUrl('');
+      setNewCompGalleryDataUrls([]);
+      setNewCompForm({
+        name: '',
+        age: '26',
+        city: 'Los Angeles',
+        state: 'California',
+        jobZh: '精品艺术策展人',
+        job: 'Fine Art Curator',
+        aboutZh: '',
+        about: '',
+        tagsZh: '精致晚餐, 艺术展览, 私人旅伴',
+        tags: 'Fine Dining, Art Galleries, Travel',
+        greetingZh: '',
+        telegramHandle: '',
+        whatsapp: '',
+        featured: true,
+      });
+    } catch {
+      setNewCompError(isZh ? '网络异常，请稍后重试' : 'Network error');
+    } finally {
+      setNewCompSaving(false);
+    }
+  };
+
+  const handleStartEditCompanion = (p: CompanionProfile) => {
+    setEditingCompId(p.id);
+    setEditCompError('');
+    setEditCompForm({
+      name: p.name,
+      age: String(p.age),
+      city: p.city,
+      state: p.state,
+      jobZh: p.jobZh,
+      job: p.job,
+      aboutZh: p.aboutZh,
+      about: p.about,
+      tagsZh: p.tagsZh.join(', '),
+      tags: p.tags.join(', '),
+      greetingZh: p.greetingZh || p.greeting || '',
+      featured: p.featured,
+    });
+  };
+
+  const handleSaveCompanionProfileEdit = async (profileId: string) => {
+    if (!token || editCompSaving) return;
+    if (!editCompForm.name.trim()) {
+      setEditCompError(isZh ? '人物名称不能为空' : 'Name is required');
+      return;
+    }
+    setEditCompSaving(true);
+    setEditCompError('');
+    try {
+      const res = await fetch(`/api/admin/companions/${encodeURIComponent(profileId)}/profile`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          name: editCompForm.name.trim(),
+          age: Number(editCompForm.age) || 28,
+          city: editCompForm.city.trim(),
+          state: editCompForm.state.trim(),
+          jobZh: editCompForm.jobZh.trim(),
+          job: editCompForm.job.trim(),
+          aboutZh: editCompForm.aboutZh.trim(),
+          about: editCompForm.about.trim(),
+          tagsZh: editCompForm.tagsZh,
+          tags: editCompForm.tags,
+          greetingZh: editCompForm.greetingZh.trim(),
+          featured: editCompForm.featured,
+        }),
+      });
+      if (res.status === 401) {
+        setToken(null);
+        return;
+      }
+      const data = (await res.json()) as {
+        ok?: boolean;
+        customCompanions?: CustomCompanionRecord[];
+        overrides?: CompanionOverridesMap;
+        error?: string;
+      };
+      if (!res.ok) {
+        setEditCompError(data.error || (isZh ? '保存失败' : 'Save failed'));
+        return;
+      }
+      if (Array.isArray(data.customCompanions)) setCustomCompanions(data.customCompanions);
+      if (data.overrides) {
+        setOverrides(data.overrides);
+        setCompanionOverrides(data.overrides);
+      }
+      setEditingCompId(null);
+      setPhotoFeedback(
+        isZh ? `已更新「${editCompForm.name.trim()}」的人物资料！` : `Updated "${editCompForm.name.trim()}"!`
+      );
+      window.setTimeout(() => setPhotoFeedback(''), 3500);
+    } catch {
+      setEditCompError(isZh ? '网络异常，请重试' : 'Network error');
+    } finally {
+      setEditCompSaving(false);
+    }
+  };
+
+  const handleDeleteCustomCompanion = async (profileId: string, name: string) => {
+    if (!token || deletingCompId) return;
+    setDeletingCompId(profileId);
+    try {
+      const res = await fetch(`/api/admin/companions/${encodeURIComponent(profileId)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.status === 401) {
+        setToken(null);
+        return;
+      }
+      const data = (await res.json()) as {
+        ok?: boolean;
+        customCompanions?: CustomCompanionRecord[];
+        overrides?: CompanionOverridesMap;
+        error?: string;
+      };
+      if (!res.ok) {
+        setPhotoFeedback(data.error || (isZh ? '删除失败' : 'Delete failed'));
+        return;
+      }
+      if (Array.isArray(data.customCompanions)) setCustomCompanions(data.customCompanions);
+      if (data.overrides) {
+        setOverrides(data.overrides);
+        setCompanionOverrides(data.overrides);
+      }
+      if (editingCompId === profileId) setEditingCompId(null);
+      setPhotoFeedback(isZh ? `已删除自定义人物「${name}」` : `Deleted "${name}"`);
+      window.setTimeout(() => setPhotoFeedback(''), 3500);
+    } finally {
+      setDeletingCompId(null);
     }
   };
 
@@ -2251,11 +2553,11 @@ export function AdminConsoleModal({
               <Camera className="w-4 h-4" />
               <span>{isZh ? '人物资料与接待号' : 'Companions & Contacts'}</span>
               <span className="px-1.5 py-0.5 rounded-md bg-[#171614]/15 text-current font-mono-tabular text-[11px]">
-                {PROFILES.filter((p) => {
+                {companions.filter((p) => {
                   const ov = overrides[p.id];
                   return Boolean(ov?.telegramHandle || ov?.whatsapp);
                 }).length}
-                /{PROFILES.length}
+                /{companions.length}
               </span>
             </button>
           </div>
@@ -2409,14 +2711,20 @@ export function AdminConsoleModal({
                   </div>
                   <div className="md:col-span-4">
                     <label className="block text-[11.5px] font-semibold text-[#4D4943] mb-1">
-                      {isZh ? '客服 Telegram 飞机接待号 *' : 'Support Telegram Handle *'}
+                      {isZh ? '主客服 Telegram 飞机号 *' : 'Primary Support Telegram *'}
                     </label>
                     <input
                       type="text"
                       value={supportTgDraft}
                       onChange={(e) => {
+                        const val = e.target.value;
                         setSupportDirty(true);
-                        setSupportTgDraft(e.target.value);
+                        setSupportTgDraft(val);
+                        setSupportLinksDraft((prev) =>
+                          prev.map((item, idx) =>
+                            idx === 0 ? { ...item, telegramHandle: val, enabled: Boolean(val.trim()) } : item
+                          )
+                        );
                       }}
                       placeholder={DEFAULT_SUPPORT_TELEGRAM}
                       className="w-full h-9.5 px-3 rounded-xl border border-[#D7D1C6] bg-[#F8F7F4] font-mono-tabular text-[13px] text-[#171614] focus:outline-none focus:border-[#171614]"
@@ -2444,15 +2752,251 @@ export function AdminConsoleModal({
                       className="w-full h-9.5 px-4 rounded-xl bg-[#171614] hover:bg-[#2E2C28] text-white text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                     >
                       {savingSupportConfig && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                      <span>{isZh ? '保存配置' : 'Save'}</span>
+                      <span>{isZh ? '保存全部配置' : 'Save All'}</span>
                     </button>
+                  </div>
+                </div>
+
+                {/* 5 Telegram Receptionist Links */}
+                <div className="pt-3 border-t border-[#EFECE6] space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h5 className="text-[13px] font-semibold text-[#171614]">
+                        {isZh
+                          ? '5 条 Telegram 飞机客服接待连接（可独立开关、填 @飞机号 或 https://t.me/ 链接）'
+                          : '5 Telegram Receptionist Links (Toggle & Route Multi-Line Support)'}
+                      </h5>
+                      <p className="text-[11.5px] text-[#6B655D]">
+                        {isZh
+                          ? '启用的飞机客服号会在前台客服面板、解锁引导与顾问窗口直接显示供访客一键跳转。'
+                          : 'Enabled links appear across public support panels, unlock gates & concierge cards.'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSupportDirty(true);
+                        setSupportLinksDraft((prev) => {
+                          const nextIdx = prev.findIndex((x) => !x.enabled || !x.telegramHandle.trim());
+                          if (nextIdx === -1) return prev;
+                          return prev.map((x, idx) =>
+                            idx === nextIdx ? { ...x, enabled: true } : x
+                          );
+                        });
+                      }}
+                      className="h-8 px-3 rounded-lg border border-[#D7D1C6] bg-[#FAF8F4] hover:border-[#171614] text-[#171614] text-[12px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-[#8A7452]" />
+                      <span>{isZh ? '启用下一个飞机接待号' : 'Enable Next Line'}</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+                    {supportLinksDraft.slice(0, 5).map((linkItem, idx) => {
+                      const tgUrl = linkItem.telegramHandle.trim()
+                        ? buildTelegramUrl(linkItem.telegramHandle)
+                        : '';
+                      return (
+                        <div
+                          key={linkItem.id || idx}
+                          className={`p-3 rounded-xl border transition-colors space-y-2 ${
+                            linkItem.enabled && linkItem.telegramHandle.trim()
+                              ? 'bg-[#FAF8F4] border-[#C5AE87]/70'
+                              : 'bg-white border-[#E6E1D8]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="inline-flex items-center gap-2 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={linkItem.enabled}
+                                onChange={(e) => {
+                                  const checked = e.target.checked;
+                                  setSupportDirty(true);
+                                  setSupportLinksDraft((prev) =>
+                                    prev.map((x, i) => (i === idx ? { ...x, enabled: checked } : x))
+                                  );
+                                }}
+                                className="w-4 h-4 accent-[#171614] rounded cursor-pointer"
+                              />
+                              <span className="text-[12px] font-semibold text-[#171614]">
+                                {isZh ? `飞机连接 #${idx + 1}` : `Line #${idx + 1}`}
+                              </span>
+                            </label>
+                            <div className="flex items-center gap-1.5">
+                              {tgUrl && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      void navigator.clipboard?.writeText(tgUrl);
+                                      setCopiedSupportLinkId(linkItem.id);
+                                      window.setTimeout(() => setCopiedSupportLinkId(null), 1800);
+                                    }}
+                                    className="h-6.5 px-2 rounded-md border border-[#D7D1C6] bg-white text-[11px] text-[#4D4943] hover:text-[#171614] inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    {copiedSupportLinkId === linkItem.id ? (
+                                      <Check className="w-3 h-3 text-[#059669]" />
+                                    ) : (
+                                      <Copy className="w-3 h-3" />
+                                    )}
+                                    <span>{isZh ? '复制链接' : 'Copy'}</span>
+                                  </button>
+                                  <a
+                                    href={tgUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="h-6.5 px-2 rounded-md border border-[#D7D1C6] bg-white text-[11px] text-[#0284C7] hover:border-[#0284C7] inline-flex items-center gap-1"
+                                  >
+                                    <ExternalLink className="w-3 h-3" />
+                                    <span>{isZh ? '测试' : 'Open'}</span>
+                                  </a>
+                                </>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-1.5">
+                            <input
+                              type="text"
+                              value={linkItem.label}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setSupportDirty(true);
+                                setSupportLinksDraft((prev) =>
+                                  prev.map((x, i) => (i === idx ? { ...x, label: val } : x))
+                                );
+                              }}
+                              placeholder={isZh ? '接待线名称' : 'Label'}
+                              className="sm:col-span-4 h-8.5 px-2.5 rounded-lg border border-[#D7D1C6] bg-white text-[12px] text-[#171614] focus:outline-none focus:border-[#171614]"
+                            />
+                            <input
+                              type="text"
+                              value={linkItem.telegramHandle}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setSupportDirty(true);
+                                setSupportLinksDraft((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx
+                                      ? {
+                                          ...x,
+                                          telegramHandle: val,
+                                          enabled: val.trim() ? true : x.enabled,
+                                        }
+                                      : x
+                                  )
+                                );
+                                if (idx === 0 && val.trim()) {
+                                  setSupportTgDraft(val);
+                                }
+                              }}
+                              placeholder={isZh ? '@客服飞机号 或 https://t.me/...' : '@handle or https://t.me/...'}
+                              className="sm:col-span-5 h-8.5 px-2.5 rounded-lg border border-[#D7D1C6] bg-white font-mono-tabular text-[12px] text-[#171614] focus:outline-none focus:border-[#171614]"
+                            />
+                            <input
+                              type="text"
+                              value={linkItem.note || ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setSupportDirty(true);
+                                setSupportLinksDraft((prev) =>
+                                  prev.map((x, i) => (i === idx ? { ...x, note: val } : x))
+                                );
+                              }}
+                              placeholder={isZh ? '备注用途（选填）' : 'Note'}
+                              className="sm:col-span-3 h-8.5 px-2.5 rounded-lg border border-[#D7D1C6] bg-white text-[11.5px] text-[#5C564E] focus:outline-none focus:border-[#171614]"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Per-Entrypoint Support Telegram Handle Assignment */}
+                <div className="pt-3 border-t border-[#EFECE6] space-y-2.5">
+                  <div>
+                    <h5 className="text-[13px] font-semibold text-[#171614]">
+                      {isZh
+                        ? '不同入口的专属 Telegram 客服接待号（按功能场景自动分流）'
+                        : 'Per-Entrypoint Telegram Support Handles'}
+                    </h5>
+                    <p className="text-[11.5px] text-[#6B655D]">
+                      {isZh
+                        ? '可为聊天解锁、8 折行程预订、登录认证、私人顾问等不同入口指定不同客服号；留空则自动使用主客服号。'
+                        : 'Assign specific Telegram handles per page entry; blank falls back to primary support handle.'}
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-2.5">
+                    {SUPPORT_ENTRY_META.map((meta) => {
+                      const val = supportEntryHandlesDraft[meta.key] ?? '';
+                      const configuredHandles = supportLinksDraft
+                        .map((l) => ({
+                          label: l.label,
+                          handle: l.telegramHandle.trim(),
+                        }))
+                        .filter((l) => Boolean(l.handle));
+
+                      return (
+                        <div
+                          key={meta.key}
+                          className="p-3 rounded-xl border border-[#E6E1D8] bg-[#FAF8F4]/70 space-y-1.5"
+                        >
+                          <p className="text-[12px] font-semibold text-[#171614]">
+                            {isZh ? meta.zhLabel : meta.enLabel}
+                          </p>
+                          <p className="text-[10.5px] text-[#7C766D] leading-snug min-h-[28px]">
+                            {isZh ? meta.zhHint : meta.enHint}
+                          </p>
+                          {configuredHandles.length > 0 && (
+                            <select
+                              value={configuredHandles.some((c) => c.handle === val) ? val : ''}
+                              onChange={(e) => {
+                                const picked = e.target.value;
+                                setSupportDirty(true);
+                                setSupportEntryHandlesDraft((prev) => ({
+                                  ...prev,
+                                  [meta.key]: picked,
+                                }));
+                              }}
+                              className="w-full h-7.5 px-2 rounded-lg border border-[#D7D1C6] bg-white text-[11px] text-[#4D4943] focus:outline-none focus:border-[#171614]"
+                            >
+                              <option value="">
+                                {isZh ? '快速选择上方客服号…' : 'Pick from links…'}
+                              </option>
+                              {configuredHandles.map((c, idx) => (
+                                <option key={`${meta.key}-opt-${idx}`} value={c.handle}>
+                                  {c.label} ({c.handle})
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                          <input
+                            type="text"
+                            value={val}
+                            onChange={(e) => {
+                              const nextVal = e.target.value;
+                              setSupportDirty(true);
+                              setSupportEntryHandlesDraft((prev) => ({
+                                ...prev,
+                                [meta.key]: nextVal,
+                              }));
+                            }}
+                            placeholder={supportTgDraft || DEFAULT_SUPPORT_TELEGRAM}
+                            className="w-full h-8 px-2.5 rounded-lg border border-[#D7D1C6] bg-white font-mono-tabular text-[12px] text-[#171614] focus:outline-none focus:border-[#171614]"
+                          />
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[#6B655D]">
                   <div className="flex flex-wrap items-center gap-3 font-mono-tabular">
                     <span>
-                      {isZh ? '当前生效：' : 'Live: '}
+                      {isZh ? '当前生效主号：' : 'Live Primary: '}
                       <a
                         href={buildTelegramUrl(supportConfig.telegramHandle)}
                         target="_blank"
@@ -2461,6 +3005,12 @@ export function AdminConsoleModal({
                       >
                         {supportConfig.telegramHandle}
                       </a>
+                    </span>
+                    <span>
+                      · {isZh ? '已启用飞机线：' : 'Active TG Lines: '}
+                      <strong className="text-[#171614]">
+                        {getActiveTelegramSupportLinks(supportConfig).length}/5
+                      </strong>
                     </span>
                     {supportConfig.whatsapp && (
                       <span>
@@ -2500,8 +3050,8 @@ export function AdminConsoleModal({
                     <span className="w-2.5 h-2.5 rounded-full bg-[#10B981] animate-pulse shrink-0" />
                     <h4 className="text-[14px] font-semibold text-[#171614]">
                       {isZh
-                        ? `全站实时来聊动态（11 位人物汇总 · ${liveIncomingSessions.length} 个活跃对话）`
-                        : `Live Incoming Visitor Chats Across All 11 Companions (${liveIncomingSessions.length})`}
+                        ? `全站实时来聊动态（${companions.length} 位人物汇总 · ${liveIncomingSessions.length} 个活跃对话）`
+                        : `Live Incoming Visitor Chats Across All ${companions.length} Companions (${liveIncomingSessions.length})`}
                     </h4>
                   </div>
                   <button
@@ -2517,12 +3067,12 @@ export function AdminConsoleModal({
                   <p className="text-[12.5px] text-[#7C766D] py-1">
                     {isZh
                       ? '当前暂无访客发言，系统已开启实时推送，一旦有访客进入并聊天将在此秒级显示。'
-                      : 'No visitor messages yet — live listener active for all 11 companions.'}
+                      : `No visitor messages yet — live listener active for all ${companions.length} companions.`}
                   </p>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
                     {liveIncomingSessions.slice(0, 6).map((sess) => {
-                      const comp = PROFILES.find((p) => p.id === sess.profileId);
+                      const comp = companions.find((p) => p.id === sess.profileId);
                       const uRec = usersById.get(sess.userId);
                       const vName =
                         uRec?.verifiedRealName ||
@@ -2720,7 +3270,7 @@ export function AdminConsoleModal({
                   {filteredUsers.map((u) => {
                     const lowQuality = isUserLowQuality(u);
                     const chattedNames = (u.chattedProfiles ?? [])
-                      .map((pid) => PROFILES.find((p) => p.id === pid)?.firstName || pid)
+                      .map((pid) => companions.find((p) => p.id === pid)?.firstName || pid)
                       .filter(Boolean);
                     const userAvatar = u.verificationPhotoUrl || u.avatarUrl;
                     return (
@@ -3931,12 +4481,12 @@ export function AdminConsoleModal({
                     {liveIncomingSessions.length === 0 ? (
                       <span className="text-[11.5px] text-[#7C766D] whitespace-nowrap">
                         {isZh
-                          ? '当前暂无访客聊天，实时监听 11 位人物窗口中…'
-                          : 'Waiting for incoming visitor messages across all 11 companions…'}
+                          ? `当前暂无访客聊天，实时监听 ${companions.length} 位人物窗口中…`
+                          : `Waiting for incoming visitor messages across all ${companions.length} companions…`}
                       </span>
                     ) : (
                       liveIncomingSessions.slice(0, 8).map((sess) => {
-                        const comp = PROFILES.find((p) => p.id === sess.profileId);
+                        const comp = companions.find((p) => p.id === sess.profileId);
                         const uRec = usersById.get(sess.userId);
                         const vName =
                           uRec?.verifiedRealName ||
@@ -3989,11 +4539,11 @@ export function AdminConsoleModal({
                 </div>
               )}
               <div className="flex-1 min-h-0 flex flex-col md:grid md:grid-cols-12 overflow-hidden">
-              {/* COLUMN 1: 11 Independent Companion Windows with Daily Chat & Certified Counts */}
+              {/* COLUMN 1: Independent Companion Windows with Daily Chat & Certified Counts */}
               <div className="md:col-span-3 border-b md:border-b-0 md:border-r border-[#E6E1D8] bg-white flex md:flex-col overflow-x-auto md:overflow-y-auto shrink-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 <div className="hidden md:flex items-center justify-between px-3.5 py-2.5 border-b border-[#EFECE6] bg-[#FAF8F4] shrink-0">
                   <span className="text-[11.5px] font-semibold text-[#5C564E]">
-                    {isZh ? '11 位人物独立窗口' : 'Companions (Isolated)'}
+                    {isZh ? `${companions.length} 位人物独立窗口` : `Companions (${companions.length})`}
                   </span>
                   <span className="text-[11px] font-mono-tabular text-[#8A7452]">
                     {isZh
@@ -4001,7 +4551,7 @@ export function AdminConsoleModal({
                       : `${analytics.todayChatUsers ?? 0} today`}
                   </span>
                 </div>
-                {PROFILES.map((p) => {
+                {companions.map((p) => {
                   const active = p.id === selectedProfile.id;
                   const pStat = companionStatMap.get(p.id);
                   const pSessions = userThreads.filter((s) => s.profileId === p.id);
@@ -5077,24 +5627,299 @@ export function AdminConsoleModal({
               <div className="p-4 rounded-2xl bg-white border border-[#E6E1D8] flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h4 className="text-[15px] font-semibold text-[#171614]">
-                    {isZh ? '人物照片、专属接待号与声音配置（全站实时同步）' : 'Companion Portraits, Direct Contacts & Voice'}
+                    {isZh ? '人物管理、自主上传、可编辑资料与专属接待号' : 'Companion Catalog, Upload, Editing & Contacts'}
                   </h4>
                   <p className="text-[12.5px] text-[#5C564E] mt-0.5">
                     {isZh
-                      ? `每位人物可单独设置 Telegram 飞机号与 WhatsApp：已添加的人物在聊天时自动发给客户；未添加的人物将引导客户找客服 (${supportConfig.telegramHandle}) 申请或直接提交自己的联系方式。`
-                      : `Set per-companion Telegram/WhatsApp (auto-shared in chat when present; routes to Support ${supportConfig.telegramHandle} when blank).`}
+                      ? `支持直接上传全新人物或编辑现有每位人物的头像、相册、简介、城市及 Telegram/WS 接待号；修改即时同步全站与访客聊天。`
+                      : `Upload new companions or edit any profile's portrait, bio, city, and Telegram/WS handle live across the site.`}
                   </p>
                 </div>
-                {photoFeedback && (
-                  <span className="px-3 py-1.5 rounded-xl bg-[#D1FAE5] text-[#065F46] text-[12px] font-semibold">
-                    {photoFeedback}
-                  </span>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {photoFeedback && (
+                    <span className="px-3 py-1.5 rounded-xl bg-[#D1FAE5] text-[#065F46] text-[12px] font-semibold">
+                      {photoFeedback}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewCompOpen((prev) => !prev);
+                      setNewCompError('');
+                    }}
+                    className="h-9.5 px-4 rounded-xl bg-[#171614] hover:bg-[#2E2C28] text-white text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4 text-[#E5D4B3]" />
+                    <span>{newCompOpen ? (isZh ? '收起上传面板' : 'Close Form') : isZh ? '上传新人物' : 'Upload Companion'}</span>
+                  </button>
+                </div>
               </div>
 
+              {newCompOpen && (
+                <form
+                  onSubmit={handleCreateCustomCompanion}
+                  className="p-4 sm:p-5 rounded-2xl bg-white border-2 border-[#171614]/20 space-y-4"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h5 className="text-[14.5px] font-semibold text-[#171614]">
+                      {isZh ? '上传新人物档案（立即展示在前台首页与探索列表）' : 'Create & Upload New Companion'}
+                    </h5>
+                    <button
+                      type="button"
+                      onClick={() => setNewCompOpen(false)}
+                      className="text-[12px] text-[#7C766D] hover:text-[#171614] cursor-pointer"
+                    >
+                      {isZh ? '取消' : 'Cancel'}
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+                    <div className="md:col-span-4 space-y-2.5">
+                      <div className="flex items-center gap-3">
+                        <div className="w-24 h-28 rounded-xl border border-[#D7D1C6] bg-[#F4EFE6] overflow-hidden flex items-center justify-center shrink-0">
+                          {newCompAvatarDataUrl ? (
+                            <img
+                              src={newCompAvatarDataUrl}
+                              alt="Avatar preview"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <Camera className="w-6 h-6 text-[#8A7452]" />
+                          )}
+                        </div>
+                        <div className="space-y-2">
+                          <label className="h-8.5 px-3 rounded-lg bg-[#171614] hover:bg-[#2E2C28] text-white text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                            <Camera className="w-3.5 h-3.5 text-[#E5D4B3]" />
+                            <span>{isZh ? '选择主图头像' : 'Choose Portrait'}</span>
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              className="hidden"
+                              onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                e.target.value = '';
+                                if (!file) return;
+                                const dataUrl = await compressImageFileToDataUrl(file, 900);
+                                setNewCompAvatarDataUrl(dataUrl);
+                              }}
+                            />
+                          </label>
+                          <label className="h-8.5 px-3 rounded-lg border border-[#D7D1C6] bg-[#FAF8F4] hover:border-[#171614] text-[#171614] text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                            <ImagePlus className="w-3.5 h-3.5 text-[#8A7452]" />
+                            <span>
+                              {isZh
+                                ? `添加相册 (${newCompGalleryDataUrls.length})`
+                                : `+ Gallery (${newCompGalleryDataUrls.length})`}
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              multiple
+                              className="hidden"
+                              onChange={async (e) => {
+                                const files = Array.from(e.target.files ?? []).slice(0, 6);
+                                e.target.value = '';
+                                if (files.length === 0) return;
+                                const urls = await Promise.all(
+                                  files.map((f) => compressImageFileToDataUrl(f, 900))
+                                );
+                                setNewCompGalleryDataUrls((prev) => [...prev, ...urls].slice(0, 8));
+                              }}
+                            />
+                          </label>
+                        </div>
+                      </div>
+                      {newCompGalleryDataUrls.length > 0 && (
+                        <div className="flex items-center gap-1.5 overflow-x-auto pt-1">
+                          {newCompGalleryDataUrls.map((url, idx) => (
+                            <div
+                              key={idx}
+                              className="relative w-12 h-14 rounded-lg overflow-hidden border border-[#D7D1C6] shrink-0"
+                            >
+                              <img src={url} alt="" className="w-full h-full object-cover" />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setNewCompGalleryDataUrls((prev) => prev.filter((_, i) => i !== idx))
+                                }
+                                className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/70 text-white flex items-center justify-center cursor-pointer"
+                              >
+                                <X className="w-2.5 h-2.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="md:col-span-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#4D4943] mb-1">
+                          {isZh ? '人物名称 *' : 'Name *'}
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={newCompForm.name}
+                          onChange={(e) => setNewCompForm((f) => ({ ...f, name: e.target.value }))}
+                          placeholder={isZh ? '例如：Chloe Vance' : 'e.g. Chloe Vance'}
+                          className="w-full h-9 px-3 rounded-lg border border-[#D7D1C6] bg-[#FAF8F4] text-[12.5px] text-[#171614]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#4D4943] mb-1">
+                          {isZh ? '年龄' : 'Age'}
+                        </label>
+                        <input
+                          type="number"
+                          min={18}
+                          max={75}
+                          value={newCompForm.age}
+                          onChange={(e) => setNewCompForm((f) => ({ ...f, age: e.target.value }))}
+                          className="w-full h-9 px-3 rounded-lg border border-[#D7D1C6] bg-[#FAF8F4] font-mono-tabular text-[12.5px] text-[#171614]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#4D4943] mb-1">
+                          {isZh ? '所在城市' : 'City'}
+                        </label>
+                        <input
+                          type="text"
+                          value={newCompForm.city}
+                          onChange={(e) => setNewCompForm((f) => ({ ...f, city: e.target.value }))}
+                          placeholder="Los Angeles"
+                          className="w-full h-9 px-3 rounded-lg border border-[#D7D1C6] bg-[#FAF8F4] text-[12.5px] text-[#171614]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#4D4943] mb-1">
+                          {isZh ? '州 / 地区' : 'State / Region'}
+                        </label>
+                        <input
+                          type="text"
+                          value={newCompForm.state}
+                          onChange={(e) => setNewCompForm((f) => ({ ...f, state: e.target.value }))}
+                          placeholder="California"
+                          className="w-full h-9 px-3 rounded-lg border border-[#D7D1C6] bg-[#FAF8F4] text-[12.5px] text-[#171614]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#4D4943] mb-1">
+                          {isZh ? '职业头衔（中文）' : 'Job (ZH)'}
+                        </label>
+                        <input
+                          type="text"
+                          value={newCompForm.jobZh}
+                          onChange={(e) => setNewCompForm((f) => ({ ...f, jobZh: e.target.value }))}
+                          className="w-full h-9 px-3 rounded-lg border border-[#D7D1C6] bg-[#FAF8F4] text-[12.5px] text-[#171614]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#4D4943] mb-1">
+                          {isZh ? '职业头衔（英文）' : 'Job (EN)'}
+                        </label>
+                        <input
+                          type="text"
+                          value={newCompForm.job}
+                          onChange={(e) => setNewCompForm((f) => ({ ...f, job: e.target.value }))}
+                          className="w-full h-9 px-3 rounded-lg border border-[#D7D1C6] bg-[#FAF8F4] text-[12.5px] text-[#171614]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#4D4943] mb-1">
+                          {isZh ? '专属 Telegram 飞机号（选填）' : 'Direct Telegram (Optional)'}
+                        </label>
+                        <input
+                          type="text"
+                          value={newCompForm.telegramHandle}
+                          onChange={(e) =>
+                            setNewCompForm((f) => ({ ...f, telegramHandle: e.target.value }))
+                          }
+                          placeholder="@handle"
+                          className="w-full h-9 px-3 rounded-lg border border-[#D7D1C6] bg-[#FAF8F4] font-mono-tabular text-[12.5px] text-[#171614]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#4D4943] mb-1">
+                          {isZh ? '专属 WhatsApp（选填）' : 'Direct WhatsApp (Optional)'}
+                        </label>
+                        <input
+                          type="text"
+                          value={newCompForm.whatsapp}
+                          onChange={(e) => setNewCompForm((f) => ({ ...f, whatsapp: e.target.value }))}
+                          placeholder="+1 555..."
+                          className="w-full h-9 px-3 rounded-lg border border-[#D7D1C6] bg-[#FAF8F4] font-mono-tabular text-[12.5px] text-[#171614]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#4D4943] mb-1">
+                          {isZh ? '特色标签（逗号分隔）' : 'Tags (comma separated)'}
+                        </label>
+                        <input
+                          type="text"
+                          value={newCompForm.tagsZh}
+                          onChange={(e) => setNewCompForm((f) => ({ ...f, tagsZh: e.target.value }))}
+                          className="w-full h-9 px-3 rounded-lg border border-[#D7D1C6] bg-[#FAF8F4] text-[12px] text-[#171614]"
+                        />
+                      </div>
+                      <div className="sm:col-span-2 lg:col-span-3">
+                        <label className="block text-[11px] font-semibold text-[#4D4943] mb-1">
+                          {isZh ? '人物简介与性格描述（中文）' : 'About / Bio (ZH)'}
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={newCompForm.aboutZh}
+                          onChange={(e) => setNewCompForm((f) => ({ ...f, aboutZh: e.target.value }))}
+                          placeholder={isZh ? '介绍人物背景、兴趣爱好、陪伴风格…' : 'About bio...'}
+                          className="w-full px-3 py-2 rounded-lg border border-[#D7D1C6] bg-[#FAF8F4] text-[12.5px] text-[#171614]"
+                        />
+                      </div>
+                      <div className="sm:col-span-2 lg:col-span-2">
+                        <label className="block text-[11px] font-semibold text-[#4D4943] mb-1">
+                          {isZh ? '开场白问候语（访客点开聊天自动显示）' : 'Opening Greeting'}
+                        </label>
+                        <input
+                          type="text"
+                          value={newCompForm.greetingZh}
+                          onChange={(e) =>
+                            setNewCompForm((f) => ({ ...f, greetingZh: e.target.value }))
+                          }
+                          placeholder={isZh ? '很高兴认识你，今晚想聊点什么？' : 'Hi there...'}
+                          className="w-full h-9 px-3 rounded-lg border border-[#D7D1C6] bg-[#FAF8F4] text-[12.5px] text-[#171614]"
+                        />
+                      </div>
+                      <div className="flex items-end justify-between gap-2">
+                        <label className="inline-flex items-center gap-1.5 text-[12px] text-[#4D4943] cursor-pointer mb-2">
+                          <input
+                            type="checkbox"
+                            checked={newCompForm.featured}
+                            onChange={(e) =>
+                              setNewCompForm((f) => ({ ...f, featured: e.target.checked }))
+                            }
+                            className="w-4 h-4 accent-[#171614]"
+                          />
+                          <span>{isZh ? '首页推荐' : 'Featured'}</span>
+                        </label>
+                        <button
+                          type="submit"
+                          disabled={newCompSaving || !newCompForm.name.trim()}
+                          className="h-9 px-4 rounded-xl bg-[#171614] hover:bg-[#2E2C28] text-white text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          {newCompSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          <span>{isZh ? '确认上传发布' : 'Publish'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  {newCompError && <p className="text-[12px] text-[#B3402F]">{newCompError}</p>}
+                </form>
+              )}
+
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                {PROFILES.map((p) => {
+                {companions.map((p) => {
                   const ov = overrides[p.id];
+                  const isCustomCompanion = p.id.startsWith('c-');
+                  const isEditingThis = editingCompId === p.id;
                   const isBusyAvatar = uploadingPhotoKey === `${p.id}-avatar`;
                   const isBusyGallery = uploadingPhotoKey === `${p.id}-gallery`;
                   const contactDraft = companionContactDrafts[p.id] ?? {
@@ -5117,13 +5942,20 @@ export function AdminConsoleModal({
                         <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex items-center justify-between gap-2">
                             <h5 className="text-[15.5px] font-semibold text-[#171614] truncate">
-                              {p.name}
+                              {p.name} · <span className="font-mono-tabular text-[13px] font-normal text-[#6B655D]">{p.age}</span>
                             </h5>
-                            {ov?.avatarUrl && (
-                              <span className="text-[11px] font-semibold text-[#059669] shrink-0">
-                                {isZh ? '已上传主图' : 'Custom'}
-                              </span>
-                            )}
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {isCustomCompanion && (
+                                <span className="px-1.5 py-0.5 rounded bg-[#F4EFE6] text-[#8A7452] text-[10.5px] font-semibold">
+                                  {isZh ? '自主上传' : 'Uploaded'}
+                                </span>
+                              )}
+                              {ov?.avatarUrl && (
+                                <span className="text-[11px] font-semibold text-[#059669]">
+                                  {isZh ? '已设主图' : 'Custom'}
+                                </span>
+                              )}
+                            </div>
                           </div>
                           <p className="text-[12px] text-[#5C564E] truncate">
                             {profileJob(p, lang)} · {p.city}, {p.state}
@@ -5141,7 +5973,7 @@ export function AdminConsoleModal({
                               ) : (
                                 <Camera className="w-3.5 h-3.5 text-[#E5D4B3]" />
                               )}
-                              <span>{isZh ? '上传头像主图' : 'Upload Avatar'}</span>
+                              <span>{isZh ? '换头像' : 'Avatar'}</span>
                               <input
                                 type="file"
                                 accept="image/png,image/jpeg,image/webp"
@@ -5160,7 +5992,7 @@ export function AdminConsoleModal({
                               ) : (
                                 <ImagePlus className="w-3.5 h-3.5 text-[#8A7452]" />
                               )}
-                              <span>{isZh ? '添加生活照' : '+ Gallery'}</span>
+                              <span>{isZh ? '加生活照' : '+ Photo'}</span>
                               <input
                                 type="file"
                                 accept="image/png,image/jpeg,image/webp"
@@ -5173,7 +6005,22 @@ export function AdminConsoleModal({
                               />
                             </label>
 
-                            {ov?.avatarUrl && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                isEditingThis ? setEditingCompId(null) : handleStartEditCompanion(p)
+                              }
+                              className={`h-8 px-2.5 rounded-lg border text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                                isEditingThis
+                                  ? 'bg-[#171614] text-white border-[#171614]'
+                                  : 'border-[#D7D1C6] bg-white text-[#171614] hover:border-[#171614]'
+                              }`}
+                            >
+                              <Pencil className="w-3 h-3" />
+                              <span>{isEditingThis ? (isZh ? '收起' : 'Close') : isZh ? '编辑资料' : 'Edit'}</span>
+                            </button>
+
+                            {ov?.avatarUrl && !isCustomCompanion && (
                               <button
                                 type="button"
                                 onClick={() => void handleResetCompanionPhoto(p.id)}
@@ -5183,9 +6030,176 @@ export function AdminConsoleModal({
                                 <RotateCcw className="w-3 h-3" />
                               </button>
                             )}
+
+                            {isCustomCompanion && (
+                              <button
+                                type="button"
+                                disabled={deletingCompId === p.id}
+                                onClick={() => void handleDeleteCustomCompanion(p.id, p.name)}
+                                title={isZh ? '删除上传人物' : 'Delete uploaded companion'}
+                                className="h-8 px-2 rounded-lg border border-[#E6E1D8] text-[#B3402F] hover:bg-[#FEE2E2] inline-flex items-center gap-1 text-[11px] cursor-pointer disabled:opacity-50"
+                              >
+                                {deletingCompId === p.id ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Trash2 className="w-3 h-3" />
+                                )}
+                              </button>
+                            )}
                           </div>
                         </div>
                       </div>
+
+                      {isEditingThis && (
+                        <div className="p-3 rounded-xl bg-[#FAF8F4] border border-[#D7D1C6] space-y-2.5">
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="block text-[10.5px] font-semibold text-[#5C564E] mb-0.5">
+                                {isZh ? '名称' : 'Name'}
+                              </label>
+                              <input
+                                type="text"
+                                value={editCompForm.name}
+                                onChange={(e) =>
+                                  setEditCompForm((f) => ({ ...f, name: e.target.value }))
+                                }
+                                className="w-full h-8 px-2.5 rounded-lg border border-[#D7D1C6] bg-white text-[12px] text-[#171614]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10.5px] font-semibold text-[#5C564E] mb-0.5">
+                                {isZh ? '年龄' : 'Age'}
+                              </label>
+                              <input
+                                type="number"
+                                min={18}
+                                max={75}
+                                value={editCompForm.age}
+                                onChange={(e) =>
+                                  setEditCompForm((f) => ({ ...f, age: e.target.value }))
+                                }
+                                className="w-full h-8 px-2.5 rounded-lg border border-[#D7D1C6] bg-white font-mono-tabular text-[12px] text-[#171614]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10.5px] font-semibold text-[#5C564E] mb-0.5">
+                                {isZh ? '城市' : 'City'}
+                              </label>
+                              <input
+                                type="text"
+                                value={editCompForm.city}
+                                onChange={(e) =>
+                                  setEditCompForm((f) => ({ ...f, city: e.target.value }))
+                                }
+                                className="w-full h-8 px-2.5 rounded-lg border border-[#D7D1C6] bg-white text-[12px] text-[#171614]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10.5px] font-semibold text-[#5C564E] mb-0.5">
+                                {isZh ? '州 / 地区' : 'State'}
+                              </label>
+                              <input
+                                type="text"
+                                value={editCompForm.state}
+                                onChange={(e) =>
+                                  setEditCompForm((f) => ({ ...f, state: e.target.value }))
+                                }
+                                className="w-full h-8 px-2.5 rounded-lg border border-[#D7D1C6] bg-white text-[12px] text-[#171614]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10.5px] font-semibold text-[#5C564E] mb-0.5">
+                                {isZh ? '职业（中文）' : 'Job (ZH)'}
+                              </label>
+                              <input
+                                type="text"
+                                value={editCompForm.jobZh}
+                                onChange={(e) =>
+                                  setEditCompForm((f) => ({ ...f, jobZh: e.target.value }))
+                                }
+                                className="w-full h-8 px-2.5 rounded-lg border border-[#D7D1C6] bg-white text-[12px] text-[#171614]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10.5px] font-semibold text-[#5C564E] mb-0.5">
+                                {isZh ? '职业（英文）' : 'Job (EN)'}
+                              </label>
+                              <input
+                                type="text"
+                                value={editCompForm.job}
+                                onChange={(e) =>
+                                  setEditCompForm((f) => ({ ...f, job: e.target.value }))
+                                }
+                                className="w-full h-8 px-2.5 rounded-lg border border-[#D7D1C6] bg-white text-[12px] text-[#171614]"
+                              />
+                            </div>
+                          </div>
+                          <div>
+                            <label className="block text-[10.5px] font-semibold text-[#5C564E] mb-0.5">
+                              {isZh ? '个人简介（中文）' : 'Bio (ZH)'}
+                            </label>
+                            <textarea
+                              rows={2}
+                              value={editCompForm.aboutZh}
+                              onChange={(e) =>
+                                setEditCompForm((f) => ({ ...f, aboutZh: e.target.value }))
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-[#D7D1C6] bg-white text-[12px] text-[#171614]"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10.5px] font-semibold text-[#5C564E] mb-0.5">
+                              {isZh ? '标签（逗号分隔）' : 'Tags (ZH)'}
+                            </label>
+                            <input
+                              type="text"
+                              value={editCompForm.tagsZh}
+                              onChange={(e) =>
+                                setEditCompForm((f) => ({ ...f, tagsZh: e.target.value }))
+                              }
+                              className="w-full h-8 px-2.5 rounded-lg border border-[#D7D1C6] bg-white text-[12px] text-[#171614]"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10.5px] font-semibold text-[#5C564E] mb-0.5">
+                              {isZh ? '聊天首句问候语' : 'Opening Greeting'}
+                            </label>
+                            <input
+                              type="text"
+                              value={editCompForm.greetingZh}
+                              onChange={(e) =>
+                                setEditCompForm((f) => ({ ...f, greetingZh: e.target.value }))
+                              }
+                              className="w-full h-8 px-2.5 rounded-lg border border-[#D7D1C6] bg-white text-[12px] text-[#171614]"
+                            />
+                          </div>
+                          <div className="flex items-center justify-between gap-2 pt-1">
+                            <label className="inline-flex items-center gap-1.5 text-[11.5px] text-[#4D4943] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={editCompForm.featured}
+                                onChange={(e) =>
+                                  setEditCompForm((f) => ({ ...f, featured: e.target.checked }))
+                                }
+                                className="w-3.5 h-3.5 accent-[#171614]"
+                              />
+                              <span>{isZh ? '首页推荐' : 'Featured'}</span>
+                            </label>
+                            <button
+                              type="button"
+                              disabled={editCompSaving}
+                              onClick={() => void handleSaveCompanionProfileEdit(p.id)}
+                              className="h-8 px-3 rounded-lg bg-[#171614] hover:bg-[#2E2C28] text-white text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            >
+                              {editCompSaving && <Loader2 className="w-3 h-3 animate-spin" />}
+                              <span>{isZh ? '保存人物资料' : 'Save Profile'}</span>
+                            </button>
+                          </div>
+                          {editCompError && (
+                            <p className="text-[11px] text-[#B3402F]">{editCompError}</p>
+                          )}
+                        </div>
+                      )}
 
                       {/* Uploaded Gallery Thumbnails */}
                       {(ov?.galleryUrls?.length ?? 0) > 0 && (

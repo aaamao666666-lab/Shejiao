@@ -6,9 +6,11 @@ import type { SavedOrder } from '../types';
 import { EditorialPortrait } from './EditorialPortrait';
 import { TelegramLogo } from './BrandLogos';
 import { getCachedDeviceContext, getOrCreateClientId } from '../lib/clientTelemetry';
+import { useCompanions } from '../lib/companionOverrides';
 import {
   applyDynamicSupportHandle,
   buildTelegramUrl,
+  getSupportHandleForEntry,
   useSiteSupportConfig,
 } from '../lib/siteSupport';
 
@@ -31,8 +33,9 @@ export function BookingSection({
   onLockExclusiveCompanion,
   onOrderConfirmed,
 }: BookingSectionProps) {
+  const companions = useCompanions();
   const [selectedCompanionId, setSelectedCompanionId] = useState<string>(
-    exclusiveCompanionId ?? PROFILES[0].id
+    exclusiveCompanionId ?? companions[0]?.id ?? PROFILES[0].id
   );
   const [inlineContact, setInlineContact] = useState(telegramAccount ?? '');
   const [fullname, setFullname] = useState('');
@@ -44,11 +47,11 @@ export function BookingSection({
   const [confirmedOrder, setConfirmedOrder] = useState<SavedOrder | null>(null);
   const [copiedTg, setCopiedTg] = useState(false);
   const supportConfig = useSiteSupportConfig();
-  const supportTg = supportConfig.telegramHandle;
+  const supportTg = getSupportHandleForEntry(supportConfig, 'travel');
   const supportTgUrl = buildTelegramUrl(supportTg);
 
   const t = (k: string, vars?: Record<string, string | number>) =>
-    applyDynamicSupportHandle(translate(lang, k, vars), supportConfig);
+    applyDynamicSupportHandle(translate(lang, k, vars), supportConfig, 'travel');
 
   // Sync companion selection if exclusive lock changes
   useEffect(() => {
@@ -65,7 +68,7 @@ export function BookingSection({
 
   const activeCompanionId = exclusiveCompanionId ?? selectedCompanionId;
   const activeCompanion =
-    PROFILES.find((p) => p.id === activeCompanionId) ?? PROFILES[0];
+    companions.find((p) => p.id === activeCompanionId) ?? companions[0] ?? PROFILES[0];
 
   const handleBookingSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -390,7 +393,7 @@ export function BookingSection({
                     </div>
                   ) : (
                     <div className="flex gap-2 overflow-x-auto pb-1">
-                      {PROFILES.map((p) => {
+                      {companions.map((p) => {
                         const selected = activeCompanion.id === p.id;
                         return (
                           <button

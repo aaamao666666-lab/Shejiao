@@ -1,6 +1,7 @@
 import { ArrowRight, MessageSquare } from 'lucide-react';
 import type { Lang } from '../catalog/i18n';
-import { PROFILES, type CompanionProfile } from '../catalog/profiles';
+import type { CompanionProfile } from '../catalog/profiles';
+import { useCompanions } from '../lib/companionOverrides';
 import type { CompanionDailyStat } from '../types';
 import { EditorialPortrait } from './EditorialPortrait';
 
@@ -25,9 +26,10 @@ export function AdminDailyCompanionStats({
   onOpenCompanionChat,
 }: AdminDailyCompanionStatsProps) {
   const isZh = lang === 'zh';
+  const companions = useCompanions();
   const statById = new Map(companionStats.map((s) => [s.profileId, s]));
 
-  const rows = PROFILES.map((profile) => {
+  const rows = companions.map((profile) => {
     const s = statById.get(profile.id);
     return {
       profile,

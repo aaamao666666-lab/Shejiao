@@ -591,13 +591,14 @@ export function containsInappropriateLanguage(text: string): boolean {
 
 export function scoreProfiles(
   prefs: { city?: string; interests?: string[]; tags?: string[]; query?: string },
-  limit = 4
+  limit = 4,
+  pool: CompanionProfile[] = PROFILES
 ): CompanionProfile[] {
   const cityLower = (prefs.city || '').trim().toLowerCase();
   const qLower = (prefs.query || '').trim().toLowerCase();
   const wantedTags = [...(prefs.interests || []), ...(prefs.tags || [])].map((t) => t.toLowerCase());
 
-  const scored = PROFILES.map((p) => {
+  const scored = pool.map((p) => {
     let score = p.featured ? 2 : 0;
     if (cityLower && (p.city.toLowerCase().includes(cityLower) || p.state.toLowerCase().includes(cityLower))) {
       score += 10;

@@ -8,7 +8,8 @@ interface GuaranteeSectionProps {
 
 export function GuaranteeSection({ lang }: GuaranteeSectionProps) {
   const supportConfig = useSiteSupportConfig();
-  const t = (k: string) => applyDynamicSupportHandle(translate(lang, k), supportConfig);
+  const t = (k: string) =>
+    applyDynamicSupportHandle(translate(lang, k), supportConfig, 'matchmaker');
 
   const pillars = [
     { num: '01', title: t('safe.c1t'), desc: t('safe.c1d') },

@@ -7,8 +7,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isValidLang, pickLang, translate, type Lang } from './catalog/i18n';
 import { PROFILES, type CompanionProfile, type ProfileComment } from './catalog/profiles';
 import type { AppPage, ChatThread, EntertainmentTab, SavedOrder, VerificationStatus } from './types';
-import { refreshCompanionOverrides } from './lib/companionOverrides';
-import { getSiteSupportConfigSnapshot, useSiteSupportConfig } from './lib/siteSupport';
+import {
+  getAllCompanionsSnapshot,
+  refreshCompanionOverrides,
+  useCompanions,
+} from './lib/companionOverrides';
+import {
+  getSiteSupportConfigSnapshot,
+  getSupportHandleForEntry,
+  useSiteSupportConfig,
+} from './lib/siteSupport';
 import {
   fetchMyProfileStatus,
   getCachedDeviceContext,
@@ -538,7 +546,9 @@ export default function App() {
       }
       if (sportsOpen || chatProfile || membershipGate.open) return;
 
-      const featured = PROFILES.filter((p) => p.featured);
+      const allCompanions = getAllCompanionsSnapshot();
+      const featuredRaw = allCompanions.filter((p) => p.featured);
+      const featured = featuredRaw.length > 0 ? featuredRaw : allCompanions;
       const step = staggerIndexRef.current;
       staggerIndexRef.current += 1;
 
@@ -669,7 +679,7 @@ export default function App() {
             [watchedId]: serverThread,
           }));
           if (serverLatest && serverLatest.sender === 'bot' && serverLatest.id.startsWith('adm-')) {
-            const p = PROFILES.find((item) => item.id === watchedId);
+            const p = getAllCompanionsSnapshot().find((item) => item.id === watchedId);
             if (p) {
               triggerFloatingAlert(
                 p,
@@ -1063,11 +1073,12 @@ export default function App() {
       normalizedHandle?: string;
       companionName?: string;
     }> => {
+      const allCompanions = getAllCompanionsSnapshot();
       const target =
         targetProfile ??
         (exclusiveCompanionId
-          ? PROFILES.find((p) => p.id === exclusiveCompanionId) ?? PROFILES[0]
-          : PROFILES[0]);
+          ? allCompanions.find((p) => p.id === exclusiveCompanionId) ?? allCompanions[0] ?? PROFILES[0]
+          : allCompanions[0] ?? PROFILES[0]);
       const cleanWhatsapp = (meta?.whatsapp ?? whatsappAccount ?? '').trim().slice(0, 48);
       try {
         const res = await fetch('/api/telegram-applications', {
@@ -1123,7 +1134,10 @@ export default function App() {
         } catch {
           // ignore
         }
-        const activeSupportHandle = getSiteSupportConfigSnapshot().telegramHandle;
+        const activeSupportHandle = getSupportHandleForEntry(
+          getSiteSupportConfigSnapshot(),
+          'chat'
+        );
         const replyMsg = {
           id: `b-tg-${Date.now()}`,
           sender: 'bot' as const,
@@ -1277,7 +1291,10 @@ export default function App() {
         ]
           .filter(Boolean)
           .join(' / ');
-        const activeSupportHandle = getSiteSupportConfigSnapshot().telegramHandle;
+        const activeSupportHandle = getSupportHandleForEntry(
+          getSiteSupportConfigSnapshot(),
+          'chat'
+        );
         const welcomeUnlockMsg = {
           id: `b-unlock-${Date.now()}`,
           sender: 'bot' as const,
@@ -1453,10 +1470,11 @@ export default function App() {
     );
   }
 
+  const companions = useCompanions();
   const t = (k: string) => translate(lang, k);
   const activeThreadsCount = exclusiveCompanionId ? 1 : 0;
   const lockedProfile = exclusiveCompanionId
-    ? PROFILES.find((p) => p.id === exclusiveCompanionId) ?? null
+    ? companions.find((p) => p.id === exclusiveCompanionId) ?? null
     : null;
 
   return (
@@ -2007,7 +2025,7 @@ export default function App() {
         lang={lang}
         lockedProfile={lockedProfile}
         unlockedProfiles={effectiveUnlockedIds
-          .map((id) => PROFILES.find((p) => p.id === id))
+          .map((id) => companions.find((p) => p.id === id))
           .filter((p): p is CompanionProfile => Boolean(p))}
         maxChatCompanions={maxChatCompanions}
         attemptedProfile={exclusiveConflictProfile}

@@ -3,15 +3,13 @@ import { Bookmark, Lock, MessageSquare, SlidersHorizontal, X } from 'lucide-reac
 import { translate, type Lang } from '../catalog/i18n';
 import {
   FILTER_INTERESTS,
-  PROFILES,
-  US_STATES,
   profileJob,
   profileTags,
   type CompanionProfile,
 } from '../catalog/profiles';
 import { EditorialPortrait } from './EditorialPortrait';
-import { getWabotChatAttrs, useCompanionOverrides } from '../lib/companionOverrides';
-import { useSiteSupportConfig } from '../lib/siteSupport';
+import { getWabotChatAttrs, useCompanionOverrides, useCompanions } from '../lib/companionOverrides';
+import { getSupportHandleForEntry, useSiteSupportConfig } from '../lib/siteSupport';
 
 interface DiscoverSectionProps {
   lang: Lang;
@@ -51,8 +49,15 @@ export function DiscoverSection({
     interests: [],
   });
   const [draft, setDraft] = useState<FilterState>(applied);
+  const companions = useCompanions();
   const overrides = useCompanionOverrides();
   const supportConfig = useSiteSupportConfig();
+  const chatSupportHandle = getSupportHandleForEntry(supportConfig, 'chat');
+
+  const availableStates = useMemo(
+    () => Array.from(new Set(companions.map((p) => p.state).filter(Boolean))),
+    [companions]
+  );
 
   const t = (k: string, vars?: Record<string, string | number>) => translate(lang, k, vars);
 
@@ -63,7 +68,7 @@ export function DiscoverSection({
     const hasCustomFilters =
       Boolean(applied.state) || applied.interests.length > 0 || savedOnly;
 
-    const pool = hasCustomFilters || showAll ? PROFILES : PROFILES.filter((p) => p.featured);
+    const pool = hasCustomFilters || showAll ? companions : companions.filter((p) => p.featured);
 
     return pool.filter((p) => {
       if (savedOnly && !savedIds.includes(p.id)) return false;
@@ -77,7 +82,7 @@ export function DiscoverSection({
       }
       return true;
     });
-  }, [applied, savedIds, savedOnly, showAll]);
+  }, [applied, companions, savedIds, savedOnly, showAll]);
 
   const openDrawer = () => {
     setDraft(applied);
@@ -127,7 +132,7 @@ export function DiscoverSection({
               className="h-10 px-3.5 rounded-lg border border-[#E6E1D8] bg-white text-[13.5px] font-medium text-[#171614] focus:outline-none focus:border-[#171614] cursor-pointer"
             >
               <option value="">{t('disc.allCities')}</option>
-              {US_STATES.map((st) => (
+              {availableStates.map((st) => (
                 <option key={st} value={st}>
                   {st}
                 </option>
@@ -173,7 +178,7 @@ export function DiscoverSection({
                 ? [exclusiveCompanionId]
                 : [];
           const primaryId = activeIds[0] ?? exclusiveCompanionId;
-          const lockedProfile = primaryId ? PROFILES.find((p) => p.id === primaryId) : null;
+          const lockedProfile = primaryId ? companions.find((p) => p.id === primaryId) : null;
           if (!lockedProfile) return null;
           const safeMax = Math.max(1, maxChatCompanions);
           return (
@@ -186,11 +191,11 @@ export function DiscoverSection({
                   <Lock className="w-3.5 h-3.5 text-[#8A7452] inline mr-1.5 -mt-0.5" />
                   {safeMax === 1
                     ? lang === 'zh'
-                      ? `${isAdminApproved ? '1 对 1 认证已解锁' : '当前 1 对 1 对话'}（${lockedProfile.name} · 1/1）。如需与其他人物聊天，请联系客服 ${supportConfig.telegramHandle} 申请 VIP 免费认证。`
+                      ? `${isAdminApproved ? '1 对 1 认证已解锁' : '当前 1 对 1 对话'}（${lockedProfile.name} · 1/1）。如需与其他人物聊天，请联系客服 ${chatSupportHandle} 申请 VIP 免费认证。`
                       : t('excl.banner', { name: lockedProfile.name })
                     : lang === 'zh'
-                      ? `VIP 聊天名额：当前已解锁 ${activeIds.length} / ${safeMax} 位人物（${activeIds.map((id) => PROFILES.find((p) => p.id === id)?.firstName || id).join('、')}）。如需增加人数，请联系客服 ${supportConfig.telegramHandle}。`
-                      : `VIP Quota: ${activeIds.length} / ${safeMax} companions unlocked. Contact ${supportConfig.telegramHandle} to expand.`}
+                      ? `VIP 聊天名额：当前已解锁 ${activeIds.length} / ${safeMax} 位人物（${activeIds.map((id) => companions.find((p) => p.id === id)?.firstName || id).join('、')}）。如需增加人数，请联系客服 ${chatSupportHandle}。`
+                      : `VIP Quota: ${activeIds.length} / ${safeMax} companions unlocked. Contact ${chatSupportHandle} to expand.`}
                 </p>
               </div>
               <button
@@ -355,7 +360,7 @@ export function DiscoverSection({
             <p className="text-[13px] text-[#7C766D] tabular-nums">
               {t('disc.showing', {
                 count: filteredProfiles.length,
-                total: PROFILES.length,
+                total: companions.length,
               })}
             </p>
             <button
@@ -423,7 +428,7 @@ export function DiscoverSection({
                   className="w-full h-11 px-3.5 rounded-lg border border-[#E6E1D8] bg-[#F8F7F4] text-[14px] text-[#171614] focus:outline-none focus:border-[#171614]"
                 >
                   <option value="">{t('filter.any')}</option>
-                  {US_STATES.map((st) => (
+                  {availableStates.map((st) => (
                     <option key={st} value={st}>
                       {st}
                     </option>

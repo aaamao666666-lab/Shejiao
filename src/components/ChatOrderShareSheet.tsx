@@ -35,7 +35,7 @@ import type {
 } from '../types';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';
 import { LuxuryChristmasTreeSvg, SantaClausEmblemSvg } from './ChristmasOrnaments';
-import { getSiteSupportConfigSnapshot } from '../lib/siteSupport';
+import { getSiteSupportConfigSnapshot, getSupportHandleForEntry } from '../lib/siteSupport';
 
 interface ChatOrderShareSheetProps {
   lang: Lang;
@@ -422,7 +422,7 @@ export function ChatOrderShareSheet({
       provider: selected.provider,
       image: selected.image,
       note: note.trim() || undefined,
-      telegramHandle: getSiteSupportConfigSnapshot().telegramHandle,
+      telegramHandle: getSupportHandleForEntry(getSiteSupportConfigSnapshot(), 'travel'),
     };
     onSendOrder(card);
     onClose();

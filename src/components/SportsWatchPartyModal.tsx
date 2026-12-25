@@ -15,10 +15,11 @@ import {
   X,
 } from 'lucide-react';
 import { pickLang, translate, type Lang } from '../catalog/i18n';
-import { PROFILES, type CompanionProfile } from '../catalog/profiles';
+import { type CompanionProfile } from '../catalog/profiles';
 import { EditorialPortrait } from './EditorialPortrait';
 import { YouTubeLogo } from './BrandLogos';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';
+import { useCompanions } from '../lib/companionOverrides';
 
 export type SportType = 'football' | 'basketball';
 
@@ -139,11 +140,15 @@ export function SportsWatchPartyModal({
   const [panelTab, setPanelTab] = useState<'comments' | 'guess'>('comments');
   const [friendPickerOpen, setFriendPickerOpen] = useState(false);
 
-  const featuredFriends = useMemo(() => PROFILES.filter((p) => p.featured).slice(0, 5), []);
+  const allCompanions = useCompanions();
+  const featuredFriends = useMemo(() => {
+    const feat = allCompanions.filter((p) => p.featured);
+    return (feat.length > 0 ? feat : allCompanions).slice(0, 6);
+  }, [allCompanions]);
   const [friendId, setFriendId] = useState<string>(
     defaultFriendId && featuredFriends.some((p) => p.id === defaultFriendId)
       ? defaultFriendId
-      : featuredFriends[0].id
+      : featuredFriends[0]?.id ?? 'p1'
   );
 
   const [comments, setComments] = useState<PopupCommentMessage[]>([]);

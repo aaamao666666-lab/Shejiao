@@ -13,12 +13,12 @@ import {
   Users,
 } from 'lucide-react';
 import { translate, type Lang } from '../catalog/i18n';
-import { PROFILES, profileJob, type CompanionProfile } from '../catalog/profiles';
+import { profileJob, type CompanionProfile } from '../catalog/profiles';
 import type { AppPage, EntertainmentTab } from '../types';
 import { EditorialPortrait } from './EditorialPortrait';
 import { YouTubeLogo } from './BrandLogos';
 import { LuxuryChristmasTreeSvg } from './ChristmasOrnaments';
-import { getWabotChatAttrs, useCompanionOverrides } from '../lib/companionOverrides';
+import { getWabotChatAttrs, useCompanionOverrides, useCompanions } from '../lib/companionOverrides';
 
 interface HeroSectionProps {
   lang: Lang;
@@ -43,7 +43,9 @@ export function HeroSection({
   onNavigate,
   onNavigateLounge,
 }: HeroSectionProps) {
-  const featured = PROFILES.filter((p) => p.featured);
+  const companions = useCompanions();
+  const featuredList = companions.filter((p) => p.featured);
+  const featured = (featuredList.length > 0 ? featuredList : companions).slice(0, 8);
   const [activeIndex, setActiveIndex] = useState(0);
   const [paused, setPaused] = useState(false);
   const touchStartX = useRef<number | null>(null);

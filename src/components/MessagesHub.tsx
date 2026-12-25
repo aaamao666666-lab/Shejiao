@@ -1,10 +1,10 @@
 import { ArrowRight, Bookmark, CalendarCheck, Lock, MessageSquare } from 'lucide-react';
 import { translate, type Lang } from '../catalog/i18n';
-import { PROFILES, profileJob, type CompanionProfile } from '../catalog/profiles';
+import { profileJob, type CompanionProfile } from '../catalog/profiles';
 import type { AppPage, ChatThread, SavedOrder } from '../types';
 import { EditorialPortrait } from './EditorialPortrait';
-import { getWabotChatAttrs, useCompanionOverrides } from '../lib/companionOverrides';
-import { useSiteSupportConfig } from '../lib/siteSupport';
+import { getWabotChatAttrs, useCompanionOverrides, useCompanions } from '../lib/companionOverrides';
+import { getSupportHandleForEntry, useSiteSupportConfig } from '../lib/siteSupport';
 
 interface MessagesHubProps {
   lang: Lang;
@@ -41,8 +41,10 @@ export function MessagesHub({
 }: MessagesHubProps) {
   const t = (k: string, vars?: Record<string, string | number>) =>
     translate(lang, k, vars);
+  const companions = useCompanions();
   const overrides = useCompanionOverrides();
   const supportConfig = useSiteSupportConfig();
+  const chatSupportHandle = getSupportHandleForEntry(supportConfig, 'chat');
 
   const safeMax = Math.max(1, maxChatCompanions);
   const activeProfileIds =
@@ -53,15 +55,15 @@ export function MessagesHub({
         : Object.keys(chatThreads)
             .sort((a, b) => (chatThreads[b]?.updatedAt ?? 0) - (chatThreads[a]?.updatedAt ?? 0))
             .slice(0, 1);
-  const featuredIds = PROFILES.filter((p) => p.featured).map((p) => p.id);
-  const inboxIds = Array.from(new Set([...activeProfileIds, ...featuredIds])).slice(0, 6);
+  const featuredIds = companions.filter((p) => p.featured).map((p) => p.id);
+  const inboxIds = Array.from(new Set([...activeProfileIds, ...featuredIds])).slice(0, 8);
   const inboxProfiles = inboxIds
-    .map((id) => PROFILES.find((p) => p.id === id))
+    .map((id) => companions.find((p) => p.id === id))
     .filter((p): p is CompanionProfile => Boolean(p));
 
-  const savedProfiles = PROFILES.filter((p) => savedIds.includes(p.id));
+  const savedProfiles = companions.filter((p) => savedIds.includes(p.id));
   const lockedProfile = exclusiveCompanionId
-    ? PROFILES.find((p) => p.id === exclusiveCompanionId) ?? null
+    ? companions.find((p) => p.id === exclusiveCompanionId) ?? null
     : null;
 
   return (
@@ -88,10 +90,10 @@ export function MessagesHub({
               {lockedProfile
                 ? safeMax === 1
                   ? lang === 'zh'
-                    ? `当前仅限 1 对 1 与 ${lockedProfile.name} 对话（${activeProfileIds.length}/${safeMax}）。如需与其他人物继续聊天，请联系客服 ${supportConfig.telegramHandle} 申请 VIP 免费认证。`
+                    ? `当前仅限 1 对 1 与 ${lockedProfile.name} 对话（${activeProfileIds.length}/${safeMax}）。如需与其他人物继续聊天，请联系客服 ${chatSupportHandle} 申请 VIP 免费认证。`
                     : t('excl.banner', { name: lockedProfile.name })
                   : lang === 'zh'
-                    ? `后台已为您开放最多 ${safeMax} 位聊天名额（当前已用 ${activeProfileIds.length}/${safeMax}）。如需增加上限请联系客服 ${supportConfig.telegramHandle}。`
+                    ? `后台已为您开放最多 ${safeMax} 位聊天名额（当前已用 ${activeProfileIds.length}/${safeMax}）。如需增加上限请联系客服 ${chatSupportHandle}。`
                     : `VIP limit: ${activeProfileIds.length} / ${safeMax} companions unlocked.`
                 : t('excl.desc')}
             </p>

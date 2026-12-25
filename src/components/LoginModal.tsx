@@ -10,7 +10,12 @@ import {
   normalizeTelegramHandle,
   normalizeWhatsappContact,
 } from '../lib/telegramAuth';
-import { buildTelegramUrl, useSiteSupportConfig } from '../lib/siteSupport';
+import {
+  buildTelegramUrl,
+  getActiveTelegramSupportLinks,
+  getSupportHandleForEntry,
+  useSiteSupportConfig,
+} from '../lib/siteSupport';
 
 interface LoginModalProps {
   lang: Lang;
@@ -78,8 +83,9 @@ export function LoginModal({
   const { sheetStyle, handleProps } = useBottomSheetDrag({ onDismiss: onClose });
   const { viewportStyle } = useMobileViewportLock(open);
   const supportConfig = useSiteSupportConfig();
-  const supportTg = supportConfig.telegramHandle;
+  const supportTg = getSupportHandleForEntry(supportConfig, 'verify');
   const supportTgUrl = buildTelegramUrl(supportTg);
+  const activeTgLinks = getActiveTelegramSupportLinks(supportConfig);
   const t = (k: string) => translate(lang, k);
   const isZh = lang === 'zh';
 
@@ -590,6 +596,22 @@ export function LoginModal({
               ? `提交的飞机账号会立即同步至后台并解锁聊天；找客服 ${supportTg} 获取联系方式并通过审核后即成为认证会员。`
               : `Submitted Telegram handles sync immediately and unlock chat; contact ${supportTg} for contact details & Certified status.`}
           </p>
+          {activeTgLinks.length > 1 && (
+            <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
+              {activeTgLinks.map((lnk) => (
+                <a
+                  key={lnk.id}
+                  href={buildTelegramUrl(lnk.telegramHandle)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="h-7 px-2 rounded-md border border-[#E6E1D8] bg-[#FAF8F4] hover:border-[#171614] text-[10.5px] font-medium text-[#171614] inline-flex items-center gap-1"
+                >
+                  <span>{lnk.label}</span>
+                  <span className="font-mono-tabular text-[#0284C7]">{lnk.telegramHandle}</span>
+                </a>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>

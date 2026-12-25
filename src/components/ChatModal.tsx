@@ -78,7 +78,9 @@ import {
   applyDynamicSupportHandle,
   buildTelegramUrl,
   buildWhatsappUrl,
+  getActiveTelegramSupportLinks,
   getSiteSupportConfigSnapshot,
+  getSupportHandleForEntry,
   useSiteSupportConfig,
 } from '../lib/siteSupport';
 
@@ -802,6 +804,8 @@ export function ChatModal({
   const [gateFeedback, setGateFeedback] = useState('');
   const [copiedContactKey, setCopiedContactKey] = useState<string | null>(null);
   const supportConfig = useSiteSupportConfig();
+  const chatSupportTg = getSupportHandleForEntry(supportConfig, 'chat');
+  const activeTgLinks = getActiveTelegramSupportLinks(supportConfig);
   useCompanionOverrides();
 
   // Full-screen Interests drawer & Order Share Sheet
@@ -896,7 +900,7 @@ export function ChatModal({
   const { sheetStyle, handleProps } = useBottomSheetDrag({ onDismiss: onClose });
   const { viewportStyle } = useMobileViewportLock(Boolean(profile));
   const t = (k: string, vars?: Record<string, string | number>) =>
-    applyDynamicSupportHandle(translate(lang, k, vars), supportConfig);
+    applyDynamicSupportHandle(translate(lang, k, vars), supportConfig, 'chat');
 
   useEffect(() => {
     setUnlockNameInput((prev) => prev || verifiedRealName || '');
@@ -1186,8 +1190,8 @@ export function ChatModal({
           onUnlockExclusiveTelegram(profile.id);
           setGateFeedback(
             lang === 'zh'
-              ? `联系方式已保存至后台，对话已立即解锁！如需获取 ${profile.firstName} 的联系方式并升级认证会员，请联系客服 ${supportConfig.telegramHandle}。`
-              : `Contact saved & chat unlocked! Contact ${supportConfig.telegramHandle} to request ${profile.firstName}'s details & become a Certified Member.`
+              ? `联系方式已保存至后台，对话已立即解锁！如需获取 ${profile.firstName} 的联系方式并升级认证会员，请联系客服 ${chatSupportTg}。`
+              : `Contact saved & chat unlocked! Contact ${chatSupportTg} to request ${profile.firstName}'s details & become a Certified Member.`
           );
         } else {
           setUnlockError(
@@ -2413,8 +2417,8 @@ export function ChatModal({
         sender: 'system',
         text:
           lang === 'zh'
-            ? `订单需验证提醒：您发出的订单「${cardTitle}」（单号 ${cardWithStatus.orderNo}）显示【需要验证】。当前账号暂未认证会员，请联系官方客服 ${supportConfig.telegramHandle} 完成订单核验与会员权限开通。`
-            : `Order Verification Required: Order "${cardTitle}" (${cardWithStatus.orderNo}) requires member verification. Please contact Support (${supportConfig.telegramHandle}) to verify and activate.`,
+            ? `订单需验证提醒：您发出的订单「${cardTitle}」（单号 ${cardWithStatus.orderNo}）显示【需要验证】。当前账号暂未认证会员，请联系官方客服 ${chatSupportTg} 完成订单核验与会员权限开通。`
+            : `Order Verification Required: Order "${cardTitle}" (${cardWithStatus.orderNo}) requires member verification. Please contact Support (${chatSupportTg}) to verify and activate.`,
         ts: Date.now(),
       };
       onUpdateThread(profile.id, {
@@ -2500,11 +2504,11 @@ export function ChatModal({
     const happyReply =
       action === 'accepted_split'
         ? lang === 'zh'
-          ? `太棒了！那我们联系接待客服 ${supportConfig.telegramHandle} 锁定席位和 8 折账单，到时候见呀～`
-          : `Awesome! Let's confirm our 20% OFF reservation with ${supportConfig.telegramHandle} — can't wait!`
+          ? `太棒了！那我们联系接待客服 ${chatSupportTg} 锁定席位和 8 折账单，到时候见呀～`
+          : `Awesome! Let's confirm our 20% OFF reservation with ${chatSupportTg} — can't wait!`
         : lang === 'zh'
-          ? `谢谢你的大方和贴心！我已经联系礼宾 ${supportConfig.telegramHandle} 登记我们的美食约会啦～`
-          : `You are so generous, thank you! Let's finalize the table with ${supportConfig.telegramHandle}.`;
+          ? `谢谢你的大方和贴心！我已经联系礼宾 ${chatSupportTg} 登记我们的美食约会啦～`
+          : `You are so generous, thank you! Let's finalize the table with ${chatSupportTg}.`;
 
     const ok = await waitHumanReplyPace('typing', happyReply.length, sessionId);
     if (!ok) return;
@@ -2831,8 +2835,8 @@ export function ChatModal({
                         onUnlockExclusiveTelegram(profile.id);
                         setGateFeedback(
                           lang === 'zh'
-                            ? `已提交并同步后台！${res.telegramHandle ? `飞机号 ${res.telegramHandle}` : ''}${res.telegramHandle && res.whatsapp ? ' · ' : ''}${res.whatsapp ? `WhatsApp ${res.whatsapp}` : ''} · 找客服 ${supportConfig.telegramHandle} 要联系方式即可升级认证会员。`
-                            : `Saved & synced! Message ${supportConfig.telegramHandle} to request contact details & become a Certified Member.`
+                            ? `已提交并同步后台！${res.telegramHandle ? `飞机号 ${res.telegramHandle}` : ''}${res.telegramHandle && res.whatsapp ? ' · ' : ''}${res.whatsapp ? `WhatsApp ${res.whatsapp}` : ''} · 找客服 ${chatSupportTg} 要联系方式即可升级认证会员。`
+                            : `Saved & synced! Message ${chatSupportTg} to request contact details & become a Certified Member.`
                         );
                         setApplyBarOpen(false);
                       } else {
@@ -2869,15 +2873,15 @@ export function ChatModal({
                   </span>
                   <div className="flex flex-wrap items-center gap-3">
                     <a
-                      href={buildTelegramUrl(supportConfig.telegramHandle)}
+                      href={buildTelegramUrl(chatSupportTg)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#047857] hover:underline"
                     >
                       <span>
                         {lang === 'zh'
-                          ? `找客服 ${supportConfig.telegramHandle} 认证`
-                          : `Support ${supportConfig.telegramHandle}`}
+                          ? `找客服 ${chatSupportTg} 认证`
+                          : `Support ${chatSupportTg}`}
                       </span>
                       <ExternalLink className="w-3 h-3" />
                     </a>
@@ -2956,8 +2960,8 @@ export function ChatModal({
                   />
                   <span>
                     {lang === 'zh'
-                      ? `我已联系客服 ${supportConfig.telegramHandle} 获取联系方式（选填；提交飞机/WS 即可立即继续聊天）`
-                      : `I have contacted ${supportConfig.telegramHandle} for details (optional to unlock chat)`}
+                      ? `我已联系客服 ${chatSupportTg} 获取联系方式（选填；提交飞机/WS 即可立即继续聊天）`
+                      : `I have contacted ${chatSupportTg} for details (optional to unlock chat)`}
                   </span>
                 </label>
                 {tgErr && <p className="text-[11.5px] font-medium text-[#B3402F]">{tgErr}</p>}
@@ -3187,8 +3191,8 @@ export function ChatModal({
                                 'partner_chat',
                                 profile,
                                 lang === 'zh'
-                                  ? `预算单「${cardTitle}」（${card.orderNo}）需要验证会员权限，请联系客服 ${supportConfig.telegramHandle} 核验开通。`
-                                  : `Estimate "${cardTitle}" (${card.orderNo}) requires verification via Support ${supportConfig.telegramHandle}.`
+                                  ? `预算单「${cardTitle}」（${card.orderNo}）需要验证会员权限，请联系客服 ${chatSupportTg} 核验开通。`
+                                  : `Estimate "${cardTitle}" (${card.orderNo}) requires verification via Support ${chatSupportTg}.`
                               )
                             }
                             className="h-7 px-2.5 rounded-lg bg-[#171614] text-white text-[10.5px] font-semibold whitespace-nowrap shrink-0 cursor-pointer hover:bg-[#2E2C28]"
@@ -3248,13 +3252,13 @@ export function ChatModal({
                             {t('chat.shareOpenTravel')}
                           </button>
                           <a
-                            href={buildTelegramUrl(card.telegramHandle || supportConfig.telegramHandle)}
+                            href={buildTelegramUrl(card.telegramHandle || chatSupportTg)}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="h-8.5 px-2.5 rounded-lg bg-[#26A5E4] hover:bg-[#1E92CC] text-white text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap"
                           >
                             <TelegramLogo size="xs" />
-                            <span className="truncate">{card.telegramHandle || supportConfig.telegramHandle}</span>
+                            <span className="truncate">{card.telegramHandle || chatSupportTg}</span>
                           </a>
                         </div>
                       )}
@@ -3304,8 +3308,8 @@ export function ChatModal({
                           <TelegramLogo size="xs" />
                           <span>
                             {lang === 'zh'
-                              ? `联系客服开通与验证 (${supportConfig.telegramHandle})`
-                              : `Verify via Concierge (${supportConfig.telegramHandle})`}
+                              ? `联系客服开通与验证 (${chatSupportTg})`
+                              : `Verify via Concierge (${chatSupportTg})`}
                           </span>
                         </button>
                       </div>
@@ -3498,7 +3502,7 @@ export function ChatModal({
                   );
                 }
 
-                const liveSupportTg = cc.supportTelegram || supportConfig.telegramHandle;
+                const liveSupportTg = cc.supportTelegram || chatSupportTg;
                 const liveSupportWa = (cc.supportWhatsapp ?? supportConfig.whatsapp ?? '').trim();
                 const liveSupportWaUrl = buildWhatsappUrl(liveSupportWa);
                 return (
@@ -3548,6 +3552,24 @@ export function ChatModal({
                           </a>
                         )}
                       </div>
+                      {activeTgLinks.length > 1 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {activeTgLinks.map((lnk) => (
+                            <a
+                              key={lnk.id}
+                              href={buildTelegramUrl(lnk.telegramHandle)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="h-7 px-2 rounded-md border border-[#D7D1C6] bg-white hover:border-[#171614] text-[10.5px] font-medium text-[#171614] inline-flex items-center gap-1"
+                            >
+                              <span>{lnk.label}</span>
+                              <span className="font-mono-tabular text-[#0284C7]">
+                                {lnk.telegramHandle}
+                              </span>
+                            </a>
+                          ))}
+                        </div>
+                      )}
                       <button
                         type="button"
                         onClick={openInlineSupportSubmitBar}
@@ -3745,19 +3767,35 @@ export function ChatModal({
                     </h4>
                   </div>
                   <a
-                    href={buildTelegramUrl(supportConfig.telegramHandle)}
+                    href={buildTelegramUrl(chatSupportTg)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="text-[11.5px] font-semibold text-[#047857] hover:underline inline-flex items-center gap-1 shrink-0"
                   >
                     <span>
                       {lang === 'zh'
-                        ? `找客服 ${supportConfig.telegramHandle} 要联系方式 · 认证会员`
-                        : `Contact ${supportConfig.telegramHandle} · Certify`}
+                        ? `找客服 ${chatSupportTg} 要联系方式 · 认证会员`
+                        : `Contact ${chatSupportTg} · Certify`}
                     </span>
                     <ExternalLink className="w-3 h-3" />
                   </a>
                 </div>
+                {activeTgLinks.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {activeTgLinks.map((lnk) => (
+                      <a
+                        key={lnk.id}
+                        href={buildTelegramUrl(lnk.telegramHandle)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="h-7 px-2 rounded-md border border-[#A7F3D0] bg-white hover:border-[#047857] text-[10.5px] font-medium text-[#065F46] inline-flex items-center gap-1"
+                      >
+                        <span>{lnk.label}</span>
+                        <span className="font-mono-tabular font-semibold">{lnk.telegramHandle}</span>
+                      </a>
+                    ))}
+                  </div>
+                )}
 
                 <p className="text-[12px] leading-relaxed text-[#4D4943]">
                   {lang === 'zh'

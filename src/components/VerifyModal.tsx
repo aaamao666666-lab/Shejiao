@@ -532,7 +532,7 @@ export function VerifyModal({
               <div className="p-5 text-center text-white/85 space-y-2.5">
                 <ShieldCheck className="w-7 h-7 mx-auto text-[#C5AE87]" />
                 <p className="text-[12px] leading-relaxed">
-                  {applyDynamicSupportHandle(t('verify.denied'), supportConfig)}
+                  {applyDynamicSupportHandle(t('verify.denied'), supportConfig, 'verify')}
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <label className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[12px] font-semibold cursor-pointer">

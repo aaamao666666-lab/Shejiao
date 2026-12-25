@@ -28,10 +28,12 @@ import {
   normalizeTelegramHandle,
   normalizeWhatsappContact,
 } from '../lib/telegramAuth';
-import { PROFILES } from '../catalog/profiles';
+import { getAllCompanionsSnapshot } from '../lib/companionOverrides';
 import {
   buildTelegramUrl,
   buildWhatsappUrl,
+  getActiveTelegramSupportLinks,
+  getSupportHandleForEntry,
   useSiteSupportConfig,
 } from '../lib/siteSupport';
 
@@ -95,8 +97,9 @@ export function MembershipGateModal({
   const { sheetStyle, handleProps } = useBottomSheetDrag({ onDismiss: onClose });
   const { viewportStyle } = useMobileViewportLock(context.open);
   const supportConfig = useSiteSupportConfig();
-  const supportHandle = supportConfig.telegramHandle;
+  const supportHandle = getSupportHandleForEntry(supportConfig, 'chat');
   const supportUrl = buildTelegramUrl(supportHandle);
+  const activeTgLinks = getActiveTelegramSupportLinks(supportConfig);
   const supportWa = (supportConfig.whatsapp || '').trim();
   const supportWaUrl = buildWhatsappUrl(supportWa);
   const isZh = lang === 'zh';
@@ -172,7 +175,7 @@ export function MembershipGateModal({
 
     setTgErr('');
     setSubmitting(true);
-    const targetProfile = context.profile ?? PROFILES[0];
+    const targetProfile = context.profile ?? getAllCompanionsSnapshot()[0];
     try {
       if (onUnlockChatContact) {
         const res = await onUnlockChatContact({
@@ -559,6 +562,24 @@ export function MembershipGateModal({
                 })}
               </span>
             </a>
+
+            {activeTgLinks.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {activeTgLinks.map((lnk) => (
+                  <a
+                    key={lnk.id}
+                    href={buildTelegramUrl(lnk.telegramHandle)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="h-8 px-2.5 rounded-lg border border-[#D7D1C6] bg-[#FAF8F4] hover:border-[#171614] text-[11px] font-medium text-[#171614] inline-flex items-center gap-1"
+                  >
+                    <TelegramLogo size="xs" />
+                    <span>{lnk.label}</span>
+                    <span className="font-mono-tabular text-[#0284C7]">{lnk.telegramHandle}</span>
+                  </a>
+                ))}
+              </div>
+            )}
 
             {supportWa && (
               <a
