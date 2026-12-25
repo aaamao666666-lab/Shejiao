@@ -79,10 +79,23 @@ import type {
   TelegramSupportLinkItem,
   VoicePackRecord,
 } from '../types';
+import {
+  ZODIAC_PERSONALITY_PRESETS,
+  getDefaultVoicePlanForProfile,
+  getDefaultZodiacForProfile,
+  getZodiacPreset,
+  type ZodiacSignKey,
+} from '../catalog/zodiacPersonas';
 import { EditorialPortrait } from './EditorialPortrait';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';
 import { useMobileViewportLock } from '../hooks/useMobileViewportLock';
-import { setCompanionOverrides, setCustomCompanions, useCompanions } from '../lib/companionOverrides';
+import {
+  resolveCompanionVoicePlan,
+  resolveCompanionZodiac,
+  setCompanionOverrides,
+  setCustomCompanions,
+  useCompanions,
+} from '../lib/companionOverrides';
 import {
   DEFAULT_SUPPORT_TELEGRAM,
   SUPPORT_ENTRY_META,
@@ -367,6 +380,10 @@ export function AdminConsoleModal({
     greetingZh: '',
     telegramHandle: '',
     whatsapp: '',
+    zodiacKey: 'auto' as 'auto' | ZodiacSignKey,
+    personalityNote: '',
+    voiceEnabled: true,
+    voiceTriggerTurn: 2,
     featured: true,
   });
   const [editingCompId, setEditingCompId] = useState<string | null>(null);
@@ -384,6 +401,10 @@ export function AdminConsoleModal({
     tagsZh: '',
     tags: '',
     greetingZh: '',
+    zodiacKey: 'aries' as ZodiacSignKey,
+    personalityNote: '',
+    voiceEnabled: false,
+    voiceTriggerTurn: 2,
     featured: true,
   });
   const [deletingCompId, setDeletingCompId] = useState<string | null>(null);
@@ -1946,6 +1967,10 @@ export function AdminConsoleModal({
           greetingZh: newCompForm.greetingZh.trim() || undefined,
           telegramHandle: newCompForm.telegramHandle.trim() || undefined,
           whatsapp: newCompForm.whatsapp.trim() || undefined,
+          zodiacKey: newCompForm.zodiacKey === 'auto' ? undefined : newCompForm.zodiacKey,
+          personalityNote: newCompForm.personalityNote.trim() || undefined,
+          voiceEnabled: newCompForm.voiceEnabled,
+          voiceTriggerTurn: Math.max(1, Math.min(8, Number(newCompForm.voiceTriggerTurn) || 2)),
           featured: newCompForm.featured,
           avatarDataUrl: newCompAvatarDataUrl || undefined,
           galleryDataUrls: newCompGalleryDataUrls,
@@ -1994,6 +2019,10 @@ export function AdminConsoleModal({
         greetingZh: '',
         telegramHandle: '',
         whatsapp: '',
+        zodiacKey: 'auto',
+        personalityNote: '',
+        voiceEnabled: true,
+        voiceTriggerTurn: 2,
         featured: true,
       });
     } catch {
@@ -2004,6 +2033,9 @@ export function AdminConsoleModal({
   };
 
   const handleStartEditCompanion = (p: CompanionProfile) => {
+    const resolvedZodiac = resolveCompanionZodiac(p.id, overrides);
+    const resolvedVoice = resolveCompanionVoicePlan(p.id, overrides);
+    const ov = overrides[p.id];
     setEditingCompId(p.id);
     setEditCompError('');
     setEditCompForm({
@@ -2018,6 +2050,10 @@ export function AdminConsoleModal({
       tagsZh: p.tagsZh.join(', '),
       tags: p.tags.join(', '),
       greetingZh: p.greetingZh || p.greeting || '',
+      zodiacKey: resolvedZodiac.key,
+      personalityNote: ov?.personalityNote || p.personalityNote || '',
+      voiceEnabled: resolvedVoice.voiceEnabled,
+      voiceTriggerTurn: resolvedVoice.voiceTriggerTurn,
       featured: p.featured,
     });
   };
@@ -2049,6 +2085,10 @@ export function AdminConsoleModal({
           tagsZh: editCompForm.tagsZh,
           tags: editCompForm.tags,
           greetingZh: editCompForm.greetingZh.trim(),
+          zodiacKey: editCompForm.zodiacKey,
+          personalityNote: editCompForm.personalityNote.trim(),
+          voiceEnabled: editCompForm.voiceEnabled,
+          voiceTriggerTurn: Math.max(1, Math.min(8, Number(editCompForm.voiceTriggerTurn) || 2)),
           featured: editCompForm.featured,
         }),
       });
@@ -5862,6 +5902,82 @@ export function AdminConsoleModal({
                           className="w-full h-9 px-3 rounded-lg border border-[#D7D1C6] bg-[#FAF8F4] text-[12px] text-[#171614]"
                         />
                       </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#4D4943] mb-1">
+                          {isZh ? '12 星座性格人格' : 'Zodiac Personality'}
+                        </label>
+                        <select
+                          value={newCompForm.zodiacKey}
+                          onChange={(e) =>
+                            setNewCompForm((f) => ({
+                              ...f,
+                              zodiacKey: e.target.value as 'auto' | ZodiacSignKey,
+                            }))
+                          }
+                          className="w-full h-9 px-2.5 rounded-lg border border-[#D7D1C6] bg-[#FAF8F4] text-[12px] text-[#171614]"
+                        >
+                          <option value="auto">
+                            {isZh
+                              ? `自动分配 (${getZodiacPreset(getDefaultZodiacForProfile(newCompForm.name || 'new')).nameZh})`
+                              : 'Auto Assign'}
+                          </option>
+                          {ZODIAC_PERSONALITY_PRESETS.map((z) => (
+                            <option key={z.key} value={z.key}>
+                              {z.symbol} {isZh ? `${z.nameZh} · ${z.shortTagZh}` : `${z.nameEn} · ${z.shortTagEn}`}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#4D4943] mb-1">
+                          {isZh ? '单句语音发送规则' : 'Voice Note Rule'}
+                        </label>
+                        <div className="flex items-center gap-1.5 h-9 px-2.5 rounded-lg border border-[#D7D1C6] bg-[#FAF8F4]">
+                          <label className="inline-flex items-center gap-1 text-[11.5px] text-[#171614] cursor-pointer whitespace-nowrap">
+                            <input
+                              type="checkbox"
+                              checked={newCompForm.voiceEnabled}
+                              onChange={(e) =>
+                                setNewCompForm((f) => ({ ...f, voiceEnabled: e.target.checked }))
+                              }
+                              className="w-3.5 h-3.5 accent-[#171614]"
+                            />
+                            <span>{newCompForm.voiceEnabled ? (isZh ? '发1句语音' : '1 Voice') : isZh ? '纯文字' : 'Text Only'}</span>
+                          </label>
+                          {newCompForm.voiceEnabled && (
+                            <select
+                              value={newCompForm.voiceTriggerTurn}
+                              onChange={(e) =>
+                                setNewCompForm((f) => ({
+                                  ...f,
+                                  voiceTriggerTurn: Number(e.target.value) || 2,
+                                }))
+                              }
+                              className="ml-auto h-6.5 px-1.5 rounded border border-[#D7D1C6] bg-white text-[11px] font-mono-tabular text-[#171614]"
+                            >
+                              {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                                <option key={n} value={n}>
+                                  {isZh ? `第${n}句` : `Turn ${n}`}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#4D4943] mb-1">
+                          {isZh ? '聊天性格备注（选填）' : 'Persona Note (Optional)'}
+                        </label>
+                        <input
+                          type="text"
+                          value={newCompForm.personalityNote}
+                          onChange={(e) =>
+                            setNewCompForm((f) => ({ ...f, personalityNote: e.target.value }))
+                          }
+                          placeholder={isZh ? '如：爱探日料店和美容院' : 'e.g. loves ramen & skincare'}
+                          className="w-full h-9 px-3 rounded-lg border border-[#D7D1C6] bg-[#FAF8F4] text-[12px] text-[#171614]"
+                        />
+                      </div>
                       <div className="sm:col-span-2 lg:col-span-3">
                         <label className="block text-[11px] font-semibold text-[#4D4943] mb-1">
                           {isZh ? '人物简介与性格描述（中文）' : 'About / Bio (ZH)'}
@@ -5960,11 +6076,26 @@ export function AdminConsoleModal({
                           <p className="text-[12px] text-[#5C564E] truncate">
                             {profileJob(p, lang)} · {p.city}, {p.state}
                           </p>
-                          <p className="text-[11px] text-[#8A7452]">
-                            {isZh
-                              ? `已上传相册：${ov?.galleryUrls?.length ?? 0} 张`
-                              : `Gallery photos: ${ov?.galleryUrls?.length ?? 0}`}
-                          </p>
+                          {(() => {
+                            const z = resolveCompanionZodiac(p.id, overrides);
+                            const vp = resolveCompanionVoicePlan(p.id, overrides);
+                            return (
+                              <p className="text-[11px] text-[#8A7452] truncate">
+                                {z.symbol} {isZh ? `${z.nameZh} (${z.shortTagZh})` : z.nameEn} ·{' '}
+                                {vp.voiceEnabled
+                                  ? isZh
+                                    ? `第 ${vp.voiceTriggerTurn} 句发 1 句语音`
+                                    : `1 Voice on Turn ${vp.voiceTriggerTurn}`
+                                  : isZh
+                                    ? '纯文字聊天'
+                                    : 'Text Only'}
+                                {' · '}
+                                {isZh
+                                  ? `相册 ${ov?.galleryUrls?.length ?? 0} 张`
+                                  : `Gallery ${ov?.galleryUrls?.length ?? 0}`}
+                              </p>
+                            );
+                          })()}
 
                           <div className="pt-1.5 flex flex-wrap items-center gap-1.5">
                             <label className="h-8 px-2.5 rounded-lg bg-[#171614] hover:bg-[#2E2C28] text-white text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer">
@@ -6169,6 +6300,100 @@ export function AdminConsoleModal({
                               value={editCompForm.greetingZh}
                               onChange={(e) =>
                                 setEditCompForm((f) => ({ ...f, greetingZh: e.target.value }))
+                              }
+                              className="w-full h-8 px-2.5 rounded-lg border border-[#D7D1C6] bg-white text-[12px] text-[#171614]"
+                            />
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div>
+                              <label className="block text-[10.5px] font-semibold text-[#5C564E] mb-0.5">
+                                {isZh ? '星座性格人格' : 'Zodiac Personality'}
+                              </label>
+                              <select
+                                value={editCompForm.zodiacKey}
+                                onChange={(e) =>
+                                  setEditCompForm((f) => ({
+                                    ...f,
+                                    zodiacKey: e.target.value as ZodiacSignKey,
+                                  }))
+                                }
+                                className="w-full h-8 px-2 rounded-lg border border-[#D7D1C6] bg-white text-[11.5px] text-[#171614]"
+                              >
+                                {ZODIAC_PERSONALITY_PRESETS.map((z) => (
+                                  <option key={z.key} value={z.key}>
+                                    {z.symbol}{' '}
+                                    {isZh
+                                      ? `${z.nameZh} · ${z.shortTagZh}`
+                                      : `${z.nameEn} · ${z.shortTagEn}`}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-[10.5px] font-semibold text-[#5C564E] mb-0.5">
+                                {isZh ? '语音策略（每人最多1句）' : 'Voice Rule (Max 1 Note)'}
+                              </label>
+                              <div className="flex items-center gap-1.5 h-8 px-2 rounded-lg border border-[#D7D1C6] bg-white">
+                                <label className="inline-flex items-center gap-1 text-[11px] text-[#171614] cursor-pointer whitespace-nowrap">
+                                  <input
+                                    type="checkbox"
+                                    checked={editCompForm.voiceEnabled}
+                                    onChange={(e) =>
+                                      setEditCompForm((f) => ({
+                                        ...f,
+                                        voiceEnabled: e.target.checked,
+                                      }))
+                                    }
+                                    className="w-3.5 h-3.5 accent-[#171614]"
+                                  />
+                                  <span>
+                                    {editCompForm.voiceEnabled
+                                      ? isZh
+                                        ? '开启1句语音'
+                                        : '1 Voice Note'
+                                      : isZh
+                                        ? '纯文字不发语音'
+                                        : 'Text Only'}
+                                  </span>
+                                </label>
+                                {editCompForm.voiceEnabled && (
+                                  <select
+                                    value={editCompForm.voiceTriggerTurn}
+                                    onChange={(e) =>
+                                      setEditCompForm((f) => ({
+                                        ...f,
+                                        voiceTriggerTurn: Number(e.target.value) || 2,
+                                      }))
+                                    }
+                                    className="ml-auto h-6 px-1 rounded border border-[#D7D1C6] bg-[#FAF8F4] text-[11px] font-mono-tabular text-[#171614]"
+                                  >
+                                    {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                                      <option key={n} value={n}>
+                                        {isZh ? `第${n}句` : `Turn ${n}`}
+                                      </option>
+                                    ))}
+                                  </select>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                          <div>
+                            <label className="block text-[10.5px] font-semibold text-[#5C564E] mb-0.5">
+                              {isZh ? '性格 / 探店喜好补充（选填）' : 'Custom Persona Hint (Optional)'}
+                            </label>
+                            <input
+                              type="text"
+                              value={editCompForm.personalityNote}
+                              onChange={(e) =>
+                                setEditCompForm((f) => ({
+                                  ...f,
+                                  personalityNote: e.target.value,
+                                }))
+                              }
+                              placeholder={
+                                isZh
+                                  ? `默认：${getDefaultVoicePlanForProfile(p.id).voiceEnabled ? '按第N句语音' : '纯文字'}，可写偏好餐厅或话题…`
+                                  : 'Optional hobby / food preference...'
                               }
                               className="w-full h-8 px-2.5 rounded-lg border border-[#D7D1C6] bg-white text-[12px] text-[#171614]"
                             />

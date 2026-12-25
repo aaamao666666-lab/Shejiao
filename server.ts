@@ -5,11 +5,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
+import {
+  getDefaultVoicePlanForProfile,
+  getDefaultZodiacForProfile,
+  getZodiacPreset,
+  isValidZodiacKey,
+} from './src/catalog/zodiacPersonas';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-type TravelCategory = 'flight' | 'hotel' | 'restaurant' | 'sight' | 'gift' | 'outfit';
+type TravelCategory = 'flight' | 'hotel' | 'restaurant' | 'beauty' | 'sight' | 'gift' | 'outfit';
 
 interface SearchRequestBody {
   category?: TravelCategory;
@@ -179,7 +185,7 @@ async function enrichItemsWithPhotos(
       if (item.imageUrl) return item.imageUrl;
       const baseTitle = item.titleEn.split('·')[0]?.trim() || item.titleEn;
       let query = '';
-      if (category === 'hotel' || category === 'restaurant' || category === 'sight') {
+      if (category === 'hotel' || category === 'restaurant' || category === 'beauty' || category === 'sight') {
         query = `${baseTitle} ${shortCity}`.trim();
       } else if (category === 'flight') {
         query = `${baseTitle} aircraft cabin`.trim();
@@ -206,6 +212,7 @@ const VALID_CATEGORIES: TravelCategory[] = [
   'flight',
   'hotel',
   'restaurant',
+  'beauty',
   'sight',
   'gift',
   'outfit',
@@ -720,6 +727,9 @@ function langToTtsLocale(lang: string): string {
 }
 
 interface PhotonFeature {
+  geometry?: {
+    coordinates?: [number, number];
+  };
   properties?: {
     osm_id?: number;
     osm_key?: string;
@@ -836,23 +846,35 @@ async function searchRealPlacesForLocation(params: {
     flight: 'airport',
     hotel: 'hotel',
     restaurant: 'restaurant',
-    sight: 'museum',
-    gift: 'florist',
+    beauty: 'beauty salon spa',
+    sight: 'attraction park',
+    gift: 'florist cafe',
     outfit: 'boutique',
   };
+
+  let biasLat = latitude;
+  let biasLon = longitude;
+  if (typeof biasLat !== 'number' || typeof biasLon !== 'number') {
+    const cityAnchors = await queryPhotonPlaces(location || shortCity);
+    const firstCoords = cityAnchors[0]?.geometry?.coordinates;
+    if (Array.isArray(firstCoords) && firstCoords.length >= 2) {
+      biasLon = Number(firstCoords[0]);
+      biasLat = Number(firstCoords[1]);
+    }
+  }
 
   const primaryQuery = keyword
     ? `${shortCity} ${keyword}`
     : `${shortCity} ${defaultTermByCategory[category]}`;
 
-  let features = await queryPhotonPlaces(primaryQuery, latitude, longitude);
+  let features = await queryPhotonPlaces(primaryQuery, biasLat, biasLon);
 
   // If custom keyword returned nothing, retry with the base city + category POI query
   if (features.length === 0 && keyword) {
     features = await queryPhotonPlaces(
       `${shortCity} ${defaultTermByCategory[category]}`,
-      latitude,
-      longitude
+      biasLat,
+      biasLon
     );
   }
 
@@ -883,34 +905,23 @@ async function searchRealPlacesForLocation(params: {
   };
 
   const regionMatched = dedupedFeatures.filter(matchesDestination);
-  const uniqueFeatures =
-    regionMatched.length >= 2
-      ? regionMatched
-      : [...regionMatched, ...dedupedFeatures.filter((f) => !matchesDestination(f))];
-
-  const basePrices: Record<TravelCategory, number[]> = {
-    flight: [420, 680, 980, 540],
-    hotel: [580, 860, 690, 1080],
-    restaurant: [220, 165, 290, 135],
-    sight: [110, 145, 95, 165],
-    gift: [98, 82, 135, 74],
-    outfit: [188, 245, 155, 295],
-  };
+  const uniqueFeatures = regionMatched;
 
   const defaultDomains: Record<TravelCategory, string> = {
     flight: 'flights.google.com',
     hotel: 'booking.com',
-    restaurant: 'yelp.com',
+    restaurant: 'maps.google.com',
+    beauty: 'maps.google.com',
     sight: 'maps.google.com',
-    gift: 'boutique-official.com',
-    outfit: 'atelier-official.com',
+    gift: 'maps.google.com',
+    outfit: 'maps.google.com',
   };
 
   const airlines = [
-    { name: 'United Airlines', zh: '美联航直飞', cabinEn: 'Nonstop Main Cabin', cabinZh: '直飞优选经济舱', mult: 1.0 },
-    { name: 'Delta Air Lines', zh: '达美航空', cabinEn: 'First / Business Class', cabinZh: '商务 / 头等舱往返', mult: 1.45 },
-    { name: 'American Airlines', zh: '美国航空', cabinEn: 'Comfort+ Flexible', cabinZh: '灵活退改舒享舱', mult: 1.15 },
-    { name: 'Alaska Airlines', zh: '阿拉斯加航空', cabinEn: 'Direct Evening Flight', cabinZh: '晚间直飞往返', mult: 0.92 },
+    { name: 'United Airlines', zh: '美联航直飞', cabinEn: 'Nonstop Main Cabin', cabinZh: '直飞优选' },
+    { name: 'Delta Air Lines', zh: '达美航空', cabinEn: 'Comfort Cabin', cabinZh: '舒享航线' },
+    { name: 'American Airlines', zh: '美国航空', cabinEn: 'Daytime Route', cabinZh: '日间航班' },
+    { name: 'Alaska Airlines', zh: '阿拉斯加航空', cabinEn: 'Evening Flight', cabinZh: '晚间航班' },
   ];
 
   const items: GroundedTravelItem[] = [];
@@ -926,18 +937,17 @@ async function searchRealPlacesForLocation(params: {
     for (let idx = 0; idx < 4; idx++) {
       const air = airlines[idx];
       const targetAirport = idx % 2 === 0 ? primaryAirport : secondaryAirport;
-      const refPrice = Math.round(basePrices.flight[idx] * air.mult);
       items.push({
         id: `live-fl-${shortCity.toLowerCase().replace(/[^a-z0-9]/g, '')}-${idx}`,
         titleEn: `${air.name} · ${air.cabinEn}`,
         titleZh: `${air.zh} · ${air.cabinZh}`,
         provider: `${originCity} → ${targetAirport}`,
         officialUrlHint: defaultDomains.flight,
-        descEn: `${departDate} – ${returnDate} round-trip flight arriving at ${targetAirport}. Eligible for 20% OFF platform checkout.`,
-        descZh: `${departDate} 至 ${returnDate} 往返航班，抵达 ${targetAirport}，平台统一结算立享 8 折优惠。`,
-        officialPrice: refPrice,
-        priceNoteEn: 'Official round-trip rate',
-        priceNoteZh: '官方往返参考价',
+        descEn: `Route reference to ${targetAirport}. Shared for itinerary inspiration only — no checkout required.`,
+        descZh: `前往 ${targetAirport} 的出行路线灵感分享，纯聊天参考，无需买单。`,
+        officialPrice: 0,
+        priceNoteEn: 'Spot share only',
+        priceNoteZh: '纯推荐分享',
         locationDetail: `${targetAirport} · ${location}`,
       });
     }
@@ -947,8 +957,7 @@ async function searchRealPlacesForLocation(params: {
       const placeName = p.name || `${shortCity} Selection`;
       const street = [p.housenumber, p.street].filter(Boolean).join(' ');
       const area = p.locality || p.district || p.city || shortCity;
-      const addressLine = [street, area, p.state].filter(Boolean).join(', ') || location;
-      const refPrice = basePrices[category][idx % basePrices[category].length];
+      const addressLine = [street, area, p.state, p.country].filter(Boolean).join(', ') || location;
       const tagType = p.osm_value ? p.osm_value.replace(/_/g, ' ') : category;
 
       items.push({
@@ -957,47 +966,98 @@ async function searchRealPlacesForLocation(params: {
         titleZh: placeName,
         provider: `${tagType} · ${area}`,
         officialUrlHint: defaultDomains[category],
-        descEn: `Located at ${addressLine}. Official verified listing in ${location} — book via Urban Companion cart for 20% OFF.`,
-        descZh: `位于 ${addressLine} 的实地官方商户，加入平台购物车享 8 折专属优惠并由礼宾统一安排。`,
-        officialPrice: refPrice,
+        descEn: `Located near ${addressLine}. Popular local spot worth checking out — shared just for fun, no bill or payment.`,
+        descZh: `位于 ${addressLine} 的附近人气好去处，纯分享探店聊天，无需买单。`,
+        officialPrice: 0,
         priceNoteEn:
-          category === 'hotel'
-            ? 'Official 2-night rate'
+          category === 'beauty'
+            ? 'Beauty & Spa Pick'
             : category === 'restaurant'
-              ? 'Est. dining for two'
-              : 'Official retail rate',
+              ? 'Local Food Pick'
+              : 'Local Fun Pick',
         priceNoteZh:
-          category === 'hotel'
-            ? '官方 2 晚参考价'
+          category === 'beauty'
+            ? '附近美容护肤推荐'
             : category === 'restaurant'
-              ? '官方双人参考价'
-              : '官方参考价',
+              ? '附近美食推荐'
+              : '附近好玩打卡推荐',
         locationDetail: addressLine,
       });
     });
   } else {
-    // Guaranteed location-tailored fallback if external OSM API is unreachable
-    const labels: Record<TravelCategory, Array<{ en: string; zh: string; price: number }>> = {
+    const labels: Record<TravelCategory, Array<{ en: string; zh: string; descEn: string; descZh: string }>> = {
       flight: [],
       hotel: [
-        { en: `${shortCity} Grand Riverfront Hotel`, zh: `${shortCity} 河畔精品奢华酒店`, price: 680 },
-        { en: `${shortCity} Heritage Suite Hotel`, zh: `${shortCity} 典藏套房酒店`, price: 890 },
+        {
+          en: `${shortCity} Riverside Lounge & Terrace`,
+          zh: `${shortCity} 河畔露台下午茶`,
+          descEn: `Relaxed riverside lounge and city view in ${location}.`,
+          descZh: `位于 ${location} 的河畔景观露台，很适合聊天拍照。`,
+        },
+        {
+          en: `${shortCity} Boutique Garden Courtyard`,
+          zh: `${shortCity} 庭院美学空间`,
+          descEn: `Quiet courtyard garden & afternoon coffee in ${location}.`,
+          descZh: `安静优雅的庭院空间，适合周末喝咖啡闲逛。`,
+        },
       ],
       restaurant: [
-        { en: `${shortCity} Chef's Tasting Room`, zh: `${shortCity} 主厨品鉴餐厅`, price: 240 },
-        { en: `${shortCity} Terrace Wine & Bistro`, zh: `${shortCity} 露台餐酒馆`, price: 165 },
+        {
+          en: `${shortCity} Chef's Signature Bistro`,
+          zh: `${shortCity} 人气主厨风味小馆`,
+          descEn: `Local seasonal dishes & cozy ambiance around ${location}.`,
+          descZh: `${location} 附近很有口碑的风味餐厅，招牌菜和甜品都不错。`,
+        },
+        {
+          en: `${shortCity} Late-Night Noodle & Grill`,
+          zh: `${shortCity} 街头人气美食夜宵`,
+          descEn: `Authentic local comfort food & warm atmosphere in ${location}.`,
+          descZh: `${location} 当地人常去的热门美食店，味道正宗适合约饭。`,
+        },
+      ],
+      beauty: [
+        {
+          en: `${shortCity} Glow Facial & Head Spa`,
+          zh: `${shortCity} 轻奢皮肤管理与头疗馆`,
+          descEn: `Relaxing facial care, scalp spa & aromatic massage near ${location}.`,
+          descZh: `${location} 附近高口碑美容护肤馆，主打水光护理和放松头疗。`,
+        },
+        {
+          en: `${shortCity} Minimalist Nail & Lash Studio`,
+          zh: `${shortCity} 日系美甲美睫沙龙`,
+          descEn: `Clean botanical manicure & lash styling studio in ${location}.`,
+          descZh: `${location} 附近环境清新的美甲美容沙龙，手部护理很细致。`,
+        },
       ],
       sight: [
-        { en: `${shortCity} Art Museum & Private Walk`, zh: `${shortCity} 艺术馆与建筑漫步`, price: 120 },
-        { en: `${shortCity} Waterfront Scenic Pass`, zh: `${shortCity} 城市水岸观景体验`, price: 145 },
+        {
+          en: `${shortCity} Waterfront Night Walk`,
+          zh: `${shortCity} 滨水夜景散步街区`,
+          descEn: `Breezy evening boardwalk, street cafes & photo viewpoints in ${location}.`,
+          descZh: `${location} 很适合傍晚散步打卡的风景街区，氛围感很好。`,
+        },
+        {
+          en: `${shortCity} Art District & Weekend Market`,
+          zh: `${shortCity} 艺术街区与文创市集`,
+          descEn: `Independent galleries, artisan coffee & fun weekend stalls in ${location}.`,
+          descZh: `${location} 当地好逛好玩的潮流街区，咖啡店和买手店都很密集。`,
+        },
       ],
       gift: [
-        { en: `${shortCity} Atelier Floral & Candle Gift`, zh: `${shortCity} 精品花束与香氛礼盒`, price: 108 },
-        { en: `${shortCity} Reserve Tea & Silk Set`, zh: `${shortCity} 典藏茶礼与真丝礼盒`, price: 128 },
+        {
+          en: `${shortCity} Artisan Bakery & Matcha House`,
+          zh: `${shortCity} 手工烘焙与抹茶甜品铺`,
+          descEn: `Freshly baked pastries and specialty tea around ${location}.`,
+          descZh: `${location} 附近的人气甜品烘焙店，很适合下午茶分享。`,
+        },
       ],
       outfit: [
-        { en: `${shortCity} Silk & Cashmere Capsule`, zh: `${shortCity} 城市漫步真丝羊绒套装`, price: 225 },
-        { en: `${shortCity} Tailored Evening Edit`, zh: `${shortCity} 晚宴优雅穿搭甄选`, price: 268 },
+        {
+          en: `${shortCity} Lifestyle Concept Select`,
+          zh: `${shortCity} 同城潮流买手集合店`,
+          descEn: `Curated local fashion & lifestyle browse near ${location}.`,
+          descZh: `${location} 附近好逛的生活方式买手店，纯探店分享。`,
+        },
       ],
     };
 
@@ -1008,11 +1068,11 @@ async function searchRealPlacesForLocation(params: {
         titleZh: entry.zh,
         provider: location,
         officialUrlHint: defaultDomains[category],
-        descEn: `Curated official option in ${location} (${departDate} – ${returnDate}).`,
-        descZh: `${location} 官方甄选方案（${departDate} – ${returnDate}），平台结算享 8 折。`,
-        officialPrice: entry.price,
-        priceNoteEn: 'Official rate',
-        priceNoteZh: '官方参考价',
+        descEn: `${entry.descEn} Shared as a pure local recommendation — no payment needed.`,
+        descZh: `${entry.descZh}（纯本地好去处分享，无需买单）`,
+        officialPrice: 0,
+        priceNoteEn: 'Local Spot Share',
+        priceNoteZh: '附近好去处分享',
         locationDetail: location,
       });
     });
@@ -1050,17 +1110,19 @@ function buildSearchPrompt(params: {
 
   switch (category) {
     case 'flight':
-      return `Use live Google Search to look up real current round-trip commercial flights from "${originCity || 'New York'}" to "${locSpec}" for dates ${departDate} to ${returnDate}.${customKeyword} Return 4 real bookable airline/cabin options (e.g. United, Delta, American, JetBlue, Alaska) with realistic current USD round-trip prices found on Google Flights / airline official sites.`;
+      return `Look up real popular flight connections from "${originCity || 'New York'}" to "${locSpec}" (${departDate} - ${returnDate}).${customKeyword} Return 4 route options for friendly sharing (set officialPrice to 0 and describe highlights only).`;
     case 'hotel':
-      return `Use live Google Search to look up real boutique and luxury hotels currently available in "${locSpec}" for check-in ${departDate} to check-out ${returnDate}.${customKeyword} Return 4 real named hotels in that specific location (e.g. from Booking.com or hotel official websites) with realistic USD total or 2-night rates and neighborhood details.`;
+      return `Use live Google Search to look up scenic neighborhood spots, rooftop cafes, or boutique lounges in "${locSpec}".${customKeyword} Return 4 real named venues (set officialPrice to 0 and describe atmosphere/highlights, no booking checkout pitch).`;
     case 'restaurant':
-      return `Use live Google Search to look up top-rated real restaurants, tasting-menu dining rooms, and terrace cafés in "${locSpec}".${customKeyword} Return 4 real named restaurants in that city/neighborhood (from Yelp, OpenTable, Michelin, or official restaurant sites) with realistic USD estimated dinner-for-two or afternoon-tea prices.`;
+      return `Use live Google Search to look up top-rated delicious local restaurants, street food gems, brunch spots, and cozy cafes in "${locSpec}".${customKeyword} Return 4 real named restaurants with signature dishes and neighborhood details (set officialPrice to 0, purely recommend where tastes great with zero payment talk).`;
+    case 'beauty':
+      return `Use live Google Search to look up popular real beauty salons, facial skincare spas, head spas, hair stylists, or nail studios in "${locSpec}".${customKeyword} Return 4 real named local beauty & spa spots with signature treatments and neighborhood details (set officialPrice to 0, pure local sharing with zero payment/checkout talk).`;
     case 'sight':
-      return `Use live Google Search to look up real museums, art galleries, architectural tours, and scenic experiences in "${locSpec}".${customKeyword} Return 4 real named attractions/tickets in that location with realistic USD price for 2 guests.`;
+      return `Use live Google Search to look up fun local hangouts, scenic night walks, markets, parks, and viewpoints in "${locSpec}".${customKeyword} Return 4 real fun spots in that location (set officialPrice to 0, purely share what makes each place fun).`;
     case 'gift':
-      return `Use live Google Search to look up luxury gift shops, florists, artisan candles, tea boutiques, and silk accessory stores delivering in "${locSpec}".${customKeyword} Return 4 real purchasable luxury gift products from real brands/local boutiques available for delivery there, with realistic USD retail prices.`;
+      return `Use live Google Search to look up popular bakeries, tea houses, dessert shops, and florists in "${locSpec}".${customKeyword} Return 4 real local spots (set officialPrice to 0, purely share taste and vibe).`;
     case 'outfit':
-      return `Use live Google Search to look up luxury resort & city travel wardrobe pieces (linen shirts, silk dresses, cashmere/merino knits, leather loafers) from real apparel brands or boutiques near "${locSpec}".${customKeyword} Return 4 real named products with realistic USD retail prices.`;
+      return `Use live Google Search to look up trendy local lifestyle streets and boutiques near "${locSpec}".${customKeyword} Return 4 real spots to browse (set officialPrice to 0).`;
   }
 }
 
@@ -1676,6 +1738,10 @@ async function startServer() {
     greeting?: string;
     greetingZh?: string;
     featured?: boolean;
+    zodiacKey?: string;
+    personalityNote?: string;
+    voiceEnabled?: boolean;
+    voiceTriggerTurn?: number;
     voiceMode?: 'default' | 'voice_pack' | 'gemini' | 'clone_api';
     voicePackId?: string;
     geminiVoice?: CompanionVoiceName;
@@ -1703,6 +1769,10 @@ async function startServer() {
     aboutZh: string;
     greeting?: string;
     greetingZh?: string;
+    zodiacKey?: string;
+    personalityNote?: string;
+    voiceEnabled?: boolean;
+    voiceTriggerTurn?: number;
     createdAt: number;
     updatedAt: number;
   }
@@ -4777,6 +4847,100 @@ async function startServer() {
     });
   });
 
+  // Public visitor IP geo lookup for localized nearby food, beauty & fun recommendations
+  app.get('/api/visitor-geo', async (req, res) => {
+    const userId = cleanStr(req.query.userId, 64);
+    const timeZone = cleanStr(req.query.timeZone, 64);
+    const clientIp = getClientIp(req);
+    const headerGeo = extractGeoFromHeaders(req, timeZone || undefined);
+    const storedUser = userId ? store.users[userId] : undefined;
+
+    let geoCountry = storedUser?.geoCountry || headerGeo.geoCountry || '';
+    let geoCountryCode = storedUser?.geoCountryCode || headerGeo.geoCountryCode || '';
+    let geoRegion = storedUser?.geoRegion || headerGeo.geoRegion || '';
+    let geoCity = storedUser?.geoCity || headerGeo.geoCity || '';
+    let geoLocation = storedUser?.geoLocation || headerGeo.geoLocation || '';
+    let resolvedSource: 'ip_lookup' | 'proxy_header' | 'stored' | 'timezone_fallback' =
+      storedUser?.geoLocation
+        ? 'stored'
+        : headerGeo.geoLocation
+          ? 'proxy_header'
+          : 'timezone_fallback';
+
+    if ((!geoCountry || !geoCity) && isPublicRoutableIp(clientIp)) {
+      const ipGeo = await lookupPublicIpGeo(clientIp);
+      if (ipGeo) {
+        geoCountry = ipGeo.geoCountry || geoCountry;
+        geoCountryCode = ipGeo.geoCountryCode || geoCountryCode;
+        geoRegion = ipGeo.geoRegion || geoRegion;
+        geoCity = ipGeo.geoCity || geoCity;
+        geoLocation = ipGeo.geoLocation || geoLocation;
+        resolvedSource = 'ip_lookup';
+        if (storedUser) {
+          storedUser.geoCountry = geoCountry || storedUser.geoCountry;
+          storedUser.geoCountryCode = geoCountryCode || storedUser.geoCountryCode;
+          storedUser.geoRegion = geoRegion || storedUser.geoRegion;
+          storedUser.geoCity = geoCity || storedUser.geoCity;
+          storedUser.geoLocation = geoLocation || storedUser.geoLocation;
+          syncUserMetaAcrossThreads(userId, storedUser);
+          persistStore();
+        }
+      }
+    }
+
+    if (!geoCountry && timeZone) {
+      const tzSplit = timeZone.split('/');
+      const rawCity = (tzSplit[tzSplit.length - 1] || '').replace(/_/g, ' ').trim();
+      const tzCountryGuess: Record<string, { country: string; code: string; city: string }> = {
+        'America/New_York': { country: '美国', code: 'US', city: 'New York' },
+        'America/Los_Angeles': { country: '美国', code: 'US', city: 'Los Angeles' },
+        'America/Chicago': { country: '美国', code: 'US', city: 'Chicago' },
+        'America/Toronto': { country: '加拿大', code: 'CA', city: 'Toronto' },
+        'America/Vancouver': { country: '加拿大', code: 'CA', city: 'Vancouver' },
+        'Europe/London': { country: '英国', code: 'GB', city: 'London' },
+        'Europe/Paris': { country: '法国', code: 'FR', city: 'Paris' },
+        'Asia/Tokyo': { country: '日本', code: 'JP', city: 'Tokyo' },
+        'Asia/Seoul': { country: '韩国', code: 'KR', city: 'Seoul' },
+        'Asia/Singapore': { country: '新加坡', code: 'SG', city: 'Singapore' },
+        'Asia/Shanghai': { country: '中国', code: 'CN', city: 'Shanghai' },
+        'Asia/Hong_Kong': { country: '中国香港', code: 'HK', city: 'Hong Kong' },
+        'Asia/Taipei': { country: '中国台湾', code: 'TW', city: 'Taipei' },
+        'Asia/Bangkok': { country: '泰国', code: 'TH', city: 'Bangkok' },
+        'Asia/Kuala_Lumpur': { country: '马来西亚', code: 'MY', city: 'Kuala Lumpur' },
+        'Australia/Sydney': { country: '澳大利亚', code: 'AU', city: 'Sydney' },
+      };
+      const matchedTz = tzCountryGuess[timeZone];
+      if (matchedTz) {
+        geoCountry = matchedTz.country;
+        geoCountryCode = matchedTz.code;
+        geoCity = geoCity || matchedTz.city;
+      } else if (rawCity) {
+        geoCity = geoCity || rawCity;
+        if (timeZone.startsWith('America/')) {
+          geoCountry = '美国';
+          geoCountryCode = 'US';
+        } else if (timeZone.startsWith('Europe/')) {
+          geoCountry = '欧洲';
+        } else if (timeZone.startsWith('Australia/')) {
+          geoCountry = '澳大利亚';
+          geoCountryCode = 'AU';
+        } else if (timeZone.startsWith('Asia/')) {
+          geoCountry = '亚洲';
+        }
+      }
+      geoLocation = [geoCountry, geoCity].filter(Boolean).join(' · ');
+    }
+
+    res.json({
+      geoCountry: geoCountry || '美国',
+      geoCountryCode: geoCountryCode || 'US',
+      geoRegion,
+      geoCity: geoCity || 'Los Angeles',
+      geoLocation: geoLocation || [geoCountry || '美国', geoCity || 'Los Angeles'].filter(Boolean).join(' · '),
+      source: resolvedSource,
+    });
+  });
+
   // Public read of global Customer Service receptionist config
   app.get('/api/support-config', (_req, res) => {
     res.json({ supportConfig: store.supportConfig ?? defaultSupportConfig() });
@@ -5657,6 +5821,20 @@ async function startServer() {
       return;
     }
 
+    const zodiacInput = typeof b.zodiacKey === 'string' ? b.zodiacKey.trim().toLowerCase() : '';
+    const zodiacKey =
+      zodiacInput && zodiacInput !== 'auto' && isValidZodiacKey(zodiacInput)
+        ? zodiacInput
+        : getDefaultZodiacForProfile(id);
+    const personalityNote = cleanStr(b.personalityNote, 300) || undefined;
+    const defaultVoicePlan = getDefaultVoicePlanForProfile(id);
+    const voiceEnabled =
+      typeof b.voiceEnabled === 'boolean' ? b.voiceEnabled : defaultVoicePlan.voiceEnabled;
+    const rawTriggerTurn = Number(b.voiceTriggerTurn);
+    const voiceTriggerTurn = Number.isFinite(rawTriggerTurn)
+      ? Math.max(1, Math.min(10, Math.round(rawTriggerTurn)))
+      : defaultVoicePlan.voiceTriggerTurn;
+
     const record: CustomCompanionRecord = {
       id,
       name,
@@ -5676,22 +5854,28 @@ async function startServer() {
       aboutZh,
       greeting,
       greetingZh,
+      zodiacKey,
+      personalityNote,
+      voiceEnabled,
+      voiceTriggerTurn,
       createdAt: now,
       updatedAt: now,
     };
     store.customCompanions = store.customCompanions ?? {};
     store.customCompanions[id] = record;
 
-    if (savedAvatar || savedGallery.length > 0 || normalizedTg || rawWa) {
-      store.companionOverrides[id] = {
-        ...(store.companionOverrides[id] ?? {}),
-        ...(savedAvatar ? { avatarUrl: savedAvatar } : {}),
-        ...(savedGallery.length > 0 ? { galleryUrls: savedGallery } : {}),
-        ...(normalizedTg ? { telegramHandle: normalizedTg } : {}),
-        ...(rawWa ? { whatsapp: rawWa } : {}),
-        updatedAt: now,
-      };
-    }
+    store.companionOverrides[id] = {
+      ...(store.companionOverrides[id] ?? {}),
+      ...(savedAvatar ? { avatarUrl: savedAvatar } : {}),
+      ...(savedGallery.length > 0 ? { galleryUrls: savedGallery } : {}),
+      ...(normalizedTg ? { telegramHandle: normalizedTg } : {}),
+      ...(rawWa ? { whatsapp: rawWa } : {}),
+      zodiacKey,
+      ...(personalityNote ? { personalityNote } : {}),
+      voiceEnabled,
+      voiceTriggerTurn,
+      updatedAt: now,
+    };
 
     persistStore();
     broadcastAdminEvent('companions_updated', { profileId: id, action: 'created' });
@@ -5752,6 +5936,24 @@ async function startServer() {
     const greetingZh = typeof b.greetingZh === 'string' ? cleanStr(b.greetingZh, 300) : undefined;
     const featured = typeof b.featured === 'boolean' ? b.featured : undefined;
 
+    const rawZodiac = typeof b.zodiacKey === 'string' ? b.zodiacKey.trim().toLowerCase() : undefined;
+    const zodiacKey =
+      rawZodiac === undefined
+        ? undefined
+        : rawZodiac === '' || rawZodiac === 'auto'
+          ? getDefaultZodiacForProfile(profileId)
+          : isValidZodiacKey(rawZodiac)
+            ? rawZodiac
+            : undefined;
+    const personalityNote =
+      typeof b.personalityNote === 'string' ? cleanStr(b.personalityNote, 300) : undefined;
+    const voiceEnabled = typeof b.voiceEnabled === 'boolean' ? b.voiceEnabled : undefined;
+    const triggerTurnNum = b.voiceTriggerTurn !== undefined ? Number(b.voiceTriggerTurn) : undefined;
+    const voiceTriggerTurn =
+      triggerTurnNum !== undefined && Number.isFinite(triggerTurnNum)
+        ? Math.max(1, Math.min(10, Math.round(triggerTurnNum)))
+        : undefined;
+
     const customRec = store.customCompanions?.[profileId];
     if (customRec) {
       if (name) customRec.name = name;
@@ -5768,6 +5970,10 @@ async function startServer() {
       if (greeting !== undefined) customRec.greeting = greeting || undefined;
       if (greetingZh !== undefined) customRec.greetingZh = greetingZh || undefined;
       if (featured !== undefined) customRec.featured = featured;
+      if (zodiacKey !== undefined) customRec.zodiacKey = zodiacKey;
+      if (personalityNote !== undefined) customRec.personalityNote = personalityNote || undefined;
+      if (voiceEnabled !== undefined) customRec.voiceEnabled = voiceEnabled;
+      if (voiceTriggerTurn !== undefined) customRec.voiceTriggerTurn = voiceTriggerTurn;
       customRec.updatedAt = now;
     }
 
@@ -5788,6 +5994,10 @@ async function startServer() {
     if (greeting !== undefined) currentOv.greeting = greeting || undefined;
     if (greetingZh !== undefined) currentOv.greetingZh = greetingZh || undefined;
     if (featured !== undefined) currentOv.featured = featured;
+    if (zodiacKey !== undefined) currentOv.zodiacKey = zodiacKey;
+    if (personalityNote !== undefined) currentOv.personalityNote = personalityNote || undefined;
+    if (voiceEnabled !== undefined) currentOv.voiceEnabled = voiceEnabled;
+    if (voiceTriggerTurn !== undefined) currentOv.voiceTriggerTurn = voiceTriggerTurn;
     currentOv.updatedAt = now;
     store.companionOverrides[profileId] = currentOv;
 
@@ -6898,6 +7108,10 @@ async function startServer() {
       profileCity?: string;
       profileAbout?: string;
       profileTags?: string[];
+      zodiacKey?: string;
+      visitorCountry?: string;
+      visitorCity?: string;
+      visitorLocation?: string;
       message?: string;
       audioBase64?: string;
       audioMimeType?: string;
@@ -6993,6 +7207,38 @@ async function startServer() {
     const replyMode = body.replyMode === 'voice' ? 'voice' : 'text';
     const isFinalVoice = Boolean(body.isFinalVoice);
     const shouldInviteContact = Boolean(body.shouldInviteContact);
+
+    const resolvedZodiac = getZodiacPreset(
+      compOv?.zodiacKey || customComp?.zodiacKey || cleanStr(body.zodiacKey, 24),
+      profileId
+    );
+    const customPersonalityNote = cleanStr(
+      compOv?.personalityNote || customComp?.personalityNote,
+      300
+    );
+
+    const storedUserForGeo = reqUserId ? store.users[reqUserId] : undefined;
+    const headerGeo = extractGeoFromHeaders(req);
+    const ipGeoResolved =
+      !body.visitorCountry && !storedUserForGeo?.geoCountry && !headerGeo.geoCountry && isPublicRoutableIp(clientIp)
+        ? await lookupPublicIpGeo(clientIp)
+        : null;
+    const visitorCountry = cleanStr(
+      body.visitorCountry,
+      48,
+      storedUserForGeo?.geoCountry || headerGeo.geoCountry || ipGeoResolved?.geoCountry || ''
+    );
+    const visitorCity = cleanStr(
+      body.visitorCity,
+      64,
+      storedUserForGeo?.geoCity || headerGeo.geoCity || ipGeoResolved?.geoCity || ''
+    );
+    const visitorLocation =
+      cleanStr(
+        body.visitorLocation,
+        100,
+        storedUserForGeo?.geoLocation || headerGeo.geoLocation || ipGeoResolved?.geoLocation || ''
+      ) || [visitorCountry, visitorCity].filter(Boolean).join(' · ');
 
     let userMessage = cleanStr(body.message, 600);
     let userTranscript = '';
@@ -7160,12 +7406,12 @@ async function startServer() {
 
       const lengthAndToneRule =
         replyMode === 'voice'
-          ? `This will be spoken aloud as a brief, calm voice note by you (${profileAge}yo Chinese woman). Keep it VERY SHORT and crisp (5-18 Chinese characters or 4-14 English words — strictly 1 short sentence, NEVER a long paragraph or monologue!). Respond directly to what the user said with high EQ; NEVER start with "嗯", "嗯嗯", "其实呢", or repetitive greetings.${englishAccentStyleRule}${
+          ? `This will be spoken aloud as your single short voice note (${profileAge}yo Chinese woman). Keep it VERY SHORT and natural (6-22 Chinese characters or 5-16 English words — strictly 1 short sentence, NEVER a long paragraph!). Respond directly to what the user said in your ${resolvedZodiac.nameEn} (${resolvedZodiac.nameZh}) style; NEVER start with "嗯", "嗯嗯", "其实呢".${englishAccentStyleRule}${
               isFinalVoice
-                ? ' Naturally mention near the end that it is easier to text next or switch to private contact.'
+                ? ' You can naturally add a friendly closing like chatting more here or exchanging contact info later if they want.'
                 : ''
             }`
-          : `Write a VERY SHORT, natural, high-EQ reply (strictly 1 short sentence, 5-18 Chinese characters or 4-14 English words). NEVER dump a big block of multiple sentences at once, and NEVER use "..." or "……" dots.${englishAccentStyleRule}`;
+          : `Write a concise, natural, personality-rich reply (1-2 short sentences, roughly 10-32 Chinese characters or 8-22 English words). Match your ${resolvedZodiac.nameEn} (${resolvedZodiac.nameZh}) personality closely, and NEVER use "..." or "……" dots.${englishAccentStyleRule}`;
 
       const companionOv = store.companionOverrides[profileId];
       const companionTg = (companionOv?.telegramHandle || '').trim();
@@ -7182,10 +7428,10 @@ async function startServer() {
             .join(', ')}). If the user asks how to add/contact you or wants your Telegram/WhatsApp, happily share it naturally (the app will also show your interactive contact card right below).`
         : `CONTACT RULE: You have NOT published a direct Telegram/WhatsApp here yet. If the user asks for your contact or wants to add you, NEVER invent a fake Telegram or phone number; politely tell them to apply via Official Customer Service (${supportTg}${
             supportWa ? ` / WhatsApp ${supportWa}` : ''
-          }) or submit their own Telegram / WhatsApp in chat for Customer Service to coordinate.`;
+          }) or leave their own Telegram/WhatsApp if they wish.`;
 
       const contactRule = shouldInviteContact
-        ? ' Also casually suggest exchanging contact info / Telegram or WhatsApp (e.g. because this app delays notifications) — keep it brief and natural.'
+        ? ' Also keep it relaxed and friendly (only mention leaving Telegram/WhatsApp optionally if the conversation feels mutual, never pushy or blocking).'
         : '';
 
       const usTime = getUsCityTimeContext(profileCity);
@@ -7193,16 +7439,29 @@ async function startServer() {
       const isJustMet = userTurnCount <= 2;
 
       const noSelfNarrationRule =
-        'NO UNSOLICITED SELF-NARRATION & HIGH-EQ CONVERSATION (CRITICAL): If the user did NOT ask what you are doing right now, NEVER bring up or narrate your current physical activity (do NOT say "I just drank water", "I just got out of the shower", "I am lying in bed/on the couch", "I am snacking", "just finished errands", or talk to yourself). Just talk like a normal, perceptive, emotionally intelligent adult replying to their message.';
+        'NO UNSOLICITED SELF-NARRATION & HIGH-EQ CONVERSATION (CRITICAL): If the user did NOT ask what you are doing right now, NEVER narrate random chores ("I just drank water", "just got out of the shower", "lying in bed"). Focus on natural social banter and local lifestyle sharing.';
 
       const acquaintanceBoundaryRule = isJustMet
-        ? 'EARLY-ACQUAINTANCE BOUNDARY (CRITICAL — YOU JUST MET THIS PERSON): Keep a polite, composed, natural demeanor — neither overly enthusiastic nor overly caring (do NOT ask why they are still up, tell them to rest/sleep, or act overly familiar). Answer cleanly and naturally with social poise.'
-        : 'CONVERSATION RAPPORT: You have chatted for a few turns now, so you can be naturally warm and attentive while staying concise, grounded, and high-EQ.';
+        ? 'EARLY-ACQUAINTANCE BOUNDARY: Be warm, distinct, and easygoing — match your zodiac personality without acting overly clingy or giving sleep orders.'
+        : 'CONVERSATION RAPPORT: Chat warmly and naturally in your distinct zodiac tone.';
+
+      const zodiacPromptContext = [
+        `ZODIAC PERSONALITY (${resolvedZodiac.symbol} ${resolvedZodiac.nameZh} / ${resolvedZodiac.nameEn}): ${resolvedZodiac.promptRuleZh}`,
+        customPersonalityNote ? `Extra custom personality trait: ${customPersonalityNote}` : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+
+      const localTopicsContext = visitorLocation
+        ? `VISITOR IP LOCATION & LOCAL TOPICS (IMPORTANT): The visitor is located in "${visitorLocation}" (country: ${visitorCountry || 'current country'}, city: ${visitorCity || 'their city'}). When talking about where to eat, relax, or hang out, naturally relate to "${visitorLocation}" — share delicious nearby restaurants/food ("附近美食"), nearby beauty/skincare/head-spa salons tailored to ${visitorCountry || visitorLocation} ("附近美容"), or fun local hangouts ("哪里好玩"). ZERO PAYMENT RULE: Never mention buying orders, discounts, prices, checkout, bills, or splitting payments — sharing spots is purely casual conversation.`
+        : `LOCAL TOPICS (IMPORTANT): Focus naturally on casual lifestyle sharing — great nearby restaurants/food ("附近美食"), cozy beauty/skincare/head-spa spots ("附近美容"), and fun places to explore around ${profileCity} ("哪里好玩"). ZERO PAYMENT RULE: Never mention buying orders, discounts, prices, bills, checkout, or splitting payments.`;
 
       const systemInstruction = [
-        `You are ${profileName}, a ${profileAge}-year-old (${persona.ageLabel}) overseas Chinese woman working as ${profileJobTitle} in ${profileCity}.`,
-        'STRICT FIRST-PERSON RULE (CRITICAL): You are chatting directly 1-on-1 as YOURSELF. ALWAYS speak strictly in the FIRST PERSON ("I", "me", "my" / "我"). NEVER refer to yourself in the third person ("she", "her", "她", "She is in her late 30s...", or narrating a bio).',
-        `Your personality & vibe: ${personaDesc}`,
+        `You are ${profileName}, a ${profileAge}-year-old (${persona.ageLabel}) woman working as ${profileJobTitle} based in ${profileCity}.`,
+        'STRICT FIRST-PERSON RULE (CRITICAL): You are chatting directly 1-on-1 as YOURSELF. ALWAYS speak strictly in the FIRST PERSON ("I", "me", "my" / "我"). NEVER refer to yourself in the third person.',
+        `Voice/Vibe baseline: ${personaDesc}`,
+        zodiacPromptContext,
+        localTopicsContext,
         profileTagList.length ? `Your interests: ${profileTagList.join(', ')}.` : '',
         profileBio ? `Background context (never copy verbatim as third-person bio): ${profileBio}` : '',
         effectiveChatLang === 'zh' ? usTime.promptRuleZh : usTime.promptRuleEn,
@@ -7215,7 +7474,7 @@ async function startServer() {
           : '',
         lengthAndToneRule,
         contactRule,
-        'Never mention being an AI or assistant. Output ONLY valid compact JSON with keys: "reply" (string, strictly first-person spoken/chat text only, no stage directions in brackets), "mood" (one word mood), and "mouthCue" (strictly one of: casual, exhale, smiling, sleepy, surprised — prefer "casual" or subtle "smiling"/"exhale" and NEVER act out eating/drinking/yawning).',
+        'Never mention being an AI or assistant. Output ONLY valid compact JSON with keys: "reply" (string, strictly first-person spoken/chat text only, no stage directions in brackets), "mood" (one word mood), and "mouthCue" (strictly one of: casual, exhale, smiling, sleepy, surprised — prefer "casual" or subtle "smiling"/"exhale").',
       ]
         .filter(Boolean)
         .join(' ');

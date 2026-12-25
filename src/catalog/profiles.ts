@@ -37,6 +37,10 @@ export interface CompanionProfile {
   aboutZh: string;
   greeting?: string;
   greetingZh?: string;
+  zodiacKey?: string;
+  personalityNote?: string;
+  voiceEnabled?: boolean;
+  voiceTriggerTurn?: number;
   moments: ProfileMoment[];
   comments: ProfileComment[];
 }

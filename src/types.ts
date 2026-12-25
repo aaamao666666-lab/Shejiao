@@ -1,8 +1,15 @@
 export type AppPage = 'home' | 'discover' | 'travel' | 'cinema' | 'lounge' | 'messages' | 'booking';
 export type EntertainmentTab = 'ktv' | 'farm';
 
-export type ShareOrderCategory = 'flight' | 'hotel' | 'restaurant' | 'flower' | 'gift';
-export type ShareOrderMode = 'split' | 'gift' | 'full';
+export type ShareOrderCategory =
+  | 'flight'
+  | 'hotel'
+  | 'restaurant'
+  | 'beauty'
+  | 'sight'
+  | 'flower'
+  | 'gift';
+export type ShareOrderMode = 'split' | 'gift' | 'full' | 'share';
 export type ShareOrderStatus =
   | 'pending'
   | 'verification_required'
@@ -261,6 +268,10 @@ export interface CompanionPhotoOverride {
   greeting?: string;
   greetingZh?: string;
   featured?: boolean;
+  zodiacKey?: string;
+  personalityNote?: string;
+  voiceEnabled?: boolean;
+  voiceTriggerTurn?: number;
   voiceMode?: 'default' | 'voice_pack' | 'gemini' | 'clone_api';
   voicePackId?: string;
   geminiVoice?: CompanionVoiceName | string;
@@ -288,8 +299,21 @@ export interface CustomCompanionRecord {
   aboutZh: string;
   greeting?: string;
   greetingZh?: string;
+  zodiacKey?: string;
+  personalityNote?: string;
+  voiceEnabled?: boolean;
+  voiceTriggerTurn?: number;
   createdAt: number;
   updatedAt: number;
+}
+
+export interface VisitorGeoSnapshot {
+  geoCountry?: string;
+  geoCountryCode?: string;
+  geoRegion?: string;
+  geoCity?: string;
+  geoLocation?: string;
+  timeZone?: string;
 }
 
 export type CompanionVoiceName =

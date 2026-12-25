@@ -3,7 +3,12 @@ import { translate, type Lang } from '../catalog/i18n';
 import { profileJob, type CompanionProfile } from '../catalog/profiles';
 import type { AppPage, ChatThread, SavedOrder } from '../types';
 import { EditorialPortrait } from './EditorialPortrait';
-import { getWabotChatAttrs, useCompanionOverrides, useCompanions } from '../lib/companionOverrides';
+import {
+  getWabotChatAttrs,
+  resolveCompanionZodiac,
+  useCompanionOverrides,
+  useCompanions,
+} from '../lib/companionOverrides';
 import { getSupportHandleForEntry, useSiteSupportConfig } from '../lib/siteSupport';
 
 interface MessagesHubProps {
@@ -82,33 +87,26 @@ export function MessagesHub({
           </p>
         </div>
 
-        {/* VIP Quota & 1-on-1 Exclusive Policy Notice */}
-        {!vipUnlimited && (
-          <div className="mb-6 p-4 rounded-2xl bg-[#F4EFE6] border border-[#8A7452]/35 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <p className="text-[13px] font-medium text-[#171614] leading-relaxed">
-              <Lock className="w-3.5 h-3.5 text-[#8A7452] inline mr-1.5 -mt-0.5" />
-              {lockedProfile
-                ? safeMax === 1
-                  ? lang === 'zh'
-                    ? `当前仅限 1 对 1 与 ${lockedProfile.name} 对话（${activeProfileIds.length}/${safeMax}）。如需与其他人物继续聊天，请联系客服 ${chatSupportHandle} 申请 VIP 免费认证。`
-                    : t('excl.banner', { name: lockedProfile.name })
-                  : lang === 'zh'
-                    ? `后台已为您开放最多 ${safeMax} 位聊天名额（当前已用 ${activeProfileIds.length}/${safeMax}）。如需增加上限请联系客服 ${chatSupportHandle}。`
-                    : `VIP limit: ${activeProfileIds.length} / ${safeMax} companions unlocked.`
-                : t('excl.desc')}
-            </p>
-            {lockedProfile && (
-              <button
-                type="button"
-                {...getWabotChatAttrs(lockedProfile, overrides)}
-                onClick={() => onStartChat(lockedProfile)}
-                className="h-9 px-4 rounded-lg bg-[#171614] text-white text-[12.5px] font-semibold hover:bg-[#2E2C28] whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                {t('excl.openChat')}
-              </button>
-            )}
-          </div>
-        )}
+        {/* Direct Open Chat Notice */}
+        <div className="mb-6 p-4 rounded-2xl bg-[#F4EFE6] border border-[#8A7452]/35 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <p className="text-[13px] font-medium text-[#171614] leading-relaxed">
+            {lang === 'zh'
+              ? '免注册直接聊天 · 12 星座独立性格陪你聊附近美食、美容护理与好玩打卡（如需联系客服请添加 ' +
+                chatSupportHandle +
+                '）。'
+              : `No registration required · Chat directly about nearby food, beauty & fun spots with 12 distinct Zodiac personalities.`}
+          </p>
+          {lockedProfile && (
+            <button
+              type="button"
+              {...getWabotChatAttrs(lockedProfile, overrides)}
+              onClick={() => onStartChat(lockedProfile)}
+              className="h-9 px-4 rounded-lg bg-[#171614] text-white text-[12.5px] font-semibold hover:bg-[#2E2C28] whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {t('excl.openChat')}
+            </button>
+          )}
+        </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
           {/* Left 7 cols: Active Conversations Inbox */}
@@ -118,22 +116,19 @@ export function MessagesHub({
                 {t('msg.inboxTitle')}
               </h2>
               <span className="font-mono-tabular text-[12px] text-[#8A7452] font-semibold">
-                {vipUnlimited
-                  ? lang === 'zh'
-                    ? 'VIP · 不限对象'
-                    : 'VIP · Unlimited'
-                  : `${activeProfileIds.length} / ${safeMax}`}
+                {lang === 'zh' ? '免注册直接聊' : 'Open Chat'}
               </span>
             </div>
 
             <div className="divide-y divide-[#EFECE6]">
               {inboxProfiles.map((profile) => {
                 const thread = chatThreads[profile.id];
+                const z = resolveCompanionZodiac(profile.id, overrides);
                 const lastMessage =
                   thread?.messages[thread.messages.length - 1]?.text ??
                   (lang === 'zh'
-                    ? '系统双人对话窗已就绪 · 找另一半聊天需通过客服对接认证'
-                    : 'System conversation ready · Concierge verification required for chat');
+                    ? `${z.symbol} ${z.nameZh}（${z.shortTagZh}）· 点击即可聊附近美食与美容好去处`
+                    : `${z.symbol} ${z.nameEn} (${z.shortTagEn}) · Tap to chat about local food & beauty`);
                 const userCount = thread?.userCount ?? 0;
                 const remaining = Math.max(0, GATE_LIMIT - userCount);
 
@@ -174,55 +169,26 @@ export function MessagesHub({
                       <p className="mt-1 text-[13px] text-[#4D4943] truncate">
                         {lastMessage}
                       </p>
-                      <p className="mt-1 text-[11.5px] font-medium text-[#8A7452] tabular-nums">
+                    <p className="mt-1 text-[11.5px] font-medium text-[#8A7452] tabular-nums">
                         {thread
-                          ? remaining === 0
-                            ? t('msg.unlocked')
-                            : t('msg.turnsLeft', { n: remaining })
-                          : profileJob(profile, lang)}
+                          ? lang === 'zh'
+                            ? `已聊 ${thread.messages.length} 条 · 点击继续`
+                            : `${thread.messages.length} msgs · Resume`
+                          : `${profileJob(profile, lang)}`}
                       </p>
                     </div>
 
-                    {(() => {
-                      const isUnlockedSlot = vipUnlimited || activeProfileIds.includes(profile.id);
-                      const hasFreeSlot = vipUnlimited || activeProfileIds.length < safeMax;
-                      const isBlocked = !isUnlockedSlot && !hasFreeSlot;
-                      return (
-                        <button
-                          type="button"
-                          {...getWabotChatAttrs(profile, overrides)}
-                          onClick={() => onStartChat(profile)}
-                          className={`h-9 px-3.5 rounded-lg text-[12.5px] font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-                            isUnlockedSlot && !vipUnlimited
-                              ? 'bg-[#8A7452] text-white hover:bg-[#766242]'
-                              : isBlocked
-                                ? 'bg-[#EFECE6] text-[#4D4943] hover:bg-[#E6E1D8]'
-                                : 'bg-[#171614] text-white hover:bg-[#2E2C28]'
-                          }`}
-                        >
-                          {isBlocked ? (
-                            <Lock className="w-3.5 h-3.5" />
-                          ) : (
-                            <MessageSquare className="w-3.5 h-3.5" />
-                          )}
-                          <span className="hidden sm:inline">
-                            {isUnlockedSlot && !vipUnlimited
-                              ? isAdminApproved
-                                ? lang === 'zh'
-                                  ? '已解锁继续聊'
-                                  : 'Unlocked Chat'
-                                : t('excl.cardActive')
-                              : isBlocked
-                                ? lang === 'zh'
-                                  ? 'VIP 认证解锁'
-                                  : 'VIP Unlock'
-                                : thread
-                                  ? t('msg.resume')
-                                  : t('msg.startChat')}
-                          </span>
-                        </button>
-                      );
-                    })()}
+                    <button
+                      type="button"
+                      {...getWabotChatAttrs(profile, overrides)}
+                      onClick={() => onStartChat(profile)}
+                      className="h-9 px-3.5 rounded-lg bg-[#171614] text-white hover:bg-[#2E2C28] text-[12.5px] font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5 text-[#E5D4B3]" />
+                      <span className="hidden sm:inline">
+                        {thread ? t('msg.resume') : t('msg.startChat')}
+                      </span>
+                    </button>
                   </div>
                 );
               })}

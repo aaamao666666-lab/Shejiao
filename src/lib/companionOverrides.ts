@@ -1,5 +1,13 @@
 import { useEffect, useState } from 'react';
 import { PROFILES, type CompanionProfile } from '../catalog/profiles';
+import {
+  getDefaultVoicePlanForProfile,
+  getDefaultZodiacForProfile,
+  getZodiacPreset,
+  isValidZodiacKey,
+  type CompanionVoicePlan,
+  type ZodiacPersonalityPreset,
+} from '../catalog/zodiacPersonas';
 import { setSiteSupportConfig } from './siteSupport';
 import type {
   CompanionOverridesMap,
@@ -21,28 +29,51 @@ function toMergedProfile(
   base: CompanionProfile,
   ov?: CompanionOverridesMap[string]
 ): CompanionProfile {
-  if (!ov) return base;
+  const defaultZodiac = base.zodiacKey && isValidZodiacKey(base.zodiacKey)
+    ? base.zodiacKey
+    : getDefaultZodiacForProfile(base.id);
+  const defaultVoice = getDefaultVoicePlanForProfile(base.id);
+  const rawTrigger =
+    typeof ov?.voiceTriggerTurn === 'number' && Number.isFinite(ov.voiceTriggerTurn)
+      ? ov.voiceTriggerTurn
+      : typeof base.voiceTriggerTurn === 'number' && Number.isFinite(base.voiceTriggerTurn)
+        ? base.voiceTriggerTurn
+        : defaultVoice.voiceTriggerTurn;
+
   return {
     ...base,
-    name: ov.name?.trim() ? ov.name.trim() : base.name,
-    firstName: ov.firstName?.trim()
+    name: ov?.name?.trim() ? ov.name.trim() : base.name,
+    firstName: ov?.firstName?.trim()
       ? ov.firstName.trim()
-      : ov.name?.trim()
+      : ov?.name?.trim()
         ? ov.name.trim().split(/\s+/)[0] || base.firstName
         : base.firstName,
-    age: typeof ov.age === 'number' && ov.age >= 18 && ov.age <= 99 ? ov.age : base.age,
-    city: ov.city?.trim() ? ov.city.trim() : base.city,
-    state: ov.state?.trim() ? ov.state.trim() : base.state,
-    job: ov.job?.trim() ? ov.job.trim() : base.job,
-    jobZh: ov.jobZh?.trim() ? ov.jobZh.trim() : base.jobZh,
-    about: ov.about?.trim() ? ov.about.trim() : base.about,
-    aboutZh: ov.aboutZh?.trim() ? ov.aboutZh.trim() : base.aboutZh,
-    tags: Array.isArray(ov.tags) && ov.tags.length > 0 ? ov.tags : base.tags,
-    tagsZh: Array.isArray(ov.tagsZh) && ov.tagsZh.length > 0 ? ov.tagsZh : base.tagsZh,
-    greeting: ov.greeting?.trim() ? ov.greeting.trim() : base.greeting,
-    greetingZh: ov.greetingZh?.trim() ? ov.greetingZh.trim() : base.greetingZh,
-    featured: typeof ov.featured === 'boolean' ? ov.featured : base.featured,
-    img: ov.avatarUrl?.trim() ? ov.avatarUrl.trim() : base.img,
+    age: typeof ov?.age === 'number' && ov.age >= 18 && ov.age <= 99 ? ov.age : base.age,
+    city: ov?.city?.trim() ? ov.city.trim() : base.city,
+    state: ov?.state?.trim() ? ov.state.trim() : base.state,
+    job: ov?.job?.trim() ? ov.job.trim() : base.job,
+    jobZh: ov?.jobZh?.trim() ? ov.jobZh.trim() : base.jobZh,
+    about: ov?.about?.trim() ? ov.about.trim() : base.about,
+    aboutZh: ov?.aboutZh?.trim() ? ov.aboutZh.trim() : base.aboutZh,
+    tags: Array.isArray(ov?.tags) && ov.tags.length > 0 ? ov.tags : base.tags,
+    tagsZh: Array.isArray(ov?.tagsZh) && ov.tagsZh.length > 0 ? ov.tagsZh : base.tagsZh,
+    greeting: ov?.greeting?.trim() ? ov.greeting.trim() : base.greeting,
+    greetingZh: ov?.greetingZh?.trim() ? ov.greetingZh.trim() : base.greetingZh,
+    featured: typeof ov?.featured === 'boolean' ? ov.featured : base.featured,
+    img: ov?.avatarUrl?.trim() ? ov.avatarUrl.trim() : base.img,
+    zodiacKey:
+      ov?.zodiacKey && isValidZodiacKey(ov.zodiacKey) ? ov.zodiacKey : defaultZodiac,
+    personalityNote:
+      typeof ov?.personalityNote === 'string' && ov.personalityNote.trim()
+        ? ov.personalityNote.trim()
+        : base.personalityNote,
+    voiceEnabled:
+      typeof ov?.voiceEnabled === 'boolean'
+        ? ov.voiceEnabled
+        : typeof base.voiceEnabled === 'boolean'
+          ? base.voiceEnabled
+          : defaultVoice.voiceEnabled,
+    voiceTriggerTurn: Math.max(1, Math.min(10, Math.round(rawTrigger))),
   };
 }
 
@@ -69,6 +100,10 @@ function customRecordToProfile(
     aboutZh: rec.aboutZh || rec.about || '',
     greeting: rec.greeting,
     greetingZh: rec.greetingZh,
+    zodiacKey: rec.zodiacKey,
+    personalityNote: rec.personalityNote,
+    voiceEnabled: rec.voiceEnabled,
+    voiceTriggerTurn: rec.voiceTriggerTurn,
     moments: [],
     comments: [],
   };
@@ -84,6 +119,49 @@ function recomputeMergedCompanions() {
   );
   // Put newly uploaded custom companions at the front so admin additions immediately shine on home & discover
   cachedMergedCompanions = [...customFirst, ...builtInMerged];
+}
+
+// Initialize merged list immediately so built-in profiles carry resolved default zodiac & voice plans before network fetch
+recomputeMergedCompanions();
+
+export function resolveCompanionZodiac(
+  profileId: string,
+  overrides: CompanionOverridesMap = cachedOverrides
+): ZodiacPersonalityPreset {
+  const ov = overrides?.[profileId];
+  if (ov?.zodiacKey && isValidZodiacKey(ov.zodiacKey)) {
+    return getZodiacPreset(ov.zodiacKey, profileId);
+  }
+  const custom = cachedCustomCompanions.find((c) => c.id === profileId);
+  if (custom?.zodiacKey && isValidZodiacKey(custom.zodiacKey)) {
+    return getZodiacPreset(custom.zodiacKey, profileId);
+  }
+  return getZodiacPreset(null, profileId);
+}
+
+export function resolveCompanionVoicePlan(
+  profileId: string,
+  overrides: CompanionOverridesMap = cachedOverrides
+): CompanionVoicePlan {
+  const fallback = getDefaultVoicePlanForProfile(profileId);
+  const ov = overrides?.[profileId];
+  const custom = cachedCustomCompanions.find((c) => c.id === profileId);
+  const voiceEnabled =
+    typeof ov?.voiceEnabled === 'boolean'
+      ? ov.voiceEnabled
+      : typeof custom?.voiceEnabled === 'boolean'
+        ? custom.voiceEnabled
+        : fallback.voiceEnabled;
+  const rawTurn =
+    typeof ov?.voiceTriggerTurn === 'number' && Number.isFinite(ov.voiceTriggerTurn)
+      ? ov.voiceTriggerTurn
+      : typeof custom?.voiceTriggerTurn === 'number' && Number.isFinite(custom.voiceTriggerTurn)
+        ? custom.voiceTriggerTurn
+        : fallback.voiceTriggerTurn;
+  return {
+    voiceEnabled,
+    voiceTriggerTurn: Math.max(1, Math.min(10, Math.round(rawTurn))),
+  };
 }
 
 function notifyAll() {

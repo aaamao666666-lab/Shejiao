@@ -1,39 +1,32 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Building2,
-  Calendar,
   Check,
   CheckCheck,
   CheckCircle2,
   ChevronLeft,
+  Compass,
   Copy,
   ExternalLink,
   Film,
   Flame,
   Flower2,
-  Gift,
   Heart,
   ImagePlus,
   Keyboard,
   Loader2,
-  Lock,
   MapPin,
   MessageCircle,
   Mic,
   Music,
   Pause,
-  Plane,
   Play,
   Send,
   Share2,
-  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Square,
   Store,
-  Tag,
   UserCheck,
-  Users,
   Utensils,
   Volume2,
   VolumeX,
@@ -45,25 +38,30 @@ import {
   profileTags,
   type CompanionProfile,
 } from '../catalog/profiles';
+import type { ZodiacPersonalityPreset } from '../catalog/zodiacPersonas';
 import type {
   ActivityInviteData,
   ChatMessage,
   ChatThread,
+  CompanionPhotoOverride,
   SavedOrder,
   ShareOrderCategory,
-  ShareOrderMode,
   SharedOrderCardData,
   VerificationStatus,
+  VisitorGeoSnapshot,
   VoiceMessageData,
 } from '../types';
 import { EditorialPortrait } from './EditorialPortrait';
 import { InterestsDrawer } from './InterestsDrawer';
 import { TelegramLogo } from './BrandLogos';
 import { ChatOrderShareSheet } from './ChatOrderShareSheet';
-import { SantaClausEmblemSvg } from './ChristmasOrnaments';
 import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';
 import { useMobileViewportLock } from '../hooks/useMobileViewportLock';
-import { getOrCreateClientId } from '../lib/clientTelemetry';
+import {
+  fetchVisitorGeo,
+  getCachedVisitorGeo,
+  getOrCreateClientId,
+} from '../lib/clientTelemetry';
 import {
   isValidLoggableTelegramHandle,
   normalizeTelegramHandle,
@@ -72,6 +70,8 @@ import {
 import {
   getCompanionOverridesSnapshot,
   refreshCompanionOverrides,
+  resolveCompanionVoicePlan,
+  resolveCompanionZodiac,
   useCompanionOverrides,
 } from '../lib/companionOverrides';
 import {
@@ -145,37 +145,10 @@ interface ChatModalProps {
   }>;
   onUpdateThread: (profileId: string, nextThread: ChatThread) => void;
   onBotMessageReceived?: (profile: CompanionProfile, text: string) => void;
-  onOpenTravel: () => void;
+  onOpenTravel?: () => void;
   onOpenKtv?: () => void;
   onOpenCinema?: () => void;
   onClose: () => void;
-}
-
-const GATE_LIMIT = 4;
-const MAX_COMPANION_VOICE_REPLIES = 3;
-
-const RHYTHM_PATTERNS: Array<Array<'voice' | 'text'>> = [
-  ['voice', 'text', 'text', 'voice', 'text', 'voice'],
-  ['text', 'voice', 'text', 'text', 'voice', 'text', 'voice'],
-  ['voice', 'text', 'voice', 'text', 'text', 'voice'],
-  ['text', 'text', 'voice', 'text', 'voice', 'text', 'voice'],
-];
-
-function getThreadRhythmPattern(profileId: string): Array<'voice' | 'text'> {
-  const storageKey = `uc_rhythm_v1_${profileId}`;
-  try {
-    const saved = localStorage.getItem(storageKey);
-    const parsedIdx = saved !== null ? Number(saved) : NaN;
-    if (Number.isInteger(parsedIdx) && parsedIdx >= 0 && parsedIdx < RHYTHM_PATTERNS.length) {
-      return RHYTHM_PATTERNS[parsedIdx];
-    }
-    const randomIdx = Math.floor(Math.random() * RHYTHM_PATTERNS.length);
-    localStorage.setItem(storageKey, String(randomIdx));
-    return RHYTHM_PATTERNS[randomIdx];
-  } catch {
-    const hash = profileId.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
-    return RHYTHM_PATTERNS[hash % RHYTHM_PATTERNS.length];
-  }
 }
 
 function countBotVoiceMessages(msgs: ChatMessage[]): number {
@@ -186,20 +159,19 @@ function countBotMessages(msgs: ChatMessage[]): number {
   return msgs.filter((m) => m.sender === 'bot').length;
 }
 
-function pickReplyIsVoice(
-  profileId: string,
-  botReplyIndex: number,
+function pickReplyIsVoiceForProfile(
+  profile: CompanionProfile,
+  overrides: Record<string, CompanionPhotoOverride>,
+  currentBotCount: number,
   currentBotVoices: number,
   voiceReplyEnabled: boolean
 ): boolean {
-  if (!voiceReplyEnabled || currentBotVoices >= MAX_COMPANION_VOICE_REPLIES) {
+  const plan = resolveCompanionVoicePlan(profile.id, overrides);
+  if (!voiceReplyEnabled || !plan.voiceEnabled || currentBotVoices >= 1) {
     return false;
   }
-  const pattern = getThreadRhythmPattern(profileId);
-  if (botReplyIndex < pattern.length) {
-    return pattern[botReplyIndex] === 'voice';
-  }
-  return false;
+  const nextTurnNumber = currentBotCount + 1;
+  return nextTurnNumber === plan.voiceTriggerTurn;
 }
 
 function getUsCityLocalHour(cityOrState: string): number {
@@ -243,115 +215,103 @@ interface QuickReplySuggestion {
 
 function getQuickReplySuggestions(
   profile: CompanionProfile,
-  lang: Lang
+  lang: Lang,
+  zodiac: ZodiacPersonalityPreset,
+  visitorGeo: VisitorGeoSnapshot | null
 ): QuickReplySuggestion[] {
+  const localPlace =
+    visitorGeo?.geoCity || visitorGeo?.geoCountry || profile.city || 'nearby';
+  const localCountry = visitorGeo?.geoCountry || '';
+
   return [
     {
       id: 'greet-hello',
       category: 'greeting',
       label: pickLang(lang, {
-        en: 'Nice to meet you',
-        zh: '礼貌问好 · 很高兴认识你',
-        ko: '반갑습니다 · 인사',
-        ja: 'はじめまして',
-        fr: 'Ravi de vous rencontrer',
+        en: `${zodiac.symbol} Say Hi`,
+        zh: `${zodiac.symbol} 打招呼 · ${zodiac.nameZh}`,
+        ko: `${zodiac.symbol} 반갑습니다`,
+        ja: `${zodiac.symbol} はじめまして`,
+        fr: `${zodiac.symbol} Bonjour`,
       }),
       text: pickLang(lang, {
-        en: `Hello ${profile.firstName}, it is a pleasure to meet you. I hope your day is going well.`,
-        zh: `你好 ${profile.firstName}，很高兴认识你，希望你今天心情愉快。`,
-        ko: `안녕하세요 ${profile.firstName}님, 만나서 반갑습니다. 오늘 하루도 평안하시길 바랍니다.`,
-        ja: `はじめまして、${profile.firstName}さん。お会いできて嬉しいです。素敵な一日をお過ごしですか？`,
-        fr: `Bonjour ${profile.firstName}, ravi de faire votre connaissance. J'espère que vous passez une belle journée.`,
+        en: `Hi ${profile.firstName}! I noticed you're a ${zodiac.nameEn}. What kind of local spots do you love most?`,
+        zh: `你好 ${profile.firstName}，看你是${zodiac.nameZh}性格，平时休假喜欢去哪里吃好吃的？`,
+        ko: `안녕하세요 ${profile.firstName}님! 보통 주말에 어디서 맛있는 거 드시나요?`,
+        ja: `${profile.firstName}さん、こんにちは！普段はどんなカフェやお店に行かれますか？`,
+        fr: `Bonjour ${profile.firstName} ! Quels endroits locaux aimez-vous le plus ?`,
       }),
     },
     {
-      id: 'greet-week',
-      category: 'greeting',
+      id: 'local-food',
+      category: 'booking',
       label: pickLang(lang, {
-        en: 'How is your week?',
-        zh: '关心近况 · 最近忙吗',
-        ko: '이번 주 안부',
-        ja: '今週のご様子',
-        fr: 'Votre semaine',
+        en: 'Nearby Food',
+        zh: `${localPlace} 附近美食`,
+        ko: '근처 맛집',
+        ja: '近くのグルメ',
+        fr: 'Bonnes tables',
       }),
       text: pickLang(lang, {
-        en: `How has your week been in ${profile.city}? Have you been keeping busy lately?`,
-        zh: `这周在 ${profile.city} 过得怎么样？平时工作忙不忙？`,
-        ko: `요즘 ${profile.city}에서 어떻게 지내시나요? 많이 바쁘신가요?`,
-        ja: `最近${profile.city}ではいかがお過ごしですか？お仕事はお忙しいですか？`,
-        fr: `Comment se passe votre semaine à ${profile.city} ? Êtes-vous très occupée ces jours-ci ?`,
+        en: `I'm around ${localPlace} right now — any good restaurants, noodles, or late-night bites you'd recommend?`,
+        zh: `我现在在${localCountry ? localCountry + ' ' : ''}${localPlace}这边，你平常喜欢吃哪一类附近美食呀？`,
+        ko: `지금 ${localPlace} 근처인데 맛있는 식당이나 야식 추천해 주실 곳 있나요?`,
+        ja: `今${localPlace}あたりにいるのですが、おすすめの美味しいお店はありますか？`,
+        fr: `Je suis vers ${localPlace} en ce moment — des restaurants à recommander ?`,
+      }),
+    },
+    {
+      id: 'local-beauty',
+      category: 'booking',
+      label: pickLang(lang, {
+        en: 'Nearby Beauty & Spa',
+        zh: `${localCountry || localPlace} 附近美容护理`,
+        ko: '근처 뷰티·스파',
+        ja: '近くの美容・スパ',
+        fr: 'Beauté & Spa',
+      }),
+      text: pickLang(lang, {
+        en: `Are there any relaxing facial spas, head spas, or beauty salons worth visiting around ${localPlace}?`,
+        zh: `在这边${localCountry || localPlace}附近，你平常做皮肤管理、精油头疗或美甲会选什么风格的店？`,
+        ko: `${localPlace} 근처에 피부 관리나 헤드 스파 잘하는 곳 아시나요?`,
+        ja: `${localPlace}周辺でリラックスできるエステやヘッドスパのおすすめはありますか？`,
+        fr: `Connaissez-vous de bons instituts de beauté ou spas vers ${localPlace} ?`,
+      }),
+    },
+    {
+      id: 'local-fun',
+      category: 'booking',
+      label: pickLang(lang, {
+        en: 'Fun Hangouts',
+        zh: '哪里好玩 · 散步打卡',
+        ko: '놀거리 추천',
+        ja: '楽しいスポット',
+        fr: 'Sorties sympas',
+      }),
+      text: pickLang(lang, {
+        en: `Where is fun to stroll or grab coffee at night around ${localPlace}?`,
+        zh: `平时傍晚或者周末，你觉得附近哪里比较逛起来舒服好玩呀？`,
+        ko: `주말 저녁에 가볍게 산책하거나 커피 마시기 좋은 곳 어디가 좋을까요?`,
+        ja: `週末の夕方にお散歩やコーヒーを楽しむなら、どのあたりがおすすめですか？`,
+        fr: `Où aimez-vous vous promener ou prendre un café le week-end ?`,
       }),
     },
     {
       id: 'greet-tea',
       category: 'greeting',
       label: pickLang(lang, {
-        en: 'Coffee or afternoon tea?',
-        zh: '邀请喝咖啡 / 下午茶',
-        ko: '커피 한잔 여쭙기',
-        ja: 'お茶のお誘い',
-        fr: 'Café ou thé ?',
+        en: 'Coffee / Dessert talk',
+        zh: '聊聊甜品咖啡店',
+        ko: '카페 이야기',
+        ja: 'カフェの話',
+        fr: 'Café & dessert',
       }),
       text: pickLang(lang, {
-        en: `Whenever you have a quiet moment, would you enjoy meeting for a coffee or afternoon tea?`,
-        zh: `如果方便的话，改天想请你一起喝杯咖啡或下午茶，慢慢聊聊天，你觉得可以吗？`,
-        ko: `시간 되실 때 편안하게 커피나 차 한잔 함께하실 수 있을까요?`,
-        ja: `もしご都合がよろしければ、今度ゆっくりコーヒーかお茶をご一緒しませんか？`,
-        fr: `Si vous avez un moment calme, aimeriez-vous prendre un café ou un thé ensemble ?`,
-      }),
-    },
-    {
-      id: 'book-availability',
-      category: 'booking',
-      label: pickLang(lang, {
-        en: 'Check availability',
-        zh: '询问这周档期',
-        ko: '이번 주 일정 문의',
-        ja: '今週のご都合',
-        fr: 'Vos disponibilités',
-      }),
-      text: pickLang(lang, {
-        en: `May I politely ask when you might be available to meet this week, ${profile.firstName}? I can adjust to your schedule.`,
-        zh: `请问 ${profile.firstName}，你这周哪天比较方便安排见面呢？我可以配合你的时间。`,
-        ko: `${profile.firstName}님, 이번 주 중 언제쯤 편하실지 여쭤봐도 될까요? 일정에 맞춰보겠습니다.`,
-        ja: `${profile.firstName}さん、今週ご都合の良い日はございますか？お時間に合わせられます。`,
-        fr: `Puis-je vous demander quand vous seriez disponible cette semaine, ${profile.firstName} ? Je m'adapterai à vos horaires.`,
-      }),
-    },
-    {
-      id: 'book-dinner',
-      category: 'booking',
-      label: pickLang(lang, {
-        en: 'Dinner reservation',
-        zh: '预约共进晚餐',
-        ko: '저녁 식사 예약',
-        ja: 'ディナーのご予約',
-        fr: 'Dîner ensemble',
-      }),
-      text: pickLang(lang, {
-        en: `I would love to reserve a quiet restaurant for dinner together — do you have a favorite cuisine or spot?`,
-        zh: `我想预订一家安静舒适的餐厅请你共进晚餐，你平时偏爱什么菜系或餐厅呢？`,
-        ko: `조용하고 분위기 좋은 곳에서 저녁 식사를 대접하고 싶은데, 선호하시는 음식이나 장소가 있으신가요?`,
-        ja: `落ち着いたレストランでディナーをご一緒したいのですが、お好きな料理やお店はありますか？`,
-        fr: `J'aimerais réserver un restaurant calme pour dîner ensemble — avez-vous une cuisine ou une adresse préférée ?`,
-      }),
-    },
-    {
-      id: 'book-confirm',
-      category: 'booking',
-      label: pickLang(lang, {
-        en: 'Confirm meetup plan',
-        zh: '确认预约时间与流程',
-        ko: '예약 절차 확인',
-        ja: '予約方法の確認',
-        fr: 'Confirmer le rendez-vous',
-      }),
-      text: pickLang(lang, {
-        en: `If we plan a meetup for this weekend, how would you prefer to confirm the time and venue?`,
-        zh: `请问如果想预约周末见面，我们怎么确认具体时间和地点会比较妥当呢？`,
-        ko: `주말 만남을 예약하려면 시간과 장소를 어떤 방식으로 확정하면 좋을까요?`,
-        ja: `週末にお会いする予約をする場合、日時と場所はどのように確定するのがよろしいでしょうか？`,
-        fr: `Si nous prévoyons de nous voir ce week-end, comment préférez-vous confirmer l'heure et le lieu ?`,
+        en: `What's your favorite dessert or iced coffee spot when you want to relax?`,
+        zh: `你平时想放松一下的时候，最爱喝哪家咖啡或者吃什么甜品？`,
+        ko: `쉴 때 자주 가는 디저트나 커피 맛집이 있나요?`,
+        ja: `ほっと一息つきたい時は、どんなカフェやスイーツが好きですか？`,
+        fr: `Quel est votre dessert ou café préféré pour vous détendre ?`,
       }),
     },
   ];
@@ -360,116 +320,116 @@ function getQuickReplySuggestions(
 function generateLocalReply(
   text: string,
   profile: CompanionProfile,
-  lang: Lang
+  lang: Lang,
+  zodiac: ZodiacPersonalityPreset,
+  visitorGeo: VisitorGeoSnapshot | null
 ): string {
   const replyLang = detectReplyLang(text, lang);
-  const t = (k: string, vars?: Record<string, string | number>) =>
-    translate(replyLang, k, vars);
   const lower = text.toLowerCase();
   const has = (word: string) => lower.includes(word);
-  const localHour = getUsCityLocalHour(`${profile.city} ${profile.state}`);
-  const isLateNight = localHour >= 22 || localHour < 6;
-  const isMorning = localHour >= 6 && localHour < 12;
+  const visitorArea =
+    visitorGeo?.geoCity || visitorGeo?.geoCountry || profile.city || '你那边';
+  const visitorCountry = visitorGeo?.geoCountry || '';
 
   if (
-    has('她是谁') ||
-    has('怎么说她') ||
-    has('说她') ||
-    has('who is she') ||
-    has('third person')
+    has('美食') ||
+    has('好吃') ||
+    has('吃') ||
+    has('饭') ||
+    has('餐厅') ||
+    has('夜宵') ||
+    has('咖啡') ||
+    has('甜品') ||
+    has('food') ||
+    has('restaurant') ||
+    has('eat') ||
+    has('dinner') ||
+    has('coffee')
   ) {
     return replyLang === 'zh'
-      ? `哎呀不好意思，刚才系统卡了一下发错了，我就是 ${profile.firstName} 本人呀，现在在认真陪你聊呢。`
-      : `Haha oops, sorry about that weird glitch earlier — it's really just me, ${profile.firstName}, chatting with you right here!`;
+      ? `${visitorArea}这边其实蛮多隐藏好吃的小店！像我这种${zodiac.nameZh}性格，最看重食材和氛围，${zodiac.foodTipZh}`
+      : `${visitorArea} actually has some wonderful hidden food gems! As a ${zodiac.nameEn}, I love cozy places with great flavor and zero fuss — what cuisine are you craving?`;
   }
 
   if (
-    (has('声音') && (has('小') || has('年轻') || has('嫩') || has('像') || has('年龄'))) ||
-    has('sound young') ||
-    has('voice sounds')
+    has('美容') ||
+    has('护肤') ||
+    has('皮肤') ||
+    has('头疗') ||
+    has('美甲') ||
+    has('spa') ||
+    has('facial') ||
+    has('beauty') ||
+    has('salon') ||
+    has('nail') ||
+    has('hair')
   ) {
     return replyLang === 'zh'
-      ? `哈哈好多人第一次听我语音都这么说，其实我已经 ${profile.age} 岁啦，可能说话口吻偏轻一点才显小。`
-      : `Haha people tell me that a lot — my voice just sounds a bit softer on mic, I'm actually ${profile.age} now.`;
+      ? `${visitorCountry || visitorArea}这边的护肤节奏我刚好也有留意，我自己平时去美容护理最在意安静卫生，${zodiac.beautyTipZh}`
+      : `For beauty and spa care around ${visitorArea}, I really value clean quiet studios with gentle facial or scalp treatments — do you prefer facials or a relaxing head spa?`;
   }
 
   if (
-    has('晚上好') ||
-    has('哈喽') ||
+    has('好玩') ||
+    has('玩') ||
+    has('逛') ||
+    has('市集') ||
+    has('夜景') ||
+    has('散步') ||
+    has('去哪') ||
+    has('周末') ||
+    has('fun') ||
+    has('hangout') ||
+    has('walk') ||
+    has('weekend') ||
+    has('visit')
+  ) {
+    return replyLang === 'zh'
+      ? `说到哪里好玩，我觉得不用去太挤的景点，${zodiac.funTipZh} 你在${visitorArea}平时喜欢逛热闹夜市还是安静河边？`
+      : `Honestly the best hangouts in ${visitorArea} aren't tourist traps — evening riverside walks, night markets, or a relaxed acoustic café always win.`;
+  }
+
+  if (
+    has('星座') ||
+    has('性格') ||
+    has('zodiac') ||
+    has('personality')
+  ) {
+    return replyLang === 'zh'
+      ? `哈哈我挺典型${zodiac.nameZh}的，平时聊天就是${zodiac.chatStyleZh}。那你是什么星座呀？`
+      : `Haha I'm very much a ${zodiac.nameEn} — easygoing and pretty real in chat. What's your sign?`;
+  }
+
+  if (
     has('你好') ||
+    has('哈喽') ||
     has('嗨') ||
-    has('朋友') ||
+    has('晚上好') ||
+    has('早上好') ||
     has('hello') ||
     has('hi') ||
-    has('hey') ||
-    has('evening')
+    has('hey')
   ) {
-    if (isLateNight) {
-      return replyLang === 'zh'
-        ? `你好，还没睡呀，很高兴认识你。`
-        : `Hi there, nice to meet you.`;
-    }
-    if (isMorning) {
-      return replyLang === 'zh'
-        ? `早上好，很高兴认识你，今天安排还算轻松吗？`
-        : `Good morning, nice to meet you. How is your day starting off?`;
-    }
-    const zhOpts = [
-      `你好，很高兴认识你，请问怎么称呼？`,
-      `你好呀，刚看到你的消息，今天过得怎么样？`,
-    ];
-    const pick = zhOpts[(profile.id.charCodeAt(1) || 0) % zhOpts.length];
     return replyLang === 'zh'
-      ? pick
-      : `Hi there, nice to meet you. How is your day going?`;
+      ? `你好呀，我是 ${profile.firstName}（${zodiac.nameZh}）。看你好像在${visitorArea}附近，那边最近天气和美食怎么样？`
+      : `Hey! I'm ${profile.firstName} (${zodiac.nameEn}). Looks like you're near ${visitorArea} — any good food or chill spots there lately?`;
   }
-  if (has('name') || has('who') || has('名字') || has('你是') || has('是谁')) {
-    return t('kb.name', { name: profile.firstName });
-  }
-  if (has('age') || has('old') || has('年龄') || has('几岁') || has('多大')) {
-    return t('kb.age', { age: profile.age });
-  }
-  if (has('job') || has('work') || has('职业') || has('工作') || has('做什么')) {
-    return t('kb.job', { job: profileJob(profile, replyLang) });
-  }
-  if (has('city') || has('where') || has('live') || has('城市') || has('在哪') || has('哪里')) {
-    return t('kb.city', { city: profile.city, state: profile.state });
-  }
-  if (has('hobby') || has('interest') || has('like') || has('爱好') || has('喜欢') || has('兴趣')) {
-    return t('kb.hobby', { tags: profileTags(profile, replyLang).slice(0, 3).join(' · ') });
-  }
-  if (has('about') || has('yourself') || has('介绍') || has('你自己')) {
+
+  if (has('name') || has('who') || has('名字') || has('你是')) {
     return replyLang === 'zh'
-      ? `我叫 ${profile.firstName}，平时在 ${profile.city} 做${profileJob(profile, 'zh')}，闲下来喜欢${profileTags(profile, 'zh').slice(0, 2).join('和')}，属于慢热一点的性格。`
-      : `I'm ${profile.firstName}, working as a ${profileJob(profile, 'en')} in ${profile.city}. Outside of work I'm into ${profileTags(profile, 'en').slice(0, 2).join(' and ')} — usually a bit reserved at first.`;
+      ? `叫我 ${profile.firstName} 就好，${zodiac.nameZh}，平时在 ${profile.city} 工作，最爱聊各地好吃的和好逛的地方。`
+      : `Just call me ${profile.firstName} — I'm a ${zodiac.nameEn} based in ${profile.city}, always down to swap favorite local eats and spots.`;
   }
-  if (has('trip') || has('travel') || has('旅行') || has('旅游') || has('去哪')) {
-    return t('kb.travel');
-  }
-  if (has('吃') || has('饭') || has('饿') || has('餐') || has('咖啡') || has('茶') || has('food') || has('eat') || has('dinner') || has('coffee')) {
+
+  if (has('job') || has('work') || has('工作') || has('职业')) {
     return replyLang === 'zh'
-      ? `我平时口味比较清淡，你一般偏爱哪类菜系？`
-      : `I usually prefer lighter food — what kind of cuisine do you like?`;
-  }
-  if (has('天气') || has('冷') || has('热') || has('雨') || has('雪') || has('圣诞') || has('weather') || has('snow') || has('rain') || has('christmas')) {
-    return replyLang === 'zh'
-      ? `最近气温是有点微凉，你那边天气怎么样？`
-      : `It's been a bit cool lately — how's the weather on your side?`;
-  }
-  if (has('在干嘛') || has('在做什么') || has('忙吗') || has('干嘛呢') || has('doing') || has('busy')) {
-    return replyLang === 'zh'
-      ? `刚忙完手头的事，现在比较空闲。你呢？`
-      : `Just finished up my tasks and taking a quiet break. How about you?`;
-  }
-  if (has('累') || has('烦') || has('难过') || has('开心') || has('睡') || has('困') || has('tired') || has('sleep') || has('happy')) {
-    return replyLang === 'zh'
-      ? `忙了一天确实容易累，早点放松休息一下也好。`
-      : `Long days can definitely wear you out — hope you get some quiet rest soon.`;
+      ? `我在 ${profile.city} 做${profileJob(profile, 'zh')}，下班就喜欢探店吃美食或者做做头疗放松。`
+      : `I work as a ${profileJob(profile, 'en')} in ${profile.city}, and spend off-hours checking out good food and cozy spas.`;
   }
 
   return replyLang === 'zh'
-    ? `嗯，看到了。你说的「${text.slice(0, 12)}${text.length > 12 ? '…' : ''}」挺有意思，可以再多说说看。`
-    : `Got it — what you mentioned about "${text.slice(0, 18)}${text.length > 18 ? '...' : ''}" sounds interesting, feel free to share more.`;
+    ? `有道理，顺便问一句你在${visitorArea}那边最常去的餐厅或者放松好去处是哪里呀？`
+    : `Totally fair! By the way, what is your go-to food spot or weekend hangout near ${visitorArea}?`;
 }
 
 function generateOrderShareReply(
@@ -478,33 +438,25 @@ function generateOrderShareReply(
   lang: Lang
 ): string {
   const title = lang === 'zh' ? card.titleZh : card.titleEn;
-  const isGift = card.mode === 'gift' || !card.splitBill;
-  const supportHandle = getSiteSupportConfigSnapshot().telegramHandle;
 
+  if (card.category === 'beauty') {
+    return lang === 'zh'
+      ? `「${title}」看起来超舒服！我周末也最喜欢做个温和护肤和精油头疗放松一下，环境干净真的很加分。`
+      : `"${title}" looks so relaxing! Nothing beats a quiet facial or head spa on the weekend.`;
+  }
+  if (card.category === 'sight') {
+    return lang === 'zh'
+      ? `「${title}」这片地方氛围太好了！傍晚吹着风边散步边逛小店最有感觉，你去过几次了呀？`
+      : `"${title}" sounds like such a fun hangout! Evening walks and local corners like that are my favorite.`;
+  }
   if (card.category === 'flower') {
-    const shopPrefix = card.provider ? `（${card.provider}）` : '';
     return lang === 'zh'
-      ? `天哪，收到你从花店${shopPrefix}挑的「${title}」太惊喜啦！花束品味真好，联系礼宾 ${supportHandle} 帮我们安排 8 折同城鲜花专送吧～`
-      : `Oh, thank you for choosing "${title}"${card.provider ? ` from ${card.provider}` : ''}! Such wonderful taste — let's confirm same-day 20% OFF florist delivery with ${supportHandle}.`;
-  }
-  if (card.category === 'gift') {
-    return lang === 'zh'
-      ? `哇，谢谢你赠送的「${title}」！你眼光真好，我很喜欢这份心意，确认后记得联系礼宾客服 ${supportHandle} 安排 8 折配送哦～`
-      : `Thank you so much for gifting "${title}"! That is so thoughtful — let's confirm with ${supportHandle} for our 20% OFF studio dispatch.`;
-  }
-  if (card.category === 'flight') {
-    return lang === 'zh'
-      ? `收到你发来的机票订单「${title}」（${card.dateLabel}）啦！${isGift ? '谢谢你的贴心安排' : '我们一起买单很轻松'}，联系平台客服 ${supportHandle} 锁定 8 折行程吧，落地那天我去接你。`
-      : `Saw your flight share "${title}" (${card.dateLabel})! ${isGift ? 'So thoughtful of you' : 'Splitting together feels great'} — let's finalize the 20% rate with ${supportHandle}.`;
-  }
-  if (card.category === 'hotel') {
-    return lang === 'zh'
-      ? `这家「${title}」氛围太赞了！${isGift ? '谢谢你的款待' : '费用我们一起分担很舒服'}，让礼宾 ${supportHandle} 帮我们办 8 折入住吧。`
-      : `"${title}" is such a chic stay in ${profile.city}! Let's have ${supportHandle} lock in our 20% OFF suite.`;
+      ? `这家「${title}」看着就很有生活质感！有空点杯抹茶或咖啡慢慢坐着聊天一定很惬意。`
+      : `"${title}" looks so charming! Would be lovely for coffee and pastries.`;
   }
   return lang === 'zh'
-    ? `看到你发来的美食订单「${title}」了！${isGift ? '谢谢你请客赠送，太有心啦' : '我们一起买单正好试试这家主厨菜'}，我已经开始期待这次约会了！`
-    : `Just saw your dining order "${title}"! ${isGift ? 'Thank you for treating me' : 'Splitting dinner together sounds perfect'} — I am already looking forward to it!`;
+    ? `哇，你分享的这家「${title}」光看介绍就很有食欲！哪道招牌菜最值得先点呀？`
+    : `Ooh "${title}" looks delicious! Which signature dish there is your favorite?`;
 }
 
 function createVoiceWaveform(seed: number, bars = 16): number[] {
@@ -766,15 +718,11 @@ export function ChatModal({
   christmasMode = true,
   verifiedRealName = '',
   verificationStatus = 'unverified',
-  verificationPhotoUrl,
-  onOpenMembershipGate,
-  onRequireTelegramLogin,
   onUnlockExclusiveTelegram,
   onSubmitTelegramApplication,
   onUnlockChatContact,
   onUpdateThread,
   onBotMessageReceived,
-  onOpenTravel,
   onOpenKtv,
   onOpenCinema,
   onClose,
@@ -783,15 +731,6 @@ export function ChatModal({
   const [replyActivity, setReplyActivity] = useState<'idle' | 'reading' | 'typing' | 'recording'>('idle');
   const typing = replyActivity !== 'idle';
   const [shareToast, setShareToast] = useState<string | null>(null);
-  const [santaBanner, setSantaBanner] = useState<string | null>(null);
-
-  // Contact unlock gate state (Telegram OR WhatsApp required after 4 messages; avatar & name optional)
-  const [unlockTgInput, setUnlockTgInput] = useState(telegramAccount ?? '');
-  const [unlockWaInput, setUnlockWaInput] = useState(whatsappAccount);
-  const [unlockNameInput, setUnlockNameInput] = useState(verifiedRealName);
-  const [unlockAvatarDataUrl, setUnlockAvatarDataUrl] = useState(verificationPhotoUrl || '');
-  const [unlockError, setUnlockError] = useState('');
-  const [unlockSubmitting, setUnlockSubmitting] = useState(false);
 
   // Top-bar quick contact form & status state
   const [applyBarOpen, setApplyBarOpen] = useState(false);
@@ -801,18 +740,19 @@ export function ChatModal({
   const [supportMessage, setSupportMessage] = useState('');
   const [messagedSupport, setMessagedSupport] = useState(Boolean(telegramAccount));
   const [tgErr, setTgErr] = useState('');
-  const [gateFeedback, setGateFeedback] = useState('');
   const [copiedContactKey, setCopiedContactKey] = useState<string | null>(null);
   const supportConfig = useSiteSupportConfig();
   const chatSupportTg = getSupportHandleForEntry(supportConfig, 'chat');
   const activeTgLinks = getActiveTelegramSupportLinks(supportConfig);
-  useCompanionOverrides();
+  const companionOverrides = useCompanionOverrides();
+  const [visitorGeo, setVisitorGeo] = useState<VisitorGeoSnapshot | null>(() =>
+    getCachedVisitorGeo()
+  );
 
-  // Full-screen Interests drawer & Order Share Sheet
+  // Full-screen Interests drawer & Spot Share Sheet
   const [interestsOpen, setInterestsOpen] = useState(false);
   const [shareSheetOpen, setShareSheetOpen] = useState(false);
   const [shareCategory, setShareCategory] = useState<ShareOrderCategory>('restaurant');
-  const [shareMode, setShareMode] = useState<ShareOrderMode>('gift');
 
   // Voice Messaging & Companion Voice Dialogue State
   const [composerMode, setComposerMode] = useState<'text' | 'voice'>('text');
@@ -885,6 +825,7 @@ export function ChatModal({
   };
 
   useEffect(() => {
+    void fetchVisitorGeo().then((geo) => setVisitorGeo(geo));
     if (!profile) return;
     void refreshCompanionOverrides();
     void fetchLiveChatSettings();
@@ -903,28 +844,28 @@ export function ChatModal({
     applyDynamicSupportHandle(translate(lang, k, vars), supportConfig, 'chat');
 
   useEffect(() => {
-    setUnlockNameInput((prev) => prev || verifiedRealName || '');
-    setUnlockWaInput((prev) => prev || whatsappAccount || '');
-    setUnlockTgInput((prev) => prev || telegramAccount || '');
     setWhatsappInput((prev) => prev || whatsappAccount || '');
-    if (verificationPhotoUrl) {
-      setUnlockAvatarDataUrl((prev) => prev || verificationPhotoUrl);
-    }
-  }, [verifiedRealName, whatsappAccount, telegramAccount, verificationPhotoUrl, profile?.id]);
+  }, [whatsappAccount, telegramAccount, profile?.id]);
 
   // Seed initial system-framed dual-conversation guide if no thread exists yet
   useEffect(() => {
     replySessionRef.current += 1;
     pendingWaitOriginRef.current = {};
-    setUnlockError('');
-    setUnlockSubmitting(false);
     if (!profile) return;
     if (!thread) {
-      const topTags = profileTags(profile, lang).slice(0, 2).join(' · ');
+      const z = resolveCompanionZodiac(profile.id, companionOverrides);
+      const vp = resolveCompanionVoicePlan(profile.id, companionOverrides);
+      const geo = getCachedVisitorGeo();
+      const areaNote = geo?.geoLocation
+        ? `（已识别你当前位于 ${geo.geoLocation}，将优先推荐附近美食、美容与好玩去处）`
+        : '';
+      const voiceNoteZh = vp.voiceEnabled
+        ? `第 ${vp.voiceTriggerTurn} 句回复将发送 1 句语音，其余文字交流`
+        : '纯文字陪伴性格';
       const systemGuide =
         lang === 'zh'
-          ? `系统双人对话设定：已为您与 ${profile.firstName} 开启专属 1 对 1 对话窗口（共同兴趣：${topTags}）。系统推荐双方围绕美食餐饮、艺术旅行或影音休闲开启礼貌交流；找另一半深度对接与会员权限均由官方客服协助安排。`
-          : `System Conversation Setup: A private 1-on-1 space is ready for you and ${profile.firstName} (shared tags: ${topTags}). Start naturally around dining, art, or travel; verified chat & partner matchmaking are coordinated via Concierge Support.`;
+          ? `免注册直接聊天 · 已为你连接 ${profile.firstName}（${z.symbol} ${z.nameZh} · ${z.shortTagZh} · ${voiceNoteZh}）${areaNote}。大家可以轻松聊当地好吃餐厅、美容头疗和周末好去处，纯分享聊天无需买单。`
+          : `No registration required · Connected with ${profile.firstName} (${z.symbol} ${z.nameEn} · ${z.shortTagEn}). Chat naturally about nearby food, beauty spas, and fun spots with zero payments.`;
       onUpdateThread(profile.id, {
         messages: [
           {
@@ -943,13 +884,9 @@ export function ChatModal({
     setApplyBarOpen(false);
     setContactInput(telegramAccount ?? '');
     setWhatsappInput(whatsappAccount || '');
-    setUnlockTgInput(telegramAccount ?? '');
-    setUnlockWaInput(whatsappAccount || '');
-    setUnlockNameInput(verifiedRealName || '');
     setSupportMessage('');
     setMessagedSupport(Boolean(telegramAccount));
     setTgErr('');
-    setGateFeedback('');
     setInterestsOpen(false);
     setShareSheetOpen(false);
     stopVoicePlayback();
@@ -992,9 +929,16 @@ export function ChatModal({
   const messages: ChatMessage[] = thread?.messages ?? [];
   const userCount = thread?.userCount ?? 0;
   latestThreadStateRef.current = { messages, userCount };
+  const companionZodiac: ZodiacPersonalityPreset = resolveCompanionZodiac(
+    profile?.id || 'p1',
+    companionOverrides
+  );
+  const companionVoicePlan = resolveCompanionVoicePlan(profile?.id || 'p1', companionOverrides);
+  const maxBotVoiceReplies = companionVoicePlan.voiceEnabled ? 1 : 0;
   const botVoiceCount = countBotVoiceMessages(messages);
-  const voiceQuotaRemaining = Math.max(0, MAX_COMPANION_VOICE_REPLIES - botVoiceCount);
-  const canUseCompanionVoice = voiceReplyEnabled && voiceQuotaRemaining > 0;
+  const voiceQuotaRemaining = Math.max(0, maxBotVoiceReplies - botVoiceCount);
+  const canUseCompanionVoice =
+    voiceReplyEnabled && companionVoicePlan.voiceEnabled && voiceQuotaRemaining > 0;
 
   // Automatically catch up if a recent user message went unanswered (e.g. backgrounded iPhone Safari tab, modal close, or server restart)
   useEffect(() => {
@@ -1042,41 +986,17 @@ export function ChatModal({
   const hasCompletedIdentityCheck = Boolean(
     isCertifiedMember || verificationStatus === 'approved'
   );
-  const canContinueChat = Boolean(hasSubmittedContact || hasCompletedIdentityCheck);
-  const entryNeedsIdentity = false;
-  const gateReached = !canContinueChat && userCount >= GATE_LIMIT;
-  const remaining = Math.max(0, GATE_LIMIT - userCount);
 
-  const prevCanContinueChatRef = useRef<boolean>(canContinueChat);
   useEffect(() => {
-    const wasUnlocked = prevCanContinueChatRef.current;
-    prevCanContinueChatRef.current = canContinueChat;
-    if (canContinueChat) {
-      setApplyBarOpen(false);
-      setTgErr('');
-      setUnlockError('');
-      setGateFeedback('');
-      if (!wasUnlocked && profile) {
-        setShareToast(
-          hasCompletedIdentityCheck
-            ? lang === 'zh'
-              ? `认证会员已激活 · 与 ${profile.firstName} 的 1 对 1 聊天已解锁`
-              : `Certified Member active · 1-on-1 chat with ${profile.firstName} unlocked!`
-            : lang === 'zh'
-              ? `联系方式已保存 · 与 ${profile.firstName} 的 1 对 1 对话已解锁，可继续自由聊天`
-              : `Contact saved · Your 1-on-1 chat with ${profile.firstName} is now unlocked!`
-        );
-        const timer = window.setTimeout(() => setShareToast(null), 5000);
-        return () => window.clearTimeout(timer);
-      }
-    }
-  }, [canContinueChat, hasCompletedIdentityCheck, profile?.id, lang]);
+    setApplyBarOpen(false);
+    setTgErr('');
+  }, [profile?.id]);
 
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [messages.length, replyActivity, userCount, gateReached]);
+  }, [messages.length, replyActivity, userCount]);
 
   function stopVoicePlayback() {
     playbackSessionRef.current += 1;
@@ -1132,90 +1052,6 @@ export function ChatModal({
   }
 
   if (!profile) return null;
-
-  const handleUnlockAvatarUpload = async (file: File | null) => {
-    if (!file) return;
-    try {
-      const dataUrl = await compressSelfieDataUrl(file, 900);
-      setUnlockAvatarDataUrl(dataUrl);
-      setUnlockError('');
-    } catch {
-      setUnlockError(lang === 'zh' ? '读取头像照片失败，请重新选择' : 'Failed to read avatar photo');
-    }
-  };
-
-  const handleSubmitUnlockContacts = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const rawTg = unlockTgInput.trim();
-    const rawWa = normalizeWhatsappContact(unlockWaInput);
-    const normalizedTg = rawTg ? normalizeTelegramHandle(rawTg) : '';
-
-    if (!rawTg && !rawWa) {
-      setUnlockError(
-        lang === 'zh'
-          ? '请至少填写一个联系方式：Telegram 飞机号 或 WhatsApp 账号。'
-          : 'Please enter at least one contact: Telegram handle or WhatsApp.'
-      );
-      return;
-    }
-    if (rawTg && !isValidLoggableTelegramHandle(normalizedTg)) {
-      setUnlockError(
-        lang === 'zh'
-          ? 'Telegram 飞机号格式不正确（请输入 5-32 位字母开头的 @用户名 或带区号 +手机号，也可只填 WhatsApp）。'
-          : 'Invalid Telegram handle (5-32 char @username or +phone), or leave Telegram blank and use WhatsApp.'
-      );
-      return;
-    }
-    if (!rawTg && rawWa.length < 5) {
-      setUnlockError(
-        lang === 'zh'
-          ? '请输入有效的 WhatsApp 联系方式（至少 5 位数字或账号）。'
-          : 'Please enter a valid WhatsApp contact (at least 5 characters).'
-      );
-      return;
-    }
-    if (unlockSubmitting) return;
-    setUnlockError('');
-    setUnlockSubmitting(true);
-    try {
-      if (onUnlockChatContact) {
-        const res = await onUnlockChatContact({
-          profile,
-          telegramHandle: normalizedTg || undefined,
-          whatsapp: rawWa || undefined,
-          realName: unlockNameInput.trim() || undefined,
-          photoDataUrl: unlockAvatarDataUrl || undefined,
-        });
-        if (res.ok) {
-          onUnlockExclusiveTelegram(profile.id);
-          setGateFeedback(
-            lang === 'zh'
-              ? `联系方式已保存至后台，对话已立即解锁！如需获取 ${profile.firstName} 的联系方式并升级认证会员，请联系客服 ${chatSupportTg}。`
-              : `Contact saved & chat unlocked! Contact ${chatSupportTg} to request ${profile.firstName}'s details & become a Certified Member.`
-          );
-        } else {
-          setUnlockError(
-            res.error ||
-              (lang === 'zh'
-                ? '提交失败，请检查输入的飞机号或 WhatsApp 后重试。'
-                : 'Failed to save contact. Please check and retry.')
-          );
-        }
-      } else if (normalizedTg && onSubmitTelegramApplication) {
-        const res = await onSubmitTelegramApplication(normalizedTg, profile, {
-          whatsapp: rawWa || undefined,
-          source: 'chat',
-        });
-        if (res.ok) {
-          onUnlockExclusiveTelegram(profile.id);
-        } else {
-          setUnlockError(res.error || 'Failed');
-        }
-      }
-    } finally {
-      setUnlockSubmitting(false);
-    }
-  };
 
   const isVoicePausedForProfile = (pid: string): boolean => {
     const until = voiceQuotaPausedMapRef.current[pid] || 0;
@@ -1475,6 +1311,10 @@ export function ChatModal({
           profileCity: profile.city,
           profileAbout: profileAbout(profile, lang),
           profileTags: profileTags(profile, lang),
+          zodiacKey: companionZodiac.key,
+          visitorCountry: visitorGeo?.geoCountry,
+          visitorCity: visitorGeo?.geoCity,
+          visitorLocation: visitorGeo?.geoLocation,
           message: opts.userMessage,
           audioBase64: opts.audioBase64,
           audioMimeType: opts.audioMimeType,
@@ -1643,12 +1483,21 @@ export function ChatModal({
       rateDelayStartAt = Math.max(rateDelayStartAt ?? nowTs, nextWindowAt);
     }
 
-    const voiceAvailable = voiceReplyEnabled && !isVoicePausedForProfile(profile.id);
+    const voiceAvailable =
+      voiceReplyEnabled &&
+      companionVoicePlan.voiceEnabled &&
+      !isVoicePausedForProfile(profile.id);
     const shouldSpeakVoice = opts?.forceVoice
-      ? voiceAvailable && currentBotVoices < MAX_COMPANION_VOICE_REPLIES
-      : pickReplyIsVoice(profile.id, currentBotCount, currentBotVoices, voiceAvailable);
-    const isFinalVoice = shouldSpeakVoice && currentBotVoices === MAX_COMPANION_VOICE_REPLIES - 1;
-    const shouldInviteContact = !telegramAccount && (currentBotCount === 3 || isFinalVoice);
+      ? voiceAvailable && currentBotVoices < maxBotVoiceReplies
+      : pickReplyIsVoiceForProfile(
+          profile,
+          companionOverrides,
+          currentBotCount,
+          currentBotVoices,
+          voiceAvailable
+        );
+    const isFinalVoice = shouldSpeakVoice && maxBotVoiceReplies > 0 && currentBotVoices === maxBotVoiceReplies - 1;
+    const shouldInviteContact = !telegramAccount && currentBotCount === 5;
 
     const latestUserPrompt =
       opts?.userPrompt ||
@@ -1656,7 +1505,7 @@ export function ChatModal({
         .reverse()
         .find((m) => m.sender === 'user')
         ?.text ||
-      (lang === 'zh' ? '嗨，聊聊你在忙什么呀？' : 'Hey, what are you up to right now?');
+      (lang === 'zh' ? '嗨，聊聊附近有什么好吃好玩吧！' : 'Hey, any great local food or spots nearby?');
 
     let replyText = '';
     let userTranscript: string | undefined;
@@ -1690,10 +1539,22 @@ export function ChatModal({
         const hasTextPrompt = Boolean((userTranscript || opts?.userPrompt || '').trim());
         replyText =
           !hasAudioFromUser && hasTextPrompt
-            ? generateLocalReply(userTranscript || latestUserPrompt, profile, detectedLang)
+            ? generateLocalReply(
+                userTranscript || latestUserPrompt,
+                profile,
+                detectedLang,
+                companionZodiac,
+                visitorGeo
+              )
             : shouldSpeakVoice
               ? generateCompanionVoiceReply(profile, detectedLang, currentBotVoices, hasAudioFromUser)
-              : generateLocalReply(userTranscript || latestUserPrompt, profile, detectedLang);
+              : generateLocalReply(
+                  userTranscript || latestUserPrompt,
+                  profile,
+                  detectedLang,
+                  companionZodiac,
+                  visitorGeo
+                );
       }
 
       if (shouldSpeakVoice && replyText) {
@@ -1842,7 +1703,7 @@ export function ChatModal({
     audioBase64?: string,
     audioMimeType?: string
   ) => {
-    if (entryNeedsIdentity || gateReached || typing) return;
+    if (typing) return;
     const clampedSec = Math.max(1, Math.min(60, Math.round(durationSec)));
     const userMsgId = `u-voice-${Date.now()}`;
     const userVoice: VoiceMessageData = {
@@ -1884,12 +1745,18 @@ export function ChatModal({
   };
 
   const handleTriggerCompanionVoice = () => {
-    if (entryNeedsIdentity || typing || botVoiceCount >= MAX_COMPANION_VOICE_REPLIES) return;
+    if (
+      typing ||
+      !companionVoicePlan.voiceEnabled ||
+      botVoiceCount >= maxBotVoiceReplies
+    ) {
+      return;
+    }
     void deliverCompanionVoiceReply(messages, userCount, true, { forceVoice: true });
   };
 
   const startVoiceRecording = async () => {
-    if (entryNeedsIdentity || gateReached || typing || isRecording) return;
+    if (typing || isRecording) return;
     stopVoicePlayback();
     setIsRecording(true);
     setRecordingSec(1);
@@ -1989,27 +1856,9 @@ export function ChatModal({
     void sendVoiceBar(elapsedSec);
   };
 
-  const persistOrderToBackend = async (card: SharedOrderCardData) => {
-    try {
-      await fetch('/api/chat-orders', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...card,
-          userId: getOrCreateClientId(),
-          profileId: profile.id,
-          profileName: profile.name,
-          userTelegram: telegramAccount ?? undefined,
-        }),
-      });
-    } catch {
-      // keep local chat seamless even if offline
-    }
-  };
-
   const sendText = async (rawText: string) => {
     const cleaned = rawText.trim();
-    if (!cleaned || entryNeedsIdentity || gateReached || typing) return;
+    if (!cleaned || typing) return;
 
     const sessionId = ++replySessionRef.current;
     const userMsg: ChatMessage = {
@@ -2022,14 +1871,16 @@ export function ChatModal({
     const nextCount = userCount + 1;
     const currentBotVoices = countBotVoiceMessages(nextMessages);
     const currentBotCount = countBotMessages(nextMessages);
-    const shouldReplyWithVoice = pickReplyIsVoice(
-      profile.id,
+    const shouldReplyWithVoice = pickReplyIsVoiceForProfile(
+      profile,
+      companionOverrides,
       currentBotCount,
       currentBotVoices,
       voiceReplyEnabled && !isVoicePausedForProfile(profile.id)
     );
-    const isFinalVoice = shouldReplyWithVoice && currentBotVoices === MAX_COMPANION_VOICE_REPLIES - 1;
-    const shouldInviteContact = !telegramAccount && (currentBotCount === 3 || isFinalVoice);
+    const isFinalVoice =
+      shouldReplyWithVoice && maxBotVoiceReplies > 0 && currentBotVoices === maxBotVoiceReplies - 1;
+    const shouldInviteContact = !telegramAccount && currentBotCount === 5;
 
     catchUpAttemptedRef.current[profile.id] = userMsg.id;
     pendingWaitOriginRef.current[profile.id] = Date.now();
@@ -2082,14 +1933,13 @@ export function ChatModal({
       replyMouthCue = smart.mouthCue;
 
       if (!replyText) {
-        replyText = generateLocalReply(cleaned, profile, lang);
-        if (shouldInviteContact) {
-          const inviteLang = detectReplyLang(cleaned, lang);
-          replyText =
-            inviteLang === 'zh'
-              ? `${replyText} 要是聊得来，认证完也可以申请加个联系方式。`
-              : `${replyText} If we click, feel free to exchange contact info once verified.`;
-        }
+        replyText = generateLocalReply(
+          cleaned,
+          profile,
+          lang,
+          companionZodiac,
+          visitorGeo
+        );
       }
 
       if (shouldReplyWithVoice && replyText) {
@@ -2208,7 +2058,7 @@ export function ChatModal({
 
   // Send in-chat interactive invite card for KTV Singing, Cinema Movie, or Profile/Room Share
   const sendActivityInvite = async (kind: 'ktv' | 'cinema' | 'share') => {
-    if (entryNeedsIdentity || typing) return;
+    if (typing) return;
 
     const shareUrl =
       typeof window !== 'undefined'
@@ -2280,8 +2130,9 @@ export function ChatModal({
     const currentBotVoices = countBotVoiceMessages(nextMessages);
     const shouldReplyWithVoice =
       voiceReplyEnabled &&
+      companionVoicePlan.voiceEnabled &&
       !isVoicePausedForProfile(profile.id) &&
-      currentBotVoices < MAX_COMPANION_VOICE_REPLIES;
+      currentBotVoices < maxBotVoiceReplies;
 
     const replyText =
       kind === 'ktv'
@@ -2345,96 +2196,60 @@ export function ChatModal({
   };
 
   const sendOrderShare = async (card: SharedOrderCardData) => {
-    if (entryNeedsIdentity || typing) return;
+    if (typing) return;
 
     const cardWithStatus: SharedOrderCardData = {
       ...card,
-      status: isCertifiedMember ? card.status : 'verification_required',
+      mode: 'share',
+      status: 'pending',
+      originalPrice: 0,
+      discountedPrice: 0,
+      perPersonPrice: 0,
+      splitBill: false,
     };
 
-    void persistOrderToBackend(cardWithStatus);
-
     const categoryPrefix =
-      cardWithStatus.category === 'flower'
+      cardWithStatus.category === 'beauty'
         ? lang === 'zh'
-          ? '[鲜花赠送]'
-          : '[Flower Gift]'
-        : cardWithStatus.category === 'gift'
+          ? '[附近美容分享]'
+          : '[Beauty Spot]'
+        : cardWithStatus.category === 'sight'
           ? lang === 'zh'
-            ? '[赠送礼物]'
-            : '[Gift Order]'
-          : cardWithStatus.category === 'flight'
+            ? '[好玩打卡分享]'
+            : '[Fun Spot]'
+          : cardWithStatus.category === 'flower'
             ? lang === 'zh'
-              ? '[机票订单]'
-              : '[Flight Order]'
-            : cardWithStatus.category === 'hotel'
-              ? lang === 'zh'
-                ? '[酒店订单]'
-                : '[Hotel Order]'
-              : cardWithStatus.mode === 'gift'
-                ? lang === 'zh'
-                  ? '[美食赠送]'
-                  : '[Dining Gift]'
-                : lang === 'zh'
-                  ? '[美食订单]'
-                  : '[Dining Order]';
+              ? '[甜品花坊分享]'
+              : '[Tea & Florist]'
+            : lang === 'zh'
+              ? '[附近美食分享]'
+              : '[Food Spot]';
     const cardTitle = lang === 'zh' ? cardWithStatus.titleZh : cardWithStatus.titleEn;
 
     const userMsg: ChatMessage = {
-      id: `order-${Date.now()}`,
+      id: `spot-${Date.now()}`,
       sender: 'user',
-      text: `${categoryPrefix} ${cardTitle} · $${cardWithStatus.discountedPrice}`,
+      text: `${categoryPrefix} ${cardTitle}`,
       ts: Date.now(),
       orderShare: cardWithStatus,
     };
 
     const nextMessages = [...messages, userMsg];
-    const nextCount = Math.min(GATE_LIMIT, userCount + 1);
+    const nextCount = userCount + 1;
 
     onUpdateThread(profile.id, {
       messages: nextMessages,
       userCount: nextCount,
       updatedAt: Date.now(),
     });
-    if (christmasMode && cardWithStatus.category === 'gift') {
-      setSantaBanner(
-        lang === 'zh'
-          ? `圣诞老人已乘雪橇将「${cardTitle}」送达给 ${profile.firstName}！`
-          : `Santa's sleigh just delivered "${cardTitle}" to ${profile.firstName}!`
-      );
-      window.setTimeout(() => setSantaBanner(null), 3600);
-    }
     const sessionId = ++replySessionRef.current;
-
-    if (!isCertifiedMember) {
-      setReplyActivity('reading');
-      await new Promise((resolve) => window.setTimeout(resolve, 1100));
-      if (replySessionRef.current !== sessionId) return;
-      setReplyActivity('idle');
-
-      const verifyNotice: ChatMessage = {
-        id: `sys-verify-order-${Date.now()}`,
-        sender: 'system',
-        text:
-          lang === 'zh'
-            ? `订单需验证提醒：您发出的订单「${cardTitle}」（单号 ${cardWithStatus.orderNo}）显示【需要验证】。当前账号暂未认证会员，请联系官方客服 ${chatSupportTg} 完成订单核验与会员权限开通。`
-            : `Order Verification Required: Order "${cardTitle}" (${cardWithStatus.orderNo}) requires member verification. Please contact Support (${chatSupportTg}) to verify and activate.`,
-        ts: Date.now(),
-      };
-      onUpdateThread(profile.id, {
-        messages: [...nextMessages, verifyNotice],
-        userCount: nextCount,
-        updatedAt: Date.now(),
-      });
-      return;
-    }
 
     const replyText = generateOrderShareReply(cardWithStatus, profile, lang);
     const ok = await waitHumanReplyPace('typing', replyText.length, sessionId);
     if (!ok) return;
 
     const botMsg: ChatMessage = {
-      id: `b-order-${Date.now()}`,
+      id: `b-spot-${Date.now()}`,
       sender: 'bot',
       text: replyText,
       ts: Date.now(),
@@ -2447,130 +2262,14 @@ export function ChatModal({
     onBotMessageReceived?.(profile, replyText);
   };
 
-  // User accepts a companion-initiated "一起买单" order card (either AA Split or Full Gift)
-  const handleRespondCompanionOrder = async (
-    msgId: string,
-    card: SharedOrderCardData,
-    action: 'accepted_split' | 'accepted_full'
-  ) => {
-    const updatedMessages = messages.map((m) =>
-      m.id === msgId && m.orderShare
-        ? {
-            ...m,
-            orderShare: {
-              ...m.orderShare,
-              status: action,
-              splitBill: action === 'accepted_split',
-              mode: action === 'accepted_full' ? ('gift' as const) : ('split' as const),
-            },
-          }
-        : m
-    );
-
-    const confirmText =
-      action === 'accepted_split'
-        ? lang === 'zh'
-          ? `好呀！我已同意一起买单「${card.titleZh}」（8折 AA，每人约 $${Math.round(card.discountedPrice / 2)}），已同步平台后台。`
-          : `Sounds great! I accepted splitting "${card.titleEn}" (20% OFF, ~$${Math.round(card.discountedPrice / 2)} each).`
-        : lang === 'zh'
-          ? `这家我来全额买单赠送给你吧！「${card.titleZh}」（平台 8 折 $${card.discountedPrice}），已同步平台客服确认。`
-          : `My treat — I'll cover "${card.titleEn}" in full ($${card.discountedPrice} at 20% OFF)!`;
-
-    const userConfirmMsg: ChatMessage = {
-      id: `acc-${Date.now()}`,
-      sender: 'user',
-      text: confirmText,
-      ts: Date.now(),
-    };
-
-    const withConfirm = [...updatedMessages, userConfirmMsg];
-    onUpdateThread(profile.id, {
-      messages: withConfirm,
-      userCount,
-      updatedAt: Date.now(),
-    });
-
-    try {
-      await fetch(`/api/chat-orders/${encodeURIComponent(card.orderId)}/respond`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action }),
-      });
-    } catch {
-      // ignore offline
-    }
-
-    const sessionId = ++replySessionRef.current;
-    const happyReply =
-      action === 'accepted_split'
-        ? lang === 'zh'
-          ? `太棒了！那我们联系接待客服 ${chatSupportTg} 锁定席位和 8 折账单，到时候见呀～`
-          : `Awesome! Let's confirm our 20% OFF reservation with ${chatSupportTg} — can't wait!`
-        : lang === 'zh'
-          ? `谢谢你的大方和贴心！我已经联系礼宾 ${chatSupportTg} 登记我们的美食约会啦～`
-          : `You are so generous, thank you! Let's finalize the table with ${chatSupportTg}.`;
-
-    const ok = await waitHumanReplyPace('typing', happyReply.length, sessionId);
-    if (!ok) return;
-
-    onUpdateThread(profile.id, {
-      messages: [
-        ...withConfirm,
-        {
-          id: `b-acc-${Date.now()}`,
-          sender: 'bot',
-          text: happyReply,
-          ts: Date.now(),
-        },
-      ],
-      userCount,
-      updatedAt: Date.now(),
-    });
-    onBotMessageReceived?.(profile, happyReply);
-  };
-
-  const openSharePicker = (cat: ShareOrderCategory, mode: ShareOrderMode) => {
+  const openSharePicker = (cat: ShareOrderCategory) => {
     setShareCategory(cat);
-    setShareMode(mode);
     setShareSheetOpen(true);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     void sendText(input);
-  };
-
-  const statusText = (status: SharedOrderCardData['status']) => {
-    if (lang === 'zh') {
-      switch (status) {
-        case 'verification_required':
-          return '需要会员验证 · 请联系客服核验';
-        case 'accepted_split':
-          return '已确认 AA 预估花费';
-        case 'accepted_full':
-          return '已按全额预算估算';
-        case 'confirmed':
-          return '后台已记录预算参考';
-        case 'paid':
-          return '花费预算已核对（无线上交易）';
-        default:
-          return isCertifiedMember ? '花费计算参考 · 8折估算' : '需要会员验证 · 暂未认证';
-      }
-    }
-    switch (status) {
-      case 'verification_required':
-        return 'Verification Required · Contact Support';
-      case 'accepted_split':
-        return 'AA Estimate Agreed (50/50)';
-      case 'accepted_full':
-        return 'Full Cost Estimate';
-      case 'confirmed':
-        return 'Logged by Concierge';
-      case 'paid':
-        return 'Estimate Verified (No Payment)';
-      default:
-        return isCertifiedMember ? 'Cost Estimate · 20% OFF' : 'Verification Required';
-    }
   };
 
   const formatMsgTime = (ts?: number) => {
@@ -2649,7 +2348,8 @@ export function ChatModal({
                         ·
                       </span>
                       <span>
-                        {profileJob(profile, lang)} · {profile.city}
+                        {companionZodiac.symbol}{' '}
+                        {lang === 'zh' ? companionZodiac.nameZh : companionZodiac.nameEn} · {profileJob(profile, lang)} · {profile.city}
                       </span>
                     </>
                   )}
@@ -2731,22 +2431,12 @@ export function ChatModal({
                   ·
                 </span>
 
-                {hasCompletedIdentityCheck ? (
-                  <span className="hidden sm:inline-flex items-center gap-1 text-[11.5px] font-medium text-[#059669] whitespace-nowrap shrink-0">
-                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                    <span>{lang === 'zh' ? '认证会员 · 1对1聊天已解锁' : 'Certified · Unlocked'}</span>
-                  </span>
-                ) : hasSubmittedContact ? (
-                  <span className="hidden sm:inline-flex items-center gap-1 text-[11.5px] font-medium text-[#059669] whitespace-nowrap shrink-0">
-                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                    <span>{lang === 'zh' ? '已留联系方式 · 可继续聊天' : 'Contact Saved · Chat Unlocked'}</span>
-                  </span>
-                ) : (
-                  <span className="hidden sm:inline-flex items-center gap-1 text-[11.5px] text-[#667781] whitespace-nowrap shrink-0">
-                    <Lock className="w-3 h-3 shrink-0" />
-                    <span>{t('chat.exclusiveTag')}</span>
-                  </span>
-                )}
+                <span className="hidden sm:inline text-[11.5px] font-medium text-[#3B4A54] truncate">
+                  {companionZodiac.symbol}{' '}
+                  {lang === 'zh'
+                    ? `${companionZodiac.shortTagZh}${visitorGeo?.geoLocation ? ` · ${visitorGeo.geoLocation}` : ''}`
+                    : `${companionZodiac.shortTagEn}${visitorGeo?.geoLocation ? ` · ${visitorGeo.geoLocation}` : ''}`}
+                </span>
 
                 {verifiedRealName && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#E7F8F0] border border-[#B7E6D0] text-[11px] font-semibold text-[#065F46] whitespace-nowrap max-w-[140px] truncate">
@@ -2775,13 +2465,6 @@ export function ChatModal({
             <div className="bg-[#E7F8F0] border-b border-[#B7E6D0] px-4 py-1.5 text-center text-[12px] font-medium text-[#075E54] flex items-center justify-center gap-1.5 animate-modal-in shrink-0">
               <Check className="w-3.5 h-3.5 text-[#008069]" />
               <span>{shareToast}</span>
-            </div>
-          )}
-
-          {santaBanner && (
-            <div className="bg-gradient-to-r from-[#7F1D22] via-[#5E161C] to-[#0F3D2E] border-b border-[#D4B475]/50 px-4 py-2 text-white flex items-center justify-center gap-2.5 animate-modal-in shrink-0 shadow-sm">
-              <SantaClausEmblemSvg className="w-7 h-7 shrink-0" />
-              <span className="text-[12px] font-semibold text-[#FEF3C7]">{santaBanner}</span>
             </div>
           )}
 
@@ -2833,11 +2516,12 @@ export function ChatModal({
                       });
                       if (res.ok) {
                         onUnlockExclusiveTelegram(profile.id);
-                        setGateFeedback(
+                        setShareToast(
                           lang === 'zh'
-                            ? `已提交并同步后台！${res.telegramHandle ? `飞机号 ${res.telegramHandle}` : ''}${res.telegramHandle && res.whatsapp ? ' · ' : ''}${res.whatsapp ? `WhatsApp ${res.whatsapp}` : ''} · 找客服 ${chatSupportTg} 要联系方式即可升级认证会员。`
-                            : `Saved & synced! Message ${chatSupportTg} to request contact details & become a Certified Member.`
+                            ? `已提交并同步后台！${res.telegramHandle ? `飞机号 ${res.telegramHandle}` : ''}${res.telegramHandle && res.whatsapp ? ' · ' : ''}${res.whatsapp ? `WhatsApp ${res.whatsapp}` : ''}`
+                            : `Contact saved & synced! Reach concierge ${chatSupportTg} anytime.`
                         );
+                        window.setTimeout(() => setShareToast(null), 4500);
                         setApplyBarOpen(false);
                       } else {
                         setTgErr(res.error || (lang === 'zh' ? '提交失败，请重试。' : 'Submission failed.'));
@@ -2981,56 +2665,31 @@ export function ChatModal({
                 const cardTitle = lang === 'zh' ? card.titleZh : card.titleEn;
                 const cardSub = lang === 'zh' ? card.subtitleZh : card.subtitleEn;
                 const isCompanionInvite = card.initiatedBy === 'companion' || m.sender === 'bot';
-                const isGift = card.mode === 'gift';
-                const isFlowerCard = card.category === 'flower';
                 const CategoryIcon =
-                  isFlowerCard
-                    ? Flower2
-                    : card.category === 'gift'
-                      ? Gift
-                      : card.category === 'flight'
-                        ? Plane
-                        : card.category === 'hotel'
-                          ? Building2
-                          : Utensils;
+                  card.category === 'beauty'
+                    ? Sparkles
+                    : card.category === 'sight'
+                      ? Compass
+                      : card.category === 'flower'
+                        ? Flower2
+                        : Utensils;
 
-                const categoryHeading = isCompanionInvite
-                  ? isFlowerCard
+                const categoryHeading =
+                  card.category === 'beauty'
                     ? lang === 'zh'
-                      ? `${profile.firstName} · 鲜花赠送`
-                      : `${profile.firstName} · Flower Gift`
-                    : card.category === 'restaurant'
+                      ? '附近美容护肤 · 好去处分享'
+                      : 'Nearby Beauty & Spa Spot'
+                    : card.category === 'sight'
                       ? lang === 'zh'
-                        ? `${profile.firstName} · 一起吃饭邀请`
-                        : `${profile.firstName} · Dinner Invite`
-                      : lang === 'zh'
-                        ? `${profile.firstName} · 行程共享邀请`
-                        : `${profile.firstName} · Shared Plan`
-                  : isFlowerCard
-                    ? lang === 'zh'
-                      ? `送花给 ${profile.firstName} · 鲜花花店`
-                      : `Flowers for ${profile.firstName} · Florist`
-                    : isGift
-                      ? card.category === 'restaurant'
+                        ? '哪里好玩 · 本地打卡分享'
+                        : 'Local Fun Hangout Share'
+                      : card.category === 'flower'
                         ? lang === 'zh'
-                          ? `请 ${profile.firstName} 一起吃饭`
-                          : `Dinner Treat for ${profile.firstName}`
+                          ? '甜品花坊 · 同城氛围店'
+                          : 'Tea & Floral Spot Share'
                         : lang === 'zh'
-                          ? `专属赠送给 ${profile.firstName}`
-                          : `Gifted to ${profile.firstName}`
-                      : card.category === 'restaurant'
-                        ? lang === 'zh'
-                          ? '一起吃饭邀请'
-                          : 'Dine Together Invite'
-                        : card.category === 'flight'
-                          ? t('chat.shareCardFlight')
-                          : card.category === 'hotel'
-                            ? t('chat.shareCardHotel')
-                            : t('chat.shareCardDining');
-
-                const isSantaGiftCard =
-                  christmasMode && card.category === 'gift' && !isCompanionInvite;
-                const isResolved = card.status && card.status !== 'pending';
+                          ? '附近美食 · 餐厅推荐分享'
+                          : 'Nearby Food Spot Share';
 
                 return (
                   <div
@@ -3038,59 +2697,28 @@ export function ChatModal({
                     className={`w-[92%] max-w-[356px] rounded-2xl overflow-hidden border shadow-[0_1px_4px_rgba(11,20,26,0.08)] ${
                       isCompanionInvite
                         ? 'self-start border-[#B7E6D0] bg-white'
-                        : isSantaGiftCard
-                          ? 'self-end border-[#D4B475]/70 bg-white'
-                          : isFlowerCard
-                            ? 'self-end border-[#E2C2C8] bg-white'
-                            : 'self-end border-[#C2E5D3] bg-white'
+                        : 'self-end border-[#C2E5D3] bg-white'
                     }`}
                   >
-                    {/* Voucher Header */}
-                    <div
-                      className={`px-3.5 py-2.5 flex items-center justify-between gap-2 text-white ${
-                        isCompanionInvite
-                          ? 'bg-gradient-to-r from-[#075E54] to-[#008069]'
-                          : isSantaGiftCard
-                            ? 'bg-gradient-to-r from-[#7F1D22] via-[#66191E] to-[#0F3D2E]'
-                            : isFlowerCard
-                              ? 'bg-gradient-to-r from-[#9B5160] to-[#B56977]'
-                              : isGift
-                                ? 'bg-gradient-to-r from-[#075E54] to-[#0E7C6B]'
-                                : 'bg-[#111B21]'
-                      }`}
-                    >
+                    <div className="px-3.5 py-2.5 flex items-center justify-between gap-2 text-white bg-gradient-to-r from-[#075E54] to-[#008069]">
                       <div className="flex items-center gap-2 min-w-0">
-                        {isSantaGiftCard ? (
-                          <SantaClausEmblemSvg className="w-7.5 h-7.5 shrink-0" />
-                        ) : (
-                          <span className="w-6.5 h-6.5 rounded-md bg-white/15 flex items-center justify-center shrink-0">
-                            <CategoryIcon className="w-3.5 h-3.5 text-white" />
-                          </span>
-                        )}
+                        <span className="w-6.5 h-6.5 rounded-md bg-white/15 flex items-center justify-center shrink-0">
+                          <CategoryIcon className="w-3.5 h-3.5 text-white" />
+                        </span>
                         <div className="min-w-0">
                           <p className="text-[12px] font-semibold text-white truncate">
-                            {isSantaGiftCard
-                              ? lang === 'zh'
-                                ? `圣诞老人代送 · 给 ${profile.firstName}`
-                                : `Santa's Gift · For ${profile.firstName}`
-                              : categoryHeading}
+                            {categoryHeading}
                           </p>
-                          <p className="text-[10px] font-mono-tabular text-white/75 truncate">
-                            {card.orderNo}
+                          <p className="text-[10.5px] text-white/80 truncate">
+                            {card.city}
                           </p>
                         </div>
                       </div>
-                      <span className="px-2 py-0.5 rounded-md bg-white/20 text-white text-[10px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0">
-                        <Tag className="w-2.5 h-2.5" />
-                        {isSantaGiftCard
-                          ? lang === 'zh'
-                            ? '圣诞限定 8折'
-                            : 'Holiday 20% OFF'
-                          : t('chat.shareDiscountBadge')}
+                      <span className="text-[10.5px] font-medium text-[#D9FDD3] whitespace-nowrap shrink-0">
+                        {lang === 'zh' ? '纯推荐 · 无需买单' : 'No Payment'}
                       </span>
                     </div>
 
-                    {/* Card Body */}
                     <div className="p-3.5 space-y-2.5">
                       <div className="flex items-start gap-2.5">
                         {card.image && (
@@ -3104,8 +2732,8 @@ export function ChatModal({
                           </div>
                         )}
                         <div className="min-w-0 flex-1">
-                          {isFlowerCard && card.provider && (
-                            <p className="text-[11px] font-semibold text-[#8F4A56] inline-flex items-center gap-1 truncate max-w-full">
+                          {card.provider && (
+                            <p className="text-[11px] font-semibold text-[#008069] inline-flex items-center gap-1 truncate max-w-full">
                               <Store className="w-3 h-3 shrink-0" />
                               <span className="truncate">{card.provider}</span>
                             </p>
@@ -3113,94 +2741,19 @@ export function ChatModal({
                           <p className="text-[14px] font-semibold text-[#171614] leading-snug line-clamp-2">
                             {cardTitle}
                           </p>
-                          <p className="mt-0.5 text-[11.5px] text-[#6B655D] line-clamp-1">
+                          <p className="mt-0.5 text-[11.5px] text-[#6B655D] line-clamp-2">
                             {cardSub}
                           </p>
                         </div>
                       </div>
 
-                      {/* City & Schedule */}
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#54656F] pt-1 border-t border-[#EDF2EF]">
                         <span className="inline-flex items-center gap-1">
                           <MapPin className="w-3 h-3 text-[#008069]" />
                           <span>{card.city}</span>
                         </span>
-                        <span className="inline-flex items-center gap-1 font-mono-tabular">
-                          <Calendar className="w-3 h-3 text-[#008069]" />
-                          <span>{card.dateLabel}</span>
-                        </span>
+                        <span className="text-[#075E54] font-medium">{card.dateLabel}</span>
                       </div>
-
-                      {/* Price & Mode Breakdown */}
-                      <div className="p-2.5 rounded-xl bg-[#F7FAF8] border border-[#E2EAE6] flex items-center justify-between gap-2">
-                        <div>
-                          <p className="text-[11.5px] font-semibold text-[#111B21]">
-                            {card.splitBill
-                              ? t('chat.sharePerPerson', { price: card.perPersonPrice })
-                              : isGift
-                                ? lang === 'zh'
-                                  ? '礼物/全额花费估算'
-                                  : 'Full Gift Cost Estimate'
-                                : t('chat.shareFullTreat')}
-                          </p>
-                          <p
-                            className={`mt-0.5 text-[10.5px] font-semibold inline-flex items-center gap-1 ${
-                              card.status === 'verification_required' || (!isCertifiedMember && card.status === 'pending')
-                                ? 'text-[#B45309]'
-                                : isResolved
-                                  ? 'text-[#008069]'
-                                  : 'text-[#075E54]'
-                            }`}
-                          >
-                            {card.status === 'verification_required' || (!isCertifiedMember && card.status === 'pending') ? (
-                              <ShieldAlert className="w-3 h-3 shrink-0" />
-                            ) : (
-                              <CheckCircle2 className="w-3 h-3 shrink-0" />
-                            )}
-                            <span>{statusText(card.status)}</span>
-                          </p>
-                        </div>
-                        <div className="text-right shrink-0">
-                          <span className="block text-[10.5px] text-[#8D867B] line-through font-mono-tabular">
-                            ${card.originalPrice}
-                          </span>
-                          <span className="block text-[16px] font-bold text-[#171614] font-mono-tabular leading-tight">
-                            ${card.discountedPrice}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="px-2.5 py-1.5 rounded-lg bg-[#FFFBEB] border border-[#F59E0B]/35 text-[10.5px] font-medium text-[#92400E]">
-                        {lang === 'zh'
-                          ? '禁止资金交易 · 以上金额仅用于计算参考花费，无线上付款或转账'
-                          : 'No financial transactions · Reference cost calculation only'}
-                      </div>
-
-                      {(card.status === 'verification_required' ||
-                        (!isCertifiedMember && card.status === 'pending')) && (
-                        <div className="p-2.5 rounded-xl bg-[#FFFBEB] border border-[#F59E0B]/40 flex items-center justify-between gap-2">
-                          <p className="text-[11px] leading-snug text-[#92400E] font-medium">
-                            {lang === 'zh'
-                              ? '记录显示需要会员验证，请联系客服开通并核验。'
-                              : 'Requires member verification via Support.'}
-                          </p>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onOpenMembershipGate?.(
-                                'partner_chat',
-                                profile,
-                                lang === 'zh'
-                                  ? `预算单「${cardTitle}」（${card.orderNo}）需要验证会员权限，请联系客服 ${chatSupportTg} 核验开通。`
-                                  : `Estimate "${cardTitle}" (${card.orderNo}) requires verification via Support ${chatSupportTg}.`
-                              )
-                            }
-                            className="h-7 px-2.5 rounded-lg bg-[#171614] text-white text-[10.5px] font-semibold whitespace-nowrap shrink-0 cursor-pointer hover:bg-[#2E2C28]"
-                          >
-                            {lang === 'zh' ? '去验证' : 'Verify'}
-                          </button>
-                        </div>
-                      )}
 
                       {card.note && (
                         <p className="text-[12px] text-[#4D4943] bg-[#FAF9F6] px-2.5 py-1.5 rounded-lg border border-[#EFECE6] leading-relaxed">
@@ -3208,112 +2761,34 @@ export function ChatModal({
                         </p>
                       )}
 
-                      {/* Interactive Accept Buttons when Companion Sends a Dining / Shared Cost Estimate */}
-                      {isCompanionInvite && !isResolved ? (
-                        <div className="grid grid-cols-2 gap-2 pt-1">
-                          <button
-                            type="button"
-                            disabled={typing}
-                            onClick={() =>
-                              void handleRespondCompanionOrder(m.id, card, 'accepted_split')
-                            }
-                            className="h-9 px-2.5 rounded-lg bg-[#00A884] hover:bg-[#008F72] text-white text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
-                          >
-                            <Users className="w-3.5 h-3.5" />
-                            <span>
-                              {card.category === 'restaurant'
-                                ? lang === 'zh'
-                                  ? '一起吃饭 (AA算花费)'
-                                  : 'Join · Split Est.'
-                                : lang === 'zh'
-                                  ? '按 AA 计算花费'
-                                  : 'Split 50/50 Est.'}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={typing}
-                            onClick={() =>
-                              void handleRespondCompanionOrder(m.id, card, 'accepted_full')
-                            }
-                            className="h-9 px-2.5 rounded-lg bg-[#075E54] hover:bg-[#064E46] text-white text-[11.5px] font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
-                          >
-                            <Gift className="w-3.5 h-3.5" />
-                            <span>{lang === 'zh' ? '按全额预算计算' : 'Full Cost Est.'}</span>
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="grid grid-cols-2 gap-2 pt-1">
-                          <button
-                            type="button"
-                            onClick={onOpenTravel}
-                            className="h-8.5 px-2.5 rounded-lg border border-[#D7D1C6] bg-white hover:border-[#171614] text-[11.5px] font-semibold text-[#171614] transition-colors cursor-pointer whitespace-nowrap"
-                          >
-                            {t('chat.shareOpenTravel')}
-                          </button>
-                          <a
-                            href={buildTelegramUrl(card.telegramHandle || chatSupportTg)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="h-8.5 px-2.5 rounded-lg bg-[#26A5E4] hover:bg-[#1E92CC] text-white text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap"
-                          >
-                            <TelegramLogo size="xs" />
-                            <span className="truncate">{card.telegramHandle || chatSupportTg}</span>
-                          </a>
-                        </div>
-                      )}
+                      <div className="pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => openSharePicker(card.category)}
+                          className="w-full h-8.5 px-3 rounded-lg border border-[#D7D1C6] bg-[#FAF9F6] hover:border-[#008069] text-[11.5px] font-semibold text-[#171614] transition-colors cursor-pointer"
+                        >
+                          {lang === 'zh' ? '继续找附近更多美食 / 美容 / 好去处' : 'Browse More Nearby Spots'}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );
               }
 
               if (m.sender === 'system') {
-                const isVerifyCard =
-                  m.id.startsWith('sys-verify-order-') || m.id.startsWith('sys-chat-gate-');
                 return (
                   <div
                     key={m.id}
-                    className={`mx-auto w-full max-w-[580px] px-4 py-3 rounded-xl border space-y-1.5 shadow-[0_1px_2px_rgba(11,20,26,0.05)] ${
-                      isVerifyCard
-                        ? 'bg-[#FFFBEB] border-[#F59E0B]/40 text-[#78350F]'
-                        : 'bg-white/88 backdrop-blur-xs border-[#DCE5DF] text-[#3B4A54]'
-                    }`}
+                    className="mx-auto w-full max-w-[580px] px-4 py-3 rounded-xl border space-y-1.5 shadow-[0_1px_2px_rgba(11,20,26,0.05)] bg-white/88 backdrop-blur-xs border-[#DCE5DF] text-[#3B4A54]"
                   >
-                    <p
-                      className={`text-[11.5px] font-semibold flex items-center gap-1.5 ${
-                        isVerifyCard ? 'text-[#B45309]' : 'text-[#075E54]'
-                      }`}
-                    >
-                      {isVerifyCard && <ShieldAlert className="w-3.5 h-3.5 shrink-0" />}
+                    <p className="text-[11.5px] font-semibold flex items-center gap-1.5 text-[#075E54]">
                       <span>
-                        {isVerifyCard
-                          ? lang === 'zh'
-                            ? '暂未认证会员 · 需要联系客服开通与核验'
-                            : 'Verification Required · Contact Support'
-                          : lang === 'zh'
-                            ? '系统对话设定 · 双人专属加密通道'
-                            : 'Private 1-on-1 Conversation'}
+                        {lang === 'zh'
+                          ? '同城生活对话 · 附近美食美容与好去处推荐'
+                          : 'Private 1-on-1 Conversation'}
                       </span>
                     </p>
                     <p className="text-[12.5px] leading-relaxed text-[#3B4A54]">{m.text}</p>
-                    {isVerifyCard && (
-                      <div className="pt-1 flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onOpenMembershipGate?.('partner_chat', profile, m.text)
-                          }
-                          className="h-8 px-3 rounded-lg bg-[#075E54] hover:bg-[#064E46] text-white text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <TelegramLogo size="xs" />
-                          <span>
-                            {lang === 'zh'
-                              ? `联系客服开通与验证 (${chatSupportTg})`
-                              : `Verify via Concierge (${chatSupportTg})`}
-                          </span>
-                        </button>
-                      </div>
-                    )}
                   </div>
                 );
               }
@@ -3753,195 +3228,44 @@ export function ChatModal({
             </div>
           </div>
 
-          {/* Contact Submission Gate after 4 messages -> At least 1 contact (Telegram OR WhatsApp) unlocks chat immediately; no face check required */}
-          {gateReached && (
-            <div className="mx-3.5 my-2.5 p-3.5 sm:p-4 rounded-2xl bg-[#F4FAF7] border border-[#BFE6D3] shadow-sm shrink-0 animate-modal-in">
-              <div className="max-w-[820px] mx-auto space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <TelegramLogo size="xs" />
-                    <h4 className="text-[13.5px] font-semibold text-[#111B21] truncate">
-                      {lang === 'zh'
-                        ? `已试聊 ${GATE_LIMIT} 句 · 提交飞机号或 WhatsApp 立即解锁`
-                        : `${GATE_LIMIT} Free Messages Used · Submit Telegram or WhatsApp to Unlock`}
-                    </h4>
-                  </div>
-                  <a
-                    href={buildTelegramUrl(chatSupportTg)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-[11.5px] font-semibold text-[#047857] hover:underline inline-flex items-center gap-1 shrink-0"
-                  >
-                    <span>
-                      {lang === 'zh'
-                        ? `找客服 ${chatSupportTg} 要联系方式 · 认证会员`
-                        : `Contact ${chatSupportTg} · Certify`}
-                    </span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                </div>
-                {activeTgLinks.length > 1 && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {activeTgLinks.map((lnk) => (
-                      <a
-                        key={lnk.id}
-                        href={buildTelegramUrl(lnk.telegramHandle)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="h-7 px-2 rounded-md border border-[#A7F3D0] bg-white hover:border-[#047857] text-[10.5px] font-medium text-[#065F46] inline-flex items-center gap-1"
-                      >
-                        <span>{lnk.label}</span>
-                        <span className="font-mono-tabular font-semibold">{lnk.telegramHandle}</span>
-                      </a>
-                    ))}
-                  </div>
-                )}
-
-                <p className="text-[12px] leading-relaxed text-[#4D4943]">
-                  {lang === 'zh'
-                    ? `无需注册、无需人脸验证！只需提交至少 1 个联系账号（Telegram 飞机号 或 WhatsApp 二选一或都填）即可立即解锁继续与 ${profile.firstName} 聊天；个人头像、摄像头认证与资料可后面再填。`
-                    : `No sign-up or face check required — submit Telegram or WhatsApp to unlock continuing your 1-on-1 chat with ${profile.firstName}. Avatar & profile editing can be filled in later.`}
-                </p>
-
-                <form onSubmit={(e) => void handleSubmitUnlockContacts(e)} className="space-y-2">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <input
-                      type="text"
-                      value={unlockTgInput}
-                      onChange={(e) => {
-                        setUnlockTgInput(e.target.value);
-                        if (unlockError) setUnlockError('');
-                      }}
-                      placeholder={
-                        lang === 'zh'
-                          ? 'Telegram 飞机号（飞机/WS 至少填一个）'
-                          : 'Telegram @username (or WhatsApp)'
-                      }
-                      className="h-9.5 px-3 rounded-lg border border-[#A7F3D0] bg-white text-[12.5px] text-[#171614] placeholder:text-[#7C766D] focus:outline-none focus:border-[#059669]"
-                    />
-                    <input
-                      type="text"
-                      value={unlockWaInput}
-                      onChange={(e) => {
-                        setUnlockWaInput(e.target.value);
-                        if (unlockError) setUnlockError('');
-                      }}
-                      placeholder={
-                        lang === 'zh'
-                          ? 'WhatsApp 账号（飞机/WS 至少填一个）'
-                          : 'WhatsApp number / handle'
-                      }
-                      className="h-9.5 px-3 rounded-lg border border-[#A7F3D0] bg-white text-[12.5px] text-[#171614] placeholder:text-[#7C766D] focus:outline-none focus:border-[#059669]"
-                    />
-                    <input
-                      type="text"
-                      value={unlockNameInput}
-                      onChange={(e) => setUnlockNameInput(e.target.value)}
-                      placeholder={
-                        lang === 'zh'
-                          ? '我的称呼备注（选填，可后面再填）'
-                          : 'Your name (Optional · can fill later)'
-                      }
-                      className="h-9.5 px-3 rounded-lg border border-[#D7D1C6] bg-white text-[12.5px] text-[#171614] placeholder:text-[#7C766D] focus:outline-none focus:border-[#059669]"
-                    />
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <label className="h-9 px-3 rounded-lg border border-[#D7D1C6] bg-white hover:border-[#059669] text-[12px] font-medium text-[#3B4A54] inline-flex items-center gap-1.5 cursor-pointer shrink-0">
-                      {unlockAvatarDataUrl ? (
-                        <img
-                          src={unlockAvatarDataUrl}
-                          alt="Avatar preview"
-                          className="w-5 h-5 rounded-full object-cover border border-[#A7F3D0]"
-                        />
-                      ) : (
-                        <ImagePlus className="w-3.5 h-3.5 text-[#059669]" />
-                      )}
-                      <span>
-                        {unlockAvatarDataUrl
-                          ? lang === 'zh'
-                            ? '已选头像（点击更换）'
-                            : 'Avatar Selected'
-                          : lang === 'zh'
-                            ? '上传个人头像（选填，可后面再填）'
-                            : 'Upload Avatar (Optional · Later)'}
-                      </span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={(e) => {
-                          const f = e.target.files?.[0] ?? null;
-                          e.target.value = '';
-                          void handleUnlockAvatarUpload(f);
-                        }}
-                      />
-                    </label>
-
-                    <button
-                      type="submit"
-                      disabled={unlockSubmitting || (!unlockTgInput.trim() && !unlockWaInput.trim())}
-                      className="flex-1 min-w-[200px] h-9.5 px-4 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
-                    >
-                      {unlockSubmitting ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <CheckCircle2 className="w-4 h-4" />
-                      )}
-                      <span>
-                        {lang === 'zh'
-                          ? '提交联系方式 · 立即解锁继续聊天'
-                          : 'Submit Contact & Unlock Chat'}
-                      </span>
-                    </button>
-                  </div>
-
-                  {unlockError && (
-                    <p className="text-[11.5px] font-medium text-[#B3402F] leading-snug">{unlockError}</p>
-                  )}
-                </form>
-
-                {gateFeedback && (
-                  <div className="pt-1 space-y-1">
-                    <p className="text-[12px] font-medium text-[#065F46] leading-relaxed">{gateFeedback}</p>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Uniform Web-Standard Feature Toolbar: Gift · Flowers · Singing · Movie · Share · Voice · Dining/Hotel/Flight */}
+          {/* Local Spot Discovery & Activity Toolbar (Zero Payment Sharing) */}
           <div className="px-3 sm:px-5 py-2 border-t border-[#E2EAE6] bg-[#F7FAF8] shrink-0">
             <div className="max-w-[840px] mx-auto flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               <button
                 type="button"
                 disabled={typing}
-                onClick={() => openSharePicker('gift', 'gift')}
-                className={`h-8 px-2.5 rounded-lg border text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 cursor-pointer ${
-                  christmasMode
-                    ? 'bg-[#FDF4F4] border-[#E8C5C7] hover:border-[#9E2A2B] text-[#7F1D22]'
-                    : 'bg-white border-[#DCE5E0] hover:border-[#00A884] hover:bg-[#EFFBF5] text-[#1F2C33]'
-                }`}
+                onClick={() => openSharePicker('restaurant')}
+                className="h-8 px-2.5 rounded-lg bg-white border border-[#DCE5E0] hover:border-[#00A884] hover:bg-[#EFFBF5] text-[12px] font-medium text-[#1F2C33] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 cursor-pointer"
               >
-                <Gift className={`w-3.5 h-3.5 ${christmasMode ? 'text-[#9E2A2B]' : 'text-[#008069]'}`} />
-                <span>
-                  {christmasMode
-                    ? lang === 'zh'
-                      ? '圣诞送礼'
-                      : 'Santa Gift'
-                    : lang === 'zh'
-                      ? '赠送礼物'
-                      : 'Send Gift'}
-                </span>
+                <Utensils className="w-3.5 h-3.5 text-[#008069]" />
+                <span>{lang === 'zh' ? '附近美食' : 'Nearby Food'}</span>
               </button>
               <button
                 type="button"
                 disabled={typing}
-                onClick={() => openSharePicker('flower', 'gift')}
+                onClick={() => openSharePicker('beauty')}
+                className="h-8 px-2.5 rounded-lg bg-white border border-[#DCE5E0] hover:border-[#00A884] hover:bg-[#EFFBF5] text-[12px] font-medium text-[#1F2C33] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#008069]" />
+                <span>{lang === 'zh' ? '附近美容' : 'Nearby Beauty'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={typing}
+                onClick={() => openSharePicker('sight')}
+                className="h-8 px-2.5 rounded-lg bg-white border border-[#DCE5E0] hover:border-[#00A884] hover:bg-[#EFFBF5] text-[12px] font-medium text-[#1F2C33] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 cursor-pointer"
+              >
+                <Compass className="w-3.5 h-3.5 text-[#008069]" />
+                <span>{lang === 'zh' ? '哪里好玩' : 'Fun Spots'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={typing}
+                onClick={() => openSharePicker('flower')}
                 className="h-8 px-2.5 rounded-lg bg-white border border-[#DCE5E0] hover:border-[#00A884] hover:bg-[#EFFBF5] text-[12px] font-medium text-[#1F2C33] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 cursor-pointer"
               >
                 <Flower2 className="w-3.5 h-3.5 text-[#008069]" />
-                <span>{lang === 'zh' ? '送鲜花' : 'Flowers'}</span>
+                <span>{lang === 'zh' ? '甜品花坊' : 'Tea & Florals'}</span>
               </button>
               <button
                 type="button"
@@ -3972,57 +3296,30 @@ export function ChatModal({
               </button>
               <button
                 type="button"
-                disabled={typing || botVoiceCount >= MAX_COMPANION_VOICE_REPLIES}
+                disabled={typing || !companionVoicePlan.voiceEnabled || botVoiceCount >= maxBotVoiceReplies}
                 onClick={handleTriggerCompanionVoice}
-                className="h-8 px-2.5 rounded-lg bg-[#EDF9F3] border border-[#BDE5D2] hover:border-[#00A884] hover:bg-[#E1F6EC] text-[12px] font-medium text-[#075E54] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
+                className="h-8 px-2.5 rounded-lg bg-[#EDF9F3] border border-[#BDE5D2] hover:border-[#00A884] hover:bg-[#E1F6EC] text-[12px] font-medium text-[#075E54] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-55 cursor-pointer"
               >
                 <Volume2 className="w-3.5 h-3.5 text-[#008069]" />
                 <span>
-                  {botVoiceCount >= MAX_COMPANION_VOICE_REPLIES
+                  {!companionVoicePlan.voiceEnabled
                     ? lang === 'zh'
-                      ? '已切文字聊天'
-                      : 'Text Chat Mode'
-                    : pickLang(lang, {
-                        en: `Hear ${profile.firstName} (${voiceQuotaRemaining}/3)`,
-                        zh: `听 ${profile.firstName} 语音 (${voiceQuotaRemaining}/3)`,
-                        ko: `${profile.firstName} 음성 (${voiceQuotaRemaining}/3)`,
-                        ja: `${profile.firstName}ボイス (${voiceQuotaRemaining}/3)`,
-                        fr: `Voix (${voiceQuotaRemaining}/3)`,
-                      })}
+                      ? '纯文字性格'
+                      : 'Text Persona'
+                    : botVoiceCount >= maxBotVoiceReplies
+                      ? lang === 'zh'
+                        ? '已发 1 句语音'
+                        : 'Voice Sent (1/1)'
+                      : lang === 'zh'
+                        ? `第${companionVoicePlan.voiceTriggerTurn}句可听 1 句语音`
+                        : `1 Voice Note (Turn ${companionVoicePlan.voiceTriggerTurn})`}
                 </span>
-              </button>
-              <button
-                type="button"
-                disabled={typing}
-                onClick={() => openSharePicker('restaurant', 'split')}
-                className="h-8 px-2.5 rounded-lg bg-white border border-[#DCE5E0] hover:border-[#00A884] hover:bg-[#EFFBF5] text-[12px] font-medium text-[#1F2C33] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 cursor-pointer"
-              >
-                <Utensils className="w-3.5 h-3.5 text-[#008069]" />
-                <span>{lang === 'zh' ? '选餐厅' : 'Dining'}</span>
-              </button>
-              <button
-                type="button"
-                disabled={typing}
-                onClick={() => openSharePicker('hotel', 'split')}
-                className="h-8 px-2.5 rounded-lg bg-white border border-[#DCE5E0] hover:border-[#00A884] hover:bg-[#EFFBF5] text-[12px] font-medium text-[#1F2C33] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 cursor-pointer"
-              >
-                <Building2 className="w-3.5 h-3.5 text-[#008069]" />
-                <span>{t('chat.shareHotel')}</span>
-              </button>
-              <button
-                type="button"
-                disabled={typing}
-                onClick={() => openSharePicker('flight', 'split')}
-                className="h-8 px-2.5 rounded-lg bg-white border border-[#DCE5E0] hover:border-[#00A884] hover:bg-[#EFFBF5] text-[12px] font-medium text-[#1F2C33] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 cursor-pointer"
-              >
-                <Plane className="w-3.5 h-3.5 text-[#008069]" />
-                <span>{t('chat.shareFlight')}</span>
               </button>
             </div>
           </div>
 
-          {/* Quick-Reply Suggestion Pill Bar for Polite Greetings & Booking Inquiries */}
-          {!entryNeedsIdentity && !gateReached && !isRecording && (
+          {/* Quick-Reply Suggestion Pill Bar */}
+          {!isRecording && (
             <div className="px-3 sm:px-5 py-2 border-t border-[#E6ECE8] bg-[#F4F8F6] shrink-0">
               <div className="max-w-[840px] mx-auto flex items-center gap-2">
                 <div className="flex items-center rounded-full bg-white border border-[#DCE5E0] p-0.5 shrink-0">
@@ -4051,11 +3348,11 @@ export function ChatModal({
                       {
                         id: 'booking',
                         label: pickLang(lang, {
-                          en: 'Book',
-                          zh: '预约',
-                          ko: '예약',
-                          ja: '予約',
-                          fr: 'Réserver',
+                          en: 'Local',
+                          zh: '吃喝玩乐',
+                          ko: '맛집·뷰티',
+                          ja: '周辺情報',
+                          fr: 'Local',
                         }),
                       },
                     ] as const
@@ -4066,9 +3363,7 @@ export function ChatModal({
                       onClick={() => setQuickReplyCategory(tab.id)}
                       className={`h-6.5 px-2.5 rounded-full text-[11.5px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                         quickReplyCategory === tab.id
-                          ? christmasMode
-                            ? 'bg-[#8C1D24] text-white'
-                            : 'bg-[#008069] text-white'
+                          ? 'bg-[#008069] text-white'
                           : 'text-[#54656F] hover:text-[#1F2C33]'
                       }`}
                     >
@@ -4078,16 +3373,10 @@ export function ChatModal({
                 </div>
 
                 <div
-                  aria-label={pickLang(lang, {
-                    en: 'Quick polite reply suggestions',
-                    zh: '礼貌快捷回复短语',
-                    ko: '빠른 정중한 답장 추천',
-                    ja: '定型挨拶・予約メッセージ',
-                    fr: 'Suggestions de réponses polies',
-                  })}
+                  aria-label="Quick local & zodiac suggestions"
                   className="flex-1 flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 >
-                  {getQuickReplySuggestions(profile, lang)
+                  {getQuickReplySuggestions(profile, lang, companionZodiac, visitorGeo)
                     .filter(
                       (item) =>
                         quickReplyCategory === 'all' || item.category === quickReplyCategory
@@ -4102,23 +3391,9 @@ export function ChatModal({
                           if (composerMode !== 'text') setComposerMode('text');
                           void sendText(item.text);
                         }}
-                        className={`h-8 px-3.5 rounded-full border text-[12.5px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 cursor-pointer ${
-                          item.category === 'booking'
-                            ? christmasMode
-                              ? 'bg-[#FDF4F4] border-[#E8C5C7] hover:border-[#9E2A2B] text-[#7F1D22]'
-                              : 'bg-[#EDF9F3] border-[#BDE5D2] hover:border-[#00A884] hover:bg-[#E1F6EC] text-[#075E54]'
-                            : 'bg-white border-[#D6E0DB] hover:border-[#00A884] hover:bg-[#EFFBF5] text-[#1F2C33]'
-                        }`}
+                        className="h-8 px-3.5 rounded-full border border-[#D6E0DB] bg-white hover:border-[#00A884] hover:bg-[#EFFBF5] text-[12.5px] font-medium text-[#1F2C33] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 cursor-pointer"
                       >
-                        {item.category === 'booking' ? (
-                          <Calendar
-                            className={`w-3.5 h-3.5 shrink-0 ${
-                              christmasMode ? 'text-[#9E2A2B]' : 'text-[#008069]'
-                            }`}
-                          />
-                        ) : (
-                          <Sparkles className="w-3.5 h-3.5 shrink-0 text-[#8A7452]" />
-                        )}
+                        <Sparkles className="w-3.5 h-3.5 shrink-0 text-[#8A7452]" />
                         <span>{item.label}</span>
                       </button>
                     ))}
@@ -4127,19 +3402,14 @@ export function ChatModal({
             </div>
           )}
 
-          {/* WhatsApp-Inspired Clean Composer Bar (Text + Voice Bar Recorder) */}
+          {/* Clean Composer Bar */}
           <div className="px-3 sm:px-5 py-2.5 border-t border-[#DDE3E7] bg-[#F0F2F5] shrink-0">
             <div className="max-w-[840px] mx-auto">
-              {!gateReached && !canContinueChat && userCount > 0 && remaining > 0 && (
-                <p className="mb-1.5 px-1 text-[11px] text-[#667781] tabular-nums">
-                  {t('chat.remaining', { n: remaining })}
-                </p>
-              )}
               <div className="flex items-center gap-2">
                 {/* Circular Voice / Keyboard Mode Toggle */}
                 <button
                   type="button"
-                  disabled={gateReached || typing}
+                  disabled={typing}
                   onClick={() => {
                     if (isRecording) stopVoiceRecording(false);
                     setComposerMode((m) => (m === 'text' ? 'voice' : 'text'));
@@ -4152,15 +3422,6 @@ export function ChatModal({
                       : lang === 'zh'
                         ? '切换到文字输入'
                         : 'Switch to keyboard'
-                  }
-                  title={
-                    composerMode === 'text'
-                      ? lang === 'zh'
-                        ? '发语音条聊天'
-                        : 'Send voice bar'
-                      : lang === 'zh'
-                        ? '打字聊天'
-                        : 'Type message'
                   }
                   className={`w-10 h-10 rounded-full border flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-45 ${
                     composerMode === 'voice'
@@ -4179,21 +3440,14 @@ export function ChatModal({
                   <form onSubmit={handleSubmit} className="flex-1 flex items-center gap-2">
                     <input
                       type="text"
-                      disabled={gateReached}
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
-                      placeholder={
-                        gateReached
-                          ? lang === 'zh'
-                            ? '请先在上方提交至少 1 个联系方式（Telegram 飞机或 WhatsApp）即可继续聊天…'
-                            : 'Submit Telegram or WhatsApp above to continue chatting…'
-                          : t('chat.inputPh')
-                      }
-                      className="flex-1 h-10 px-4 rounded-full border border-[#D6DDE1] bg-white text-[14px] text-[#111B21] placeholder:text-[#8696A0] focus:outline-none focus:border-[#00A884] disabled:opacity-50"
+                      placeholder={t('chat.inputPh')}
+                      className="flex-1 h-10 px-4 rounded-full border border-[#D6DDE1] bg-white text-[14px] text-[#111B21] placeholder:text-[#8696A0] focus:outline-none focus:border-[#00A884]"
                     />
                     <button
                       type="submit"
-                      disabled={entryNeedsIdentity || gateReached || typing || !input.trim()}
+                      disabled={typing || !input.trim()}
                       aria-label={t('chat.send')}
                       className="w-10 h-10 sm:w-auto sm:px-4 rounded-full bg-[#00A884] hover:bg-[#008F72] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0 shadow-2xs"
                     >
@@ -4239,7 +3493,7 @@ export function ChatModal({
                 ) : (
                   <button
                     type="button"
-                    disabled={entryNeedsIdentity || gateReached || typing}
+                    disabled={typing}
                     onClick={() => void startVoiceRecording()}
                     className="flex-1 h-10 px-4 rounded-full bg-white hover:bg-[#E7F8F0] border border-[#CFE4D9] text-[#075E54] text-[13px] font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-45 cursor-pointer"
                   >
@@ -4247,16 +3501,16 @@ export function ChatModal({
                     <span className="truncate">
                       {canUseCompanionVoice
                         ? pickLang(lang, {
-                            en: 'Tap to Record Voice · Replies in Voice',
-                            zh: '点击录制语音条 · 对方将以语音回复',
-                            ko: '눌러서 음성 녹음 · 음성 답장 받기',
-                            ja: 'タップしてボイス録音・音声で返信',
+                            en: 'Tap to Record Voice · Voice Note Ready',
+                            zh: '点击录制语音条 · 聊天发送语音消息',
+                            ko: '눌러서 음성 녹음',
+                            ja: 'タップしてボイス録音',
                             fr: 'Appuyez pour enregistrer un vocal',
                           })
                         : pickLang(lang, {
                             en: 'Tap to Record Voice · Text Chat Mode',
-                            zh: '点击录制语音条 · 后面对方以文字聊天',
-                            ko: '눌러서 음성 녹음 · 텍스트로 답장',
+                            zh: '点击录制语音条 · 对方将用文字陪你聊',
+                            ko: '눌러서 음성 녹음 · 텍스트 답장',
                             ja: 'タップしてボイス録音・テキストで返信',
                             fr: 'Enregistrer un vocal · Réponse par écrit',
                           })}
@@ -4267,12 +3521,11 @@ export function ChatModal({
             </div>
           </div>
 
-          {/* Pull-out Order Share Picker Sheet */}
+          {/* Local Food, Beauty & Fun Spot Share Sheet */}
           <ChatOrderShareSheet
             lang={lang}
             open={shareSheetOpen}
             initialCategory={shareCategory}
-            initialMode={shareMode}
             profile={profile}
             lastOrder={lastOrder}
             christmasMode={christmasMode}

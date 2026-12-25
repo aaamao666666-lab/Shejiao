@@ -1,4 +1,4 @@
-import type { VerificationStatus } from '../types';
+import type { VerificationStatus, VisitorGeoSnapshot } from '../types';
 
 const CLIENT_ID_KEY = 'uc_client_id';
 
@@ -207,8 +207,83 @@ export async function fetchMyProfileStatus(
     }
     if (!res.ok) return null;
     const data = (await res.json()) as { user?: UserSyncSnapshot | null };
+    if (data.user && (data.user.geoCountry || data.user.geoLocation)) {
+      cachedVisitorGeo = {
+        geoCountry: data.user.geoCountry,
+        geoLocation: data.user.geoLocation,
+        geoCity: data.user.city,
+        timeZone: getCachedDeviceContext().timeZone,
+      };
+    }
     return data.user ?? null;
   } catch {
     return null;
   }
 }
+
+let cachedVisitorGeo: VisitorGeoSnapshot | null = null;
+let visitorGeoPromise: Promise<VisitorGeoSnapshot> | null = null;
+
+function inferGeoFromTimeZone(tz?: string): VisitorGeoSnapshot {
+  const raw = (tz || '').trim();
+  const lower = raw.toLowerCase();
+  const cityRaw = raw.split('/').pop()?.replace(/_/g, ' ') || '';
+  if (lower.startsWith('asia/tokyo')) return { geoCountry: '日本', geoCountryCode: 'JP', geoCity: 'Tokyo', geoLocation: '日本 · Tokyo', timeZone: raw };
+  if (lower.startsWith('asia/seoul')) return { geoCountry: '韩国', geoCountryCode: 'KR', geoCity: 'Seoul', geoLocation: '韩国 · Seoul', timeZone: raw };
+  if (lower.startsWith('asia/singapore')) return { geoCountry: '新加坡', geoCountryCode: 'SG', geoCity: 'Singapore', geoLocation: '新加坡 · Singapore', timeZone: raw };
+  if (lower.startsWith('asia/shanghai') || lower.startsWith('asia/chongqing')) return { geoCountry: '中国', geoCountryCode: 'CN', geoCity: cityRaw || 'Shanghai', geoLocation: `中国 · ${cityRaw || 'Shanghai'}`, timeZone: raw };
+  if (lower.startsWith('asia/hong_kong')) return { geoCountry: '中国香港', geoCountryCode: 'HK', geoCity: 'Hong Kong', geoLocation: '中国香港 · Hong Kong', timeZone: raw };
+  if (lower.startsWith('asia/taipei')) return { geoCountry: '中国台湾', geoCountryCode: 'TW', geoCity: 'Taipei', geoLocation: '中国台湾 · Taipei', timeZone: raw };
+  if (lower.startsWith('asia/bangkok')) return { geoCountry: '泰国', geoCountryCode: 'TH', geoCity: 'Bangkok', geoLocation: '泰国 · Bangkok', timeZone: raw };
+  if (lower.startsWith('europe/london')) return { geoCountry: '英国', geoCountryCode: 'GB', geoCity: 'London', geoLocation: '英国 · London', timeZone: raw };
+  if (lower.startsWith('europe/paris')) return { geoCountry: '法国', geoCountryCode: 'FR', geoCity: 'Paris', geoLocation: '法国 · Paris', timeZone: raw };
+  if (lower.startsWith('australia/')) return { geoCountry: '澳大利亚', geoCountryCode: 'AU', geoCity: cityRaw || 'Sydney', geoLocation: `澳大利亚 · ${cityRaw || 'Sydney'}`, timeZone: raw };
+  if (lower.startsWith('america/toronto') || lower.startsWith('america/vancouver')) return { geoCountry: '加拿大', geoCountryCode: 'CA', geoCity: cityRaw || 'Toronto', geoLocation: `加拿大 · ${cityRaw || 'Toronto'}`, timeZone: raw };
+  if (lower.startsWith('america/')) return { geoCountry: '美国', geoCountryCode: 'US', geoCity: cityRaw || 'Los Angeles', geoLocation: `美国 · ${cityRaw || 'Los Angeles'}`, timeZone: raw };
+  return {
+    ...(cityRaw ? { geoCity: cityRaw, geoLocation: cityRaw } : {}),
+    ...(raw ? { timeZone: raw } : {}),
+  };
+}
+
+export function getCachedVisitorGeo(): VisitorGeoSnapshot {
+  if (cachedVisitorGeo && (cachedVisitorGeo.geoCountry || cachedVisitorGeo.geoCity || cachedVisitorGeo.geoLocation)) {
+    return cachedVisitorGeo;
+  }
+  const tz = getCachedDeviceContext().timeZone;
+  return inferGeoFromTimeZone(tz);
+}
+
+export async function fetchVisitorGeo(): Promise<VisitorGeoSnapshot> {
+  if (cachedVisitorGeo && (cachedVisitorGeo.geoCountry || cachedVisitorGeo.geoCity)) {
+    return cachedVisitorGeo;
+  }
+  if (visitorGeoPromise) return visitorGeoPromise;
+
+  visitorGeoPromise = (async () => {
+    const dev = await getClientDeviceContext();
+    const tzFallback = inferGeoFromTimeZone(dev.timeZone);
+    try {
+      const params = new URLSearchParams({ userId: getOrCreateClientId() });
+      if (dev.timeZone) params.set('timeZone', dev.timeZone);
+      const res = await fetch(`/api/visitor-geo?${params.toString()}`);
+      if (res.ok) {
+        const data = (await res.json()) as VisitorGeoSnapshot;
+        if (data && (data.geoCountry || data.geoCity || data.geoLocation)) {
+          cachedVisitorGeo = {
+            ...tzFallback,
+            ...data,
+          };
+          return cachedVisitorGeo;
+        }
+      }
+    } catch {
+      // ignore offline
+    }
+    cachedVisitorGeo = tzFallback;
+    return cachedVisitorGeo;
+  })();
+
+  return visitorGeoPromise;
+}
+

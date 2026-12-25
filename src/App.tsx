@@ -19,6 +19,7 @@ import {
 } from './lib/siteSupport';
 import {
   fetchMyProfileStatus,
+  fetchVisitorGeo,
   getCachedDeviceContext,
   getOrCreateClientId,
   trackUserActivity,
@@ -477,6 +478,7 @@ export default function App() {
   useEffect(() => {
     void refreshCompanionOverrides();
     if (isAdminRoute) return;
+    void fetchVisitorGeo();
     if (!initialTrackSentRef.current) {
       initialTrackSentRef.current = true;
       const totalMsgs = Object.values(chatThreadsRef.current).reduce(
@@ -896,21 +898,14 @@ export default function App() {
   const allowedCompanionLimit = vipUnlimited ? Infinity : Math.max(1, maxChatCompanions);
 
   const canChatWithProfile = useCallback(
-    (profileId: string) => {
-      if (vipUnlimited) return true;
-      if (effectiveUnlockedIds.includes(profileId)) return true;
-      return effectiveUnlockedIds.length < allowedCompanionLimit;
-    },
-    [vipUnlimited, effectiveUnlockedIds, allowedCompanionLimit]
+    (_profileId: string) => true,
+    []
   );
 
   const openChatForProfile = (profile: CompanionProfile) => {
     void refreshCompanionOverrides();
+    void fetchVisitorGeo();
     void fetchMyProfileStatus(telegramAccount).then((u) => applyServerUserSnapshot(u));
-    if (!canChatWithProfile(profile.id)) {
-      setExclusiveConflictProfile(profile);
-      return;
-    }
     setUnlockedCompanionIds((prev) => {
       if (prev.includes(profile.id)) return prev;
       const next = [...prev, profile.id];
@@ -935,10 +930,6 @@ export default function App() {
   };
 
   const handleRequestChat = (profile: CompanionProfile) => {
-    if (!canChatWithProfile(profile.id)) {
-      setExclusiveConflictProfile(profile);
-      return;
-    }
     openChatForProfile(profile);
   };
 
