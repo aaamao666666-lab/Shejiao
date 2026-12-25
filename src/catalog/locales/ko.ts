@@ -31,6 +31,7 @@ export const ko: Record<string, string> = {
   'excl.badge': '1:1 전용 보호',
   'excl.title': '전용 컴패니언 잠금',
   'excl.desc': '관리자 승인 전까지는 한 번에 1명의 컴패니언과만 대화할 수 있습니다.',
+  'excl.openChat': '{name}님과 채팅 계속하기',
   'msg.title': '메시지 및 예약',
   'travel.title': '여행 & 라이프스타일 스튜디오',
   'book.title': '프라이빗 예약',

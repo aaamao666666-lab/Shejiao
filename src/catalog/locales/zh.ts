@@ -129,6 +129,7 @@ export const zh: Record<string, string> = {
   'excl.desc': '为保证真诚深入的交流体验，每位用户未获后台认证同意前仅限与 1 位客户保持对话。',
   'excl.currentLabel': '当前对话对象',
   'excl.continueBtn': '继续与 {name} 聊天',
+  'excl.openChat': '继续与 {name} 聊天',
   'excl.csBtn': '联系官方客服 @Wendy990031',
   'excl.lockedHardNote': '您当前与 {name} 的专属锁定已生效，如需调整请联系官方客服。',
   'excl.switchBtn': '结束与 {current} 的对话并切换至 {next}',

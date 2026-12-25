@@ -103,8 +103,8 @@ export function VerifyModal({
   const [camAttempt, setCamAttempt] = useState(0);
   const [realName, setRealName] = useState(defaultName);
   const [city, setCity] = useState(defaultCity);
-  const [telegramHandle, setTelegramHandle] = useState(defaultTelegram);
-  const [whatsapp, setWhatsapp] = useState(defaultWhatsapp);
+  const [telegramHandle, setTelegramHandle] = useState('');
+  const [whatsapp, setWhatsapp] = useState('');
   const [capturedPreviewUrl, setCapturedPreviewUrl] = useState<string>('');
   const [capturedMethod, setCapturedMethod] = useState<'camera' | 'upload'>('camera');
   const [nameError, setNameError] = useState('');
@@ -131,8 +131,8 @@ export function VerifyModal({
     if (open) {
       setRealName(defaultName || '');
       setCity(defaultCity || '');
-      setTelegramHandle(defaultTelegram || '');
-      setWhatsapp(defaultWhatsapp || '');
+      setTelegramHandle('');
+      setWhatsapp('');
       setCapturedPreviewUrl('');
       setCapturedMethod('camera');
       setNameError('');

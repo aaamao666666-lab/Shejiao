@@ -84,8 +84,8 @@ export function MembershipGateModal({
   onClose,
 }: MembershipGateModalProps) {
   const [copied, setCopied] = useState(false);
-  const [tgInput, setTgInput] = useState(telegramAccount ?? '');
-  const [waInput, setWaInput] = useState(whatsappAccount ?? '');
+  const [tgInput, setTgInput] = useState('');
+  const [waInput, setWaInput] = useState('');
   const [supportMessage, setSupportMessage] = useState('');
   const [messagedSupport, setMessagedSupport] = useState(false);
   const [tgErr, setTgErr] = useState('');
@@ -106,14 +106,14 @@ export function MembershipGateModal({
 
   useEffect(() => {
     if (context.open) {
-      setTgInput(telegramAccount ?? '');
-      setWaInput(whatsappAccount ?? '');
+      setTgInput('');
+      setWaInput('');
       setSupportMessage('');
-      setMessagedSupport(Boolean(telegramAccount));
+      setMessagedSupport(false);
       setTgErr('');
       setAppliedInfo(null);
     }
-  }, [context.open, telegramAccount, whatsappAccount, context.profile?.id, context.profile?.firstName, isZh]);
+  }, [context.open, context.profile?.id, context.profile?.firstName, isZh]);
 
   useEffect(() => {
     if (!context.open) return;

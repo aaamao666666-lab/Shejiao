@@ -22,6 +22,7 @@ import {
   fetchVisitorGeo,
   getCachedDeviceContext,
   getOrCreateClientId,
+  syncCanonicalClientId,
   trackUserActivity,
   type UserSyncSnapshot,
 } from './lib/clientTelemetry';
@@ -151,10 +152,16 @@ export default function App() {
     readStorage<Record<string, ProfileComment[]>>('uc_comments', {})
   );
   const [chatThreads, setChatThreads] = useState<Record<string, ChatThread>>(() => {
+    const activeId = getOrCreateClientId();
+    const ownerId = readStorage<string>('uc_threads_owner_id', '');
+    if (ownerId && ownerId !== activeId) {
+      return {};
+    }
     const raw = readStorage<Record<string, ChatThread>>('uc_chat_threads', {});
     const cleaned: Record<string, ChatThread> = {};
     for (const [pid, thread] of Object.entries(raw)) {
       if (!thread || !Array.isArray(thread.messages)) continue;
+      if (thread.userMeta?.userId && thread.userMeta.userId !== activeId) continue;
       const filtered =
         (thread.userCount ?? 0) === 0
           ? thread.messages.filter((m) => !m.id.startsWith('b-inv-') && !m.id.startsWith('greet-'))
@@ -353,6 +360,7 @@ export default function App() {
 
   const applyServerUserSnapshot = useCallback((u: UserSyncSnapshot | null | undefined) => {
     if (!u) return;
+    if (u.userId && u.userId !== getOrCreateClientId()) return;
     if (typeof u.isBlocked === 'boolean') {
       setPlatformBlocked(u.isBlocked);
       setPlatformBlockReason(u.blockedReason || '');
@@ -636,8 +644,12 @@ export default function App() {
     const poll = async () => {
       try {
         const clientId = getOrCreateClientId();
+        const dev = getCachedDeviceContext();
+        const qs = new URLSearchParams({ userId: clientId });
+        if (dev.deviceModel) qs.set('deviceModel', dev.deviceModel);
+        if (dev.timeZone) qs.set('timeZone', dev.timeZone);
         const res = await fetch(
-          `/api/chat-sync/${encodeURIComponent(watchedId)}?userId=${encodeURIComponent(clientId)}`
+          `/api/chat-sync/${encodeURIComponent(watchedId)}?${qs.toString()}`
         );
         if (res.status === 403) {
           const blockedData = (await res.json().catch(() => ({}))) as {
@@ -649,7 +661,14 @@ export default function App() {
           return;
         }
         if (!res.ok) return;
-        const data = (await res.json()) as { thread?: ChatThread | null; clearedAt?: number };
+        const data = (await res.json()) as {
+          canonicalUserId?: string;
+          thread?: ChatThread | null;
+          clearedAt?: number;
+        };
+        if (data.canonicalUserId) {
+          syncCanonicalClientId(data.canonicalUserId);
+        }
         const serverThread = data.thread;
         const localThread = chatThreadsRef.current[watchedId];
 
@@ -758,6 +777,7 @@ export default function App() {
         };
       }
       localStorage.setItem('uc_chat_threads', JSON.stringify(compactThreads));
+      localStorage.setItem('uc_threads_owner_id', JSON.stringify(getOrCreateClientId()));
     } catch {
       // ignore
     }
@@ -853,6 +873,11 @@ export default function App() {
             setPlatformBlocked(true);
             setPlatformBlockReason(d.blockedReason || '');
             setChatProfile(null);
+            return;
+          }
+          if (res.ok) {
+            const d = (await res.json().catch(() => ({}))) as { canonicalUserId?: string };
+            if (d.canonicalUserId) syncCanonicalClientId(d.canonicalUserId);
           }
         })
         .catch(() => {
@@ -1031,12 +1056,29 @@ export default function App() {
     setWhatsappAccount('');
     setLoginProvider(null);
     setUserAvatarUrl(null);
+    setChatThreads({});
+    setExclusiveCompanionId(null);
+    setVerifiedRealName('');
+    setVerifiedCity('');
+    setVerifiedAt(0);
+    setVerificationPhotoUrl(undefined);
+    setIsCertifiedMember(false);
+    setVerificationStatus('unverified');
     try {
       localStorage.removeItem('uc_member_email');
       localStorage.removeItem('uc_telegram_account');
       localStorage.removeItem('uc_whatsapp_contact');
       localStorage.removeItem('uc_login_provider');
       localStorage.removeItem('uc_avatar_url');
+      localStorage.removeItem('uc_chat_threads');
+      localStorage.removeItem('uc_threads_owner_id');
+      localStorage.removeItem('uc_exclusive_companion_id');
+      localStorage.removeItem('uc_verified_name');
+      localStorage.removeItem('uc_verified_city');
+      localStorage.removeItem('uc_verified_at');
+      const freshId = `u-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+      localStorage.setItem('uc_client_id', freshId);
+      document.cookie = `uc_cid=${encodeURIComponent(freshId)}; path=/; max-age=31536000; SameSite=Lax`;
     } catch {
       // ignore
     }
@@ -1090,12 +1132,16 @@ export default function App() {
         });
         const data = (await res.json()) as {
           ok?: boolean;
+          canonicalUserId?: string;
           error?: string;
           userTelegram?: string;
           userWhatsapp?: string;
           user?: UserSyncSnapshot;
           thread?: ChatThread;
         };
+        if (data.canonicalUserId) {
+          syncCanonicalClientId(data.canonicalUserId);
+        }
         if (!res.ok || !data.ok || !data.userTelegram) {
           return {
             ok: false,
@@ -1220,12 +1266,16 @@ export default function App() {
         });
         const data = (await res.json()) as {
           ok?: boolean;
+          canonicalUserId?: string;
           error?: string;
           telegramHandle?: string;
           whatsapp?: string;
           user?: UserSyncSnapshot;
           thread?: ChatThread;
         };
+        if (data.canonicalUserId) {
+          syncCanonicalClientId(data.canonicalUserId);
+        }
         if (!res.ok || !data.ok) {
           return {
             ok: false,
@@ -1850,6 +1900,7 @@ export default function App() {
       />
 
       <ChatModal
+        key={chatProfile?.id ?? 'closed'}
         lang={lang}
         profile={chatProfile}
         thread={chatProfile ? chatThreads[chatProfile.id] : undefined}

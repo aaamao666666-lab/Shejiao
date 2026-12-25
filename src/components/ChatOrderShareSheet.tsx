@@ -25,6 +25,7 @@ import { useBottomSheetDrag } from '../hooks/useBottomSheetDrag';
 import {
   fetchVisitorGeo,
   getCachedVisitorGeo,
+  sanitizePublicVisitorGeo,
 } from '../lib/clientTelemetry';
 import { getSiteSupportConfigSnapshot, getSupportHandleForEntry } from '../lib/siteSupport';
 
@@ -188,8 +189,10 @@ export function ChatOrderShareSheet({
   const [category, setCategory] = useState<ShareOrderCategory>(initialCat);
   const [selectedId, setSelectedId] = useState<string>('');
   const [note, setNote] = useState<string>('');
-  const [locationScope, setLocationScope] = useState<'visitor' | 'companion'>('visitor');
-  const [visitorGeo, setVisitorGeo] = useState(() => getCachedVisitorGeo());
+  const [locationScope, setLocationScope] = useState<'visitor' | 'companion'>('companion');
+  const [visitorGeo, setVisitorGeo] = useState(() =>
+    sanitizePublicVisitorGeo(getCachedVisitorGeo(), profile.city)
+  );
   const [liveMap, setLiveMap] = useState<Record<string, ShareCandidate[]>>({});
   const [loadingLive, setLoadingLive] = useState(false);
 
@@ -197,10 +200,11 @@ export function ChatOrderShareSheet({
   const { sheetStyle, handleProps } = useBottomSheetDrag({ onDismiss: onClose });
   const companionCityLabel = `${profile.city}, ${profile.state}`;
 
-  const visitorCityShort = visitorGeo?.geoCity || profile.city || 'Los Angeles';
-  const visitorCountryLabel = visitorGeo?.geoCountry || '';
+  const safeVisitorGeo = sanitizePublicVisitorGeo(visitorGeo, profile.city);
+  const visitorCityShort = safeVisitorGeo?.geoCity || profile.city || 'Los Angeles';
+  const visitorCountryLabel = safeVisitorGeo?.geoCountry || '美国';
   const visitorLocDisplay =
-    visitorGeo?.geoLocation ||
+    safeVisitorGeo?.geoLocation ||
     [visitorCountryLabel, visitorCityShort].filter(Boolean).join(' · ') ||
     companionCityLabel;
 
@@ -220,11 +224,12 @@ export function ChatOrderShareSheet({
         ? 'restaurant'
         : initialCategory
     );
+    setLocationScope('companion');
     setNote('');
     void fetchVisitorGeo().then((geo) => {
-      setVisitorGeo(geo);
+      setVisitorGeo(sanitizePublicVisitorGeo(geo, profile.city));
     });
-  }, [open, initialCategory]);
+  }, [open, initialCategory, profile.city]);
 
   const fetchLiveOptions = async (
     targetCategory: ShareOrderCategory,
@@ -485,9 +490,13 @@ export function ChatOrderShareSheet({
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
               <p className="text-[11px] font-medium text-[#E5D4B3] tracking-wide truncate">
-                {lang === 'zh'
-                  ? `IP 自动定位：${visitorLocDisplay} · 纯好店探店分享 · 无需买单`
-                  : `IP Location: ${visitorLocDisplay} · Casual Spot Sharing · No Payment`}
+                {locationScope === 'companion'
+                  ? lang === 'zh'
+                    ? `美国 · ${profile.city}, ${profile.state} · 纯好店探店分享 · 无需买单`
+                    : `US · ${profile.city}, ${profile.state} · Casual Spot Sharing · No Payment`
+                  : lang === 'zh'
+                    ? `IP 自动定位：${visitorLocDisplay} · 纯好店探店分享 · 无需买单`
+                    : `IP Location: ${visitorLocDisplay} · Casual Spot Sharing · No Payment`}
               </p>
               <h4 className="mt-0.5 text-[15px] font-semibold tracking-tight truncate">
                 {lang === 'zh'

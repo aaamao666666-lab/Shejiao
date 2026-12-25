@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   Ban,
   BarChart3,
   Building2,
@@ -9,6 +10,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronUp,
   Copy,
   Database,
   ExternalLink,
@@ -18,6 +20,7 @@ import {
   Globe,
   Headset,
   ImagePlus,
+  Info,
   KeyRound,
   Loader2,
   LogOut,
@@ -200,11 +203,90 @@ function formatShortDateTime(ts: number): string {
 
 const ADMIN_TOKEN_STORAGE_KEY = 'uc_admin_token';
 
+function readAdminSessionToken(): string | null {
+  try {
+    const raw = sessionStorage.getItem(ADMIN_TOKEN_STORAGE_KEY);
+    return raw && raw.includes('.') ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveAdminSessionToken(tok: string) {
+  try {
+    sessionStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, tok);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function clearLegacyAdminToken() {
   try {
     sessionStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
   } catch {
     // ignore storage errors
+  }
+}
+
+function safeLower(val: unknown): string {
+  return typeof val === 'string' ? val.toLowerCase() : '';
+}
+
+function safeArr<T>(val: T[] | null | undefined): T[] {
+  return Array.isArray(val) ? val : [];
+}
+
+class AdminTabErrorBoundary extends Component<
+  { isZh: boolean; tabKey: string; onRecover?: () => void; children: ReactNode },
+  { hasError: boolean }
+> {
+  constructor(props: { isZh: boolean; tabKey: string; onRecover?: () => void; children: ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  componentDidCatch(_err: Error, _info: ErrorInfo) {
+    // Isolated tab fallback keeps standalone /admin from crashing to root
+  }
+
+  componentDidUpdate(prevProps: { tabKey: string }) {
+    if (prevProps.tabKey !== this.props.tabKey && this.state.hasError) {
+      this.setState({ hasError: false });
+    }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex-1 min-h-0 flex items-center justify-center p-6 bg-[#F8F7F4]">
+          <div className="max-w-[380px] w-full rounded-2xl bg-white border border-[#E6E1D8] p-5 text-center space-y-3 shadow-xs">
+            <p className="text-[14px] font-semibold text-[#171614]">
+              {this.props.isZh ? '当前面板渲染遇到临时波动' : 'Panel encountered a temporary display issue'}
+            </p>
+            <p className="text-[12.5px] text-[#6B655D]">
+              {this.props.isZh
+                ? '后台登录与数据均保持正常，点击下方按钮即可原地恢复显示。'
+                : 'Your admin session and data remain intact. Tap below to restore this view.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                this.setState({ hasError: false });
+                this.props.onRecover?.();
+              }}
+              className="h-9 px-4 rounded-xl bg-[#171614] text-white text-[12.5px] font-semibold cursor-pointer"
+            >
+              {this.props.isZh ? '恢复当前面板' : 'Restore Panel'}
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
   }
 }
 
@@ -218,7 +300,15 @@ export function AdminConsoleModal({
   onAdminDispatchedMessage,
   onAdminOrderStatusChanged,
 }: AdminConsoleModalProps) {
-  const [token, setToken] = useState<string | null>(null);
+  const [token, setTokenState] = useState<string | null>(() => readAdminSessionToken());
+  const setToken = useCallback((next: string | null) => {
+    if (next) {
+      saveAdminSessionToken(next);
+    } else {
+      clearLegacyAdminToken();
+    }
+    setTokenState(next);
+  }, []);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [envConfigured, setEnvConfigured] = useState(false);
   const [checkingAuth, setCheckingAuth] = useState(false);
@@ -231,6 +321,8 @@ export function AdminConsoleModal({
 
   // Console tabs & data
   const [activeTab, setActiveTab] = useState<AdminTab>('analytics');
+  const [mobileChatPane, setMobileChatPane] = useState<'list' | 'thread'>('list');
+  const [mobileCustomerInfoOpen, setMobileCustomerInfoOpen] = useState(false);
   const companions = useCompanions();
   const [selectedProfileId, setSelectedProfileId] = useState<string>(PROFILES[0].id);
   const [selectedChatUserId, setSelectedChatUserId] = useState<string | null>(null);
@@ -432,7 +524,10 @@ export function AdminConsoleModal({
 
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const { sheetStyle, handleProps } = useBottomSheetDrag({ onDismiss: onClose });
-  const { viewportStyle } = useMobileViewportLock(standalone || open);
+  const { viewportStyle } = useMobileViewportLock(standalone || open, {
+    lockBody: !standalone,
+    trackOffsetTop: !standalone,
+  });
   const isZh = lang === 'zh';
 
   const selectedProfile =
@@ -470,7 +565,7 @@ export function AdminConsoleModal({
   // Live cross-companion visitor chat feed sorted newest-first (real visitors who sent >= 1 message)
   const liveIncomingSessions = useMemo<CompanionChatSession[]>(() => {
     return [...userThreads]
-      .filter((s) => s.userCount > 0 || s.messages.some((m) => m.sender === 'user'))
+      .filter((s) => s.userCount > 0 || safeArr(s.messages).some((m) => m.sender === 'user'))
       .sort((a, b) => (b.lastUserMessageAt ?? b.updatedAt) - (a.lastUserMessageAt ?? a.updatedAt));
   }, [userThreads]);
 
@@ -479,25 +574,26 @@ export function AdminConsoleModal({
     const fromServer = userThreads
       .filter((s) => s.profileId === selectedProfile.id)
       .sort((a, b) => {
-        const aUser = a.userCount > 0 || a.messages.some((m) => m.sender === 'user');
-        const bUser = b.userCount > 0 || b.messages.some((m) => m.sender === 'user');
+        const aUser = a.userCount > 0 || safeArr(a.messages).some((m) => m.sender === 'user');
+        const bUser = b.userCount > 0 || safeArr(b.messages).some((m) => m.sender === 'user');
         if (aUser !== bUser) return aUser ? -1 : 1;
         return (b.lastUserMessageAt ?? b.updatedAt) - (a.lastUserMessageAt ?? a.updatedAt);
       });
     if (fromServer.length > 0) return fromServer;
     const fallbackThread = serverThreads[selectedProfile.id];
-    if (fallbackThread && fallbackThread.messages.length > 0) {
+    const fallbackMsgs = safeArr(fallbackThread?.messages);
+    if (fallbackThread && fallbackMsgs.length > 0) {
       const uid = fallbackThread.userMeta?.userId || `visitor-${selectedProfile.id}`;
       return [
         {
           sessionKey: `${selectedProfile.id}::${uid}`,
           profileId: selectedProfile.id,
           userId: uid,
-          messages: fallbackThread.messages,
+          messages: fallbackMsgs,
           userCount: fallbackThread.userCount,
-          firstMessageAt: fallbackThread.messages[0]?.ts || fallbackThread.updatedAt,
+          firstMessageAt: fallbackMsgs[0]?.ts || fallbackThread.updatedAt,
           updatedAt: fallbackThread.updatedAt,
-          lastUserMessageAt: [...fallbackThread.messages]
+          lastUserMessageAt: [...fallbackMsgs]
             .reverse()
             .find((m) => m.sender === 'user')?.ts,
           userMeta: fallbackThread.userMeta,
@@ -516,7 +612,8 @@ export function AdminConsoleModal({
         ? isUserLowQuality(uRec)
         : sess.userCount <= 1 && !sess.userMeta?.telegramHandle && !sess.userMeta?.whatsapp;
       if (chatCustomerFilter === 'today') {
-        const hasRealUserMsg = sess.userCount > 0 || sess.messages.some((m) => m.sender === 'user');
+        const hasRealUserMsg =
+          sess.userCount > 0 || safeArr(sess.messages).some((m) => m.sender === 'user');
         return hasRealUserMsg && (sess.lastUserMessageAt ?? 0) >= usTodayStartMs;
       }
       if (chatCustomerFilter === 'certified') return isCert;
@@ -740,10 +837,6 @@ export function AdminConsoleModal({
   }, []);
 
   useEffect(() => {
-    clearLegacyAdminToken();
-  }, []);
-
-  useEffect(() => {
     if (!open) {
       setSseConnected(false);
       return;
@@ -959,14 +1052,14 @@ export function AdminConsoleModal({
       if (e.key === 'Escape') {
         if (langMenuOpen) {
           setLangMenuOpen(false);
-        } else {
+        } else if (!standalone) {
           onClose();
         }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, langMenuOpen, onClose]);
+  }, [open, langMenuOpen, standalone, onClose]);
 
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
@@ -983,20 +1076,20 @@ export function AdminConsoleModal({
       if (userFilter === 'blocked' && !u.isBlocked) return false;
       if (!q) return true;
       return (
-        u.name.toLowerCase().includes(q) ||
-        (u.verifiedRealName || '').toLowerCase().includes(q) ||
-        u.userId.toLowerCase().includes(q) ||
-        (u.telegramHandle || '').toLowerCase().includes(q) ||
-        (u.whatsapp || '').toLowerCase().includes(q) ||
-        (u.telegramSupportMessage || '').toLowerCase().includes(q) ||
-        (u.email || '').toLowerCase().includes(q) ||
-        (u.lastIp || '').toLowerCase().includes(q) ||
-        (u.geoCountry || '').toLowerCase().includes(q) ||
-        (u.geoLocation || '').toLowerCase().includes(q) ||
-        (u.deviceModel || '').toLowerCase().includes(q) ||
-        (u.deviceLabel || '').toLowerCase().includes(q) ||
-        (u.loginProvider || '').toLowerCase().includes(q) ||
-        (u.city || '').toLowerCase().includes(q)
+        safeLower(u.name).includes(q) ||
+        safeLower(u.verifiedRealName).includes(q) ||
+        safeLower(u.userId).includes(q) ||
+        safeLower(u.telegramHandle).includes(q) ||
+        safeLower(u.whatsapp).includes(q) ||
+        safeLower(u.telegramSupportMessage).includes(q) ||
+        safeLower(u.email).includes(q) ||
+        safeLower(u.lastIp).includes(q) ||
+        safeLower(u.geoCountry).includes(q) ||
+        safeLower(u.geoLocation).includes(q) ||
+        safeLower(u.deviceModel).includes(q) ||
+        safeLower(u.deviceLabel).includes(q) ||
+        safeLower(u.loginProvider).includes(q) ||
+        safeLower(u.city).includes(q)
       );
     });
   }, [users, userSearch, userFilter, isUserLowQuality, usTodayStartMs]);
@@ -1007,14 +1100,14 @@ export function AdminConsoleModal({
     return telegramSubmissions.filter((s) => {
       const uRec = usersById.get(s.userId);
       return (
-        s.telegramHandle.toLowerCase().includes(q) ||
-        (s.whatsapp || '').toLowerCase().includes(q) ||
-        (s.supportMessage || '').toLowerCase().includes(q) ||
-        (s.targetProfileName || '').toLowerCase().includes(q) ||
-        (uRec?.verifiedRealName || '').toLowerCase().includes(q) ||
-        (uRec?.name || '').toLowerCase().includes(q) ||
-        (uRec?.lastIp || '').toLowerCase().includes(q) ||
-        s.userId.toLowerCase().includes(q)
+        safeLower(s.telegramHandle).includes(q) ||
+        safeLower(s.whatsapp).includes(q) ||
+        safeLower(s.supportMessage).includes(q) ||
+        safeLower(s.targetProfileName).includes(q) ||
+        safeLower(uRec?.verifiedRealName).includes(q) ||
+        safeLower(uRec?.name).includes(q) ||
+        safeLower(uRec?.lastIp).includes(q) ||
+        safeLower(s.userId).includes(q)
       );
     });
   }, [telegramSubmissions, telegramSearch, usersById]);
@@ -1029,14 +1122,14 @@ export function AdminConsoleModal({
       }
       if (!q) return true;
       return (
-        o.orderNo.toLowerCase().includes(q) ||
-        o.titleZh.toLowerCase().includes(q) ||
-        o.titleEn.toLowerCase().includes(q) ||
-        o.city.toLowerCase().includes(q) ||
-        o.profileName.toLowerCase().includes(q) ||
-        (o.userTelegram || '').toLowerCase().includes(q) ||
-        (o.userWhatsapp || '').toLowerCase().includes(q) ||
-        (o.userId || '').toLowerCase().includes(q)
+        safeLower(o.orderNo).includes(q) ||
+        safeLower(o.titleZh).includes(q) ||
+        safeLower(o.titleEn).includes(q) ||
+        safeLower(o.city).includes(q) ||
+        safeLower(o.profileName).includes(q) ||
+        safeLower(o.userTelegram).includes(q) ||
+        safeLower(o.userWhatsapp).includes(q) ||
+        safeLower(o.userId).includes(q)
       );
     });
   }, [orders, orderSourceFilter, orderSearch]);
@@ -2047,8 +2140,8 @@ export function AdminConsoleModal({
       job: p.job,
       aboutZh: p.aboutZh,
       about: p.about,
-      tagsZh: p.tagsZh.join(', '),
-      tags: p.tags.join(', '),
+      tagsZh: safeArr(p.tagsZh).join(', '),
+      tags: safeArr(p.tags).join(', '),
       greetingZh: p.greetingZh || p.greeting || '',
       zodiacKey: resolvedZodiac.key,
       personalityNote: ov?.personalityNote || p.personalityNote || '',
@@ -2187,6 +2280,7 @@ export function AdminConsoleModal({
       }
       const data = (await res.json()) as {
         ok?: boolean;
+        override?: { telegramHandle?: string; whatsapp?: string } | null;
         overrides?: CompanionOverridesMap;
         telegramHandle?: string;
         whatsapp?: string;
@@ -2199,26 +2293,28 @@ export function AdminConsoleModal({
         }));
         return;
       }
+      const savedTg = data.override?.telegramHandle ?? data.telegramHandle ?? '';
+      const savedWa = data.override?.whatsapp ?? data.whatsapp ?? '';
       setOverrides(data.overrides);
       setCompanionOverrides(data.overrides);
       setDirtyCompanionContactIds((prev) => ({ ...prev, [profileId]: false }));
       setCompanionContactDrafts((prev) => ({
         ...prev,
         [profileId]: {
-          telegramHandle: data.telegramHandle || '',
-          whatsapp: data.whatsapp || '',
+          telegramHandle: savedTg,
+          whatsapp: savedWa,
         },
       }));
-      const hasAny = Boolean(data.telegramHandle || data.whatsapp);
+      const hasAny = Boolean(savedTg || savedWa);
       setCompanionContactFeedback((prev) => ({
         ...prev,
         [profileId]: hasAny
           ? isZh
-            ? '已保存，聊天时自动发送给客户'
-            : 'Saved · auto-shared in chat'
+            ? '已保存 · 聊天时系统将自动解锁并分享给用户添加'
+            : 'Saved · Auto-unlocks & shares in chat'
           : isZh
-            ? '已清空直连号 · 聊天时将引导找客服申请'
-            : 'Cleared · chat will route to Support',
+            ? '已清空直连号 · 聊天时将引导用户提交自己的飞机/WS'
+            : 'Cleared · Chat prompts user to submit TG/WS',
       }));
       window.setTimeout(() => {
         setCompanionContactFeedback((prev) => {
@@ -2387,7 +2483,7 @@ export function AdminConsoleModal({
             {standalone ? (
               <a
                 href="/"
-                className="h-8.5 px-3 rounded-lg border border-white/20 hover:bg-white/10 text-[12px] font-medium text-white/85 inline-flex items-center whitespace-nowrap"
+                className={`${token ? 'hidden sm:inline-flex' : 'inline-flex'} h-8.5 px-3 rounded-lg border border-white/20 hover:bg-white/10 text-[12px] font-medium text-white/85 items-center whitespace-nowrap`}
               >
                 {isZh ? '打开前台' : 'Public Site'}
               </a>
@@ -2602,6 +2698,13 @@ export function AdminConsoleModal({
             </button>
           </div>
 
+          <AdminTabErrorBoundary
+            isZh={isZh}
+            tabKey={activeTab}
+            onRecover={() => {
+              if (token) void fetchOverview(token);
+            }}
+          >
           {/* TAB 1: DAILY ANALYTICS, RECEPTIONIST SETTINGS, PER-COMPANION BREAKDOWN, USER CRM */}
           {activeTab === 'analytics' && (
             <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain p-4 sm:p-6 space-y-5">
@@ -3037,40 +3140,40 @@ export function AdminConsoleModal({
                   <div className="flex flex-wrap items-center gap-3 font-mono-tabular">
                     <span>
                       {isZh ? '当前生效主号：' : 'Live Primary: '}
-                      <a
-                        href={buildTelegramUrl(supportConfig.telegramHandle)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="font-semibold text-[#0284C7] hover:underline"
-                      >
-                        {supportConfig.telegramHandle}
-                      </a>
-                    </span>
-                    <span>
-                      · {isZh ? '已启用飞机线：' : 'Active TG Lines: '}
-                      <strong className="text-[#171614]">
-                        {getActiveTelegramSupportLinks(supportConfig).length}/5
-                      </strong>
-                    </span>
-                    {supportConfig.whatsapp && (
-                      <span>
-                        · WhatsApp:{' '}
                         <a
-                          href={buildWhatsappUrl(supportConfig.whatsapp) || '#'}
+                          href={buildTelegramUrl(supportConfig.telegramHandle || DEFAULT_SUPPORT_TELEGRAM)}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="font-semibold text-[#059669] hover:underline"
+                          className="font-semibold text-[#0284C7] hover:underline"
                         >
-                          {supportConfig.whatsapp}
+                          {supportConfig.telegramHandle || DEFAULT_SUPPORT_TELEGRAM}
                         </a>
                       </span>
+                      <span>
+                        · {isZh ? '已启用飞机线：' : 'Active TG Lines: '}
+                        <strong className="text-[#171614]">
+                          {getActiveTelegramSupportLinks(supportConfig).length}/5
+                        </strong>
+                      </span>
+                      {supportConfig.whatsapp && (
+                        <span>
+                          · WhatsApp:{' '}
+                          <a
+                            href={buildWhatsappUrl(supportConfig.whatsapp) || '#'}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-semibold text-[#059669] hover:underline"
+                          >
+                            {supportConfig.whatsapp}
+                          </a>
+                        </span>
+                      )}
+                    </div>
+                    {supportFeedback && (
+                      <p className="text-[12px] font-medium text-[#059669]">{supportFeedback}</p>
                     )}
                   </div>
-                  {supportFeedback && (
-                    <p className="text-[12px] font-medium text-[#059669]">{supportFeedback}</p>
-                  )}
-                </div>
-              </form>
+                </form>
 
               {/* Per-Companion Today Chat & Certification Breakdown */}
               <AdminDailyCompanionStats
@@ -3079,6 +3182,7 @@ export function AdminConsoleModal({
                 onOpenCompanionChat={(p) => {
                   setSelectedProfileId(p.id);
                   setSelectedChatUserId(null);
+                  setMobileChatPane('list');
                   setActiveTab('chat');
                 }}
               />
@@ -3096,7 +3200,10 @@ export function AdminConsoleModal({
                   </div>
                   <button
                     type="button"
-                    onClick={() => setActiveTab('chat')}
+                    onClick={() => {
+                      setMobileChatPane('list');
+                      setActiveTab('chat');
+                    }}
                     className="h-7.5 px-3 rounded-lg bg-[#171614] hover:bg-[#2E2C28] text-white text-[11.5px] font-semibold cursor-pointer"
                   >
                     {isZh ? '进入对话工作台' : 'Open Chat Desk'}
@@ -3131,9 +3238,10 @@ export function AdminConsoleModal({
                         sess.userMeta?.deviceModel ||
                         uRec?.deviceLabel ||
                         sess.userMeta?.deviceLabel;
-                      const latestUserMsg = [...sess.messages]
+                      const sessMsgs = safeArr(sess.messages);
+                      const latestUserMsg = [...sessMsgs]
                         .reverse()
-                        .find((m) => m.sender === 'user') ?? sess.messages[sess.messages.length - 1];
+                        .find((m) => m.sender === 'user') ?? sessMsgs[sessMsgs.length - 1];
                       return (
                         <button
                           key={sess.sessionKey}
@@ -3141,6 +3249,7 @@ export function AdminConsoleModal({
                           onClick={() => {
                             setSelectedProfileId(sess.profileId);
                             setSelectedChatUserId(sess.userId);
+                            setMobileChatPane('thread');
                             setActiveTab('chat');
                           }}
                           className="p-3 rounded-xl bg-[#FAF8F4] hover:bg-[#F4EFE6] border border-[#E6E1D8] text-left transition-colors cursor-pointer space-y-1.5"
@@ -4497,7 +4606,11 @@ export function AdminConsoleModal({
           {activeTab === 'chat' && (
             <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
               {token && (
-                <div className="px-3 sm:px-4 py-2.5 bg-[#F8F7F4] border-b border-[#E6E1D8] space-y-2 shrink-0">
+                <div
+                  className={`${
+                    mobileChatPane === 'thread' ? 'hidden md:block' : 'block'
+                  } px-3 sm:px-4 py-2.5 bg-[#F8F7F4] border-b border-[#E6E1D8] space-y-2 shrink-0`}
+                >
                   <AdminAutoReplyPanel
                     token={token}
                     lang={lang}
@@ -4537,9 +4650,10 @@ export function AdminConsoleModal({
                         const isSelectedNow =
                           selectedProfile.id === sess.profileId &&
                           activeSession?.userId === sess.userId;
-                        const latestMsg = [...sess.messages]
+                        const sessMsgs = safeArr(sess.messages);
+                        const latestMsg = [...sessMsgs]
                           .reverse()
-                          .find((m) => m.sender === 'user') ?? sess.messages[sess.messages.length - 1];
+                          .find((m) => m.sender === 'user') ?? sessMsgs[sessMsgs.length - 1];
                         return (
                           <button
                             key={sess.sessionKey}
@@ -4547,6 +4661,7 @@ export function AdminConsoleModal({
                             onClick={() => {
                               setSelectedProfileId(sess.profileId);
                               setSelectedChatUserId(sess.userId);
+                              setMobileChatPane('thread');
                             }}
                             className={`px-2.5 py-1 rounded-lg border text-left inline-flex items-center gap-2 shrink-0 max-w-[260px] transition-colors cursor-pointer ${
                               isSelectedNow
@@ -4580,7 +4695,11 @@ export function AdminConsoleModal({
               )}
               <div className="flex-1 min-h-0 flex flex-col md:grid md:grid-cols-12 overflow-hidden">
               {/* COLUMN 1: Independent Companion Windows with Daily Chat & Certified Counts */}
-              <div className="md:col-span-3 border-b md:border-b-0 md:border-r border-[#E6E1D8] bg-white flex md:flex-col overflow-x-auto md:overflow-y-auto shrink-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <div
+                className={`${
+                  mobileChatPane === 'thread' ? 'hidden md:flex' : 'flex'
+                } md:col-span-3 border-b md:border-b-0 md:border-r border-[#E6E1D8] bg-white md:flex-col overflow-x-auto md:overflow-y-auto shrink-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden`}
+              >
                 <div className="hidden md:flex items-center justify-between px-3.5 py-2.5 border-b border-[#EFECE6] bg-[#FAF8F4] shrink-0">
                   <span className="text-[11.5px] font-semibold text-[#5C564E]">
                     {isZh ? `${companions.length} 位人物独立窗口` : `Companions (${companions.length})`}
@@ -4637,7 +4756,11 @@ export function AdminConsoleModal({
               </div>
 
               {/* COLUMN 2: Independent Customers Talking to the Selected Companion */}
-              <div className="md:col-span-3 border-b md:border-b-0 md:border-r border-[#E6E1D8] bg-[#FAF8F4] flex flex-col min-h-0 max-h-[126px] md:max-h-none shrink-0">
+              <div
+                className={`${
+                  mobileChatPane === 'thread' ? 'hidden md:flex' : 'flex'
+                } flex-1 md:flex-none md:col-span-3 border-b md:border-b-0 md:border-r border-[#E6E1D8] bg-[#FAF8F4] flex-col min-h-0 overflow-hidden`}
+              >
                 <div className="px-3 py-2.5 bg-white border-b border-[#EFECE6] space-y-2 shrink-0">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-[12.5px] font-semibold text-[#171614] truncate">
@@ -4645,6 +4768,13 @@ export function AdminConsoleModal({
                         ? `${selectedProfile.firstName} 的客户列表 (${selectedCompanionSessions.length})`
                         : `${selectedProfile.firstName}'s Chats (${selectedCompanionSessions.length})`}
                     </p>
+                    <button
+                      type="button"
+                      onClick={() => setMobileChatPane('thread')}
+                      className="md:hidden h-7 px-2.5 rounded-lg bg-[#171614] text-white text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                    >
+                      <span>{isZh ? '打开聊天窗' : 'Open Chat'}</span>
+                    </button>
                   </div>
                   <div className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                     {(
@@ -4674,12 +4804,19 @@ export function AdminConsoleModal({
 
                 <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain divide-y divide-[#EFECE6]">
                   {filteredCompanionSessions.length === 0 ? (
-                    <div className="p-5 text-center text-[12px] text-[#7C766D] space-y-1">
+                    <div className="p-5 text-center text-[12px] text-[#7C766D] space-y-2">
                       <p>
                         {isZh
                           ? `${selectedProfile.firstName} 窗口暂无符合筛选的来聊客户`
                           : `No customer threads for ${selectedProfile.firstName} in this filter`}
                       </p>
+                      <button
+                        type="button"
+                        onClick={() => setMobileChatPane('thread')}
+                        className="md:hidden h-8 px-3 rounded-lg bg-[#171614] text-white text-[11.5px] font-semibold cursor-pointer"
+                      >
+                        {isZh ? '进入对话窗口' : 'Open Chat Window'}
+                      </button>
                     </div>
                   ) : (
                     filteredCompanionSessions.map((sess) => {
@@ -4707,18 +4844,22 @@ export function AdminConsoleModal({
                         sess.userMeta?.deviceModel ||
                         uRec?.deviceLabel ||
                         sess.userMeta?.deviceLabel;
+                      const sessMsgs = safeArr(sess.messages);
                       const hasUserSpoken =
-                        sess.userCount > 0 || sess.messages.some((m) => m.sender === 'user');
+                        sess.userCount > 0 || sessMsgs.some((m) => m.sender === 'user');
                       const isCert = Boolean(
                         uRec?.isCertifiedMember || sess.userMeta?.isCertifiedMember
                       );
                       const isBlk = Boolean(uRec?.isBlocked);
-                      const lastMsg = sess.messages[sess.messages.length - 1];
+                      const lastMsg = sessMsgs[sessMsgs.length - 1];
                       return (
                         <button
                           key={sess.sessionKey}
                           type="button"
-                          onClick={() => setSelectedChatUserId(sess.userId)}
+                          onClick={() => {
+                            setSelectedChatUserId(sess.userId);
+                            setMobileChatPane('thread');
+                          }}
                           className={`w-full px-3 py-2.5 text-left transition-colors cursor-pointer ${
                             isSel ? 'bg-white' : 'hover:bg-white/60'
                           }`}
@@ -4769,7 +4910,7 @@ export function AdminConsoleModal({
                                 )}
                                 <span className="text-[#D7D1C6]">·</span>
                                 <span className="text-[#6B655D]">
-                                  {sess.messages.length} {isZh ? '条' : 'msgs'}
+                                  {sessMsgs.length} {isZh ? '条' : 'msgs'}
                                 </span>
                                 {sessGeo && (
                                   <>
@@ -4827,8 +4968,45 @@ export function AdminConsoleModal({
               </div>
 
               {/* COLUMN 3: Selected Companion × Selected Customer Isolated Chat Window + Customer Profile Bar */}
-              <div className="md:col-span-6 flex-1 min-h-[260px] flex flex-col bg-[#F8F7F4] overflow-hidden">
-                <div className="px-4 py-2.5 bg-white border-b border-[#E6E1D8] space-y-2 shrink-0">
+              <div
+                className={`${
+                  mobileChatPane === 'list' ? 'hidden md:flex' : 'flex'
+                } md:col-span-6 flex-1 min-h-0 flex-col bg-[#F8F7F4] overflow-hidden`}
+              >
+                <div className="px-3 sm:px-4 py-2 bg-white border-b border-[#E6E1D8] space-y-2 shrink-0">
+                  <div className="flex md:hidden items-center justify-between gap-2 pb-1.5 border-b border-[#EFECE6]">
+                    <button
+                      type="button"
+                      onClick={() => setMobileChatPane('list')}
+                      className="h-7.5 px-2.5 rounded-lg bg-[#F4EFE6] text-[#171614] text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>{isZh ? '返回客户列表' : 'Back'}</span>
+                    </button>
+                    {activeSession && (
+                      <button
+                        type="button"
+                        onClick={() => setMobileCustomerInfoOpen((v) => !v)}
+                        className="h-7.5 px-2.5 rounded-lg border border-[#E6E1D8] bg-white text-[#4D4943] text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Info className="w-3.5 h-3.5 text-[#8A7452]" />
+                        <span>
+                          {mobileCustomerInfoOpen
+                            ? isZh
+                              ? '收起资料'
+                              : 'Hide Info'
+                            : isZh
+                              ? '客户资料/权限'
+                              : 'Customer Info'}
+                        </span>
+                        {mobileCustomerInfoOpen ? (
+                          <ChevronUp className="w-3 h-3" />
+                        ) : (
+                          <ChevronDown className="w-3 h-3" />
+                        )}
+                      </button>
+                    )}
+                  </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div className="w-9 h-9 rounded-full overflow-hidden border border-[#C5AE87]/60 shrink-0">
@@ -4898,7 +5076,11 @@ export function AdminConsoleModal({
 
                   {/* Active Customer Info & Direct Access Control Strip */}
                   {activeSession && (
-                    <div className="pt-2 border-t border-[#EFECE6] flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+                    <div
+                      className={`${
+                        mobileCustomerInfoOpen ? 'flex' : 'hidden md:flex'
+                      } pt-2 border-t border-[#EFECE6] flex-wrap items-center justify-between gap-2 text-[11.5px] max-h-[38dvh] md:max-h-none overflow-y-auto md:overflow-visible`}
+                    >
                       <div className="flex items-center gap-2 min-w-0">
                         {(activeChatUserRecord?.verificationPhotoUrl ||
                           activeChatUserRecord?.avatarUrl ||
@@ -5348,19 +5530,28 @@ export function AdminConsoleModal({
                                       {(m.voice.waveform && m.voice.waveform.length > 0
                                         ? m.voice.waveform.slice(0, 14)
                                         : [0.35, 0.7, 0.5, 0.9, 0.6, 0.85, 0.45, 0.75, 0.55, 0.8, 0.4, 0.65]
-                                      ).map((bar, idx) => (
-                                        <span
-                                          key={idx}
-                                          className={`w-[2.5px] rounded-full transition-all ${
-                                            playingAdminMsgId === m.id
-                                              ? 'bg-[#10B981]'
-                                              : isBot
-                                                ? 'bg-white/60'
-                                                : 'bg-[#8A7452]/70'
-                                          }`}
-                                          style={{ height: `${Math.max(5, Math.round(bar * 18))}px` }}
-                                        />
-                                      ))}
+                                      ).map((bar, idx) => {
+                                        const norm = Number.isFinite(bar)
+                                          ? bar > 1
+                                            ? Math.min(1, bar / 100)
+                                            : Math.max(0.15, bar)
+                                          : 0.4;
+                                        return (
+                                          <span
+                                            key={idx}
+                                            className={`w-[2.5px] rounded-full transition-all ${
+                                              playingAdminMsgId === m.id
+                                                ? 'bg-[#10B981]'
+                                                : isBot
+                                                  ? 'bg-white/60'
+                                                  : 'bg-[#8A7452]/70'
+                                            }`}
+                                            style={{
+                                              height: `${Math.max(5, Math.min(24, Math.round(norm * 18)))}px`,
+                                            }}
+                                          />
+                                        );
+                                      })}
                                     </div>
                                     <span className="text-[11px] font-mono-tabular font-semibold shrink-0 inline-flex items-center gap-1">
                                       <Mic className="w-3 h-3 text-[#10B981]" />
@@ -6457,7 +6648,7 @@ export function AdminConsoleModal({
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[12px] font-semibold text-[#171614] inline-flex items-center gap-1.5">
                             <Phone className="w-3.5 h-3.5 text-[#8A7452]" />
-                            <span>{isZh ? '人物接待号（自动发出 / 客服申请）' : 'Direct Receptionist Contact'}</span>
+                            <span>{isZh ? '人物直连飞机 / WS（聊天解锁分享）' : 'Direct TG / WhatsApp Contact'}</span>
                           </span>
                           <span
                             className={`text-[11px] font-semibold ${
@@ -6466,11 +6657,11 @@ export function AdminConsoleModal({
                           >
                             {hasConfiguredDirect
                               ? isZh
-                                ? '已配置 · 自动发送'
-                                : 'Auto-share ON'
+                                ? '已配置 · 聊天解锁分享'
+                                : 'Auto-Unlock ON'
                               : isZh
-                                ? '未配置 · 转客服申请'
-                                : 'Routes to Support'}
+                                ? '未配置 · 引导用户留号'
+                                : 'User Submit Mode'}
                           </span>
                         </div>
 
@@ -6555,6 +6746,7 @@ export function AdminConsoleModal({
               </div>
             </div>
           )}
+          </AdminTabErrorBoundary>
         </>
       )}
     </div>

@@ -37,7 +37,7 @@ export function BookingSection({
   const [selectedCompanionId, setSelectedCompanionId] = useState<string>(
     exclusiveCompanionId ?? companions[0]?.id ?? PROFILES[0].id
   );
-  const [inlineContact, setInlineContact] = useState(telegramAccount ?? '');
+  const [inlineContact, setInlineContact] = useState('');
   const [fullname, setFullname] = useState('');
   const [city, setCity] = useState('');
   const [meetingTime, setMeetingTime] = useState('');
@@ -60,12 +60,6 @@ export function BookingSection({
     }
   }, [exclusiveCompanionId]);
 
-  useEffect(() => {
-    if (telegramAccount && !inlineContact.trim()) {
-      setInlineContact(telegramAccount);
-    }
-  }, [telegramAccount]);
-
   const activeCompanionId = exclusiveCompanionId ?? selectedCompanionId;
   const activeCompanion =
     companions.find((p) => p.id === activeCompanionId) ?? companions[0] ?? PROFILES[0];
@@ -73,7 +67,7 @@ export function BookingSection({
   const handleBookingSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
-    const effectiveContact = (inlineContact.trim() || telegramAccount || '').trim();
+    const effectiveContact = inlineContact.trim();
     if (!effectiveContact || effectiveContact.length < 3) {
       setFormError(
         lang === 'zh'

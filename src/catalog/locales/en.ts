@@ -129,6 +129,7 @@ export const en: Record<string, string> = {
     'To protect genuine conversation quality, members connect exclusively with one companion at a time.',
   'excl.currentLabel': 'Currently Connected',
   'excl.continueBtn': 'Continue with {name}',
+  'excl.openChat': 'Resume Chat with {name}',
   'excl.csBtn': 'Contact Concierge @Wendy990031',
   'excl.lockedHardNote':
     'Your booking or verification lock with {name} is active. Contact concierge if you need assistance.',

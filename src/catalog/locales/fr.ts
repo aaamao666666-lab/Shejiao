@@ -31,6 +31,7 @@ export const fr: Record<string, string> = {
   'excl.badge': 'PROTECTION 1-À-1',
   'excl.title': 'Compagne exclusive verrouillée',
   'excl.desc': 'Avant approbation par l’administrateur, vous ne pouvez échanger qu’avec 1 seule personne.',
+  'excl.openChat': 'Reprendre avec {name}',
   'msg.title': 'Messages & Réservations',
   'travel.title': 'Studio Voyage & Art de vivre',
   'book.title': 'Réservation privée',

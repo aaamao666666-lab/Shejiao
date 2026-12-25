@@ -103,7 +103,7 @@ export function MessagesHub({
               onClick={() => onStartChat(lockedProfile)}
               className="h-9 px-4 rounded-lg bg-[#171614] text-white text-[12.5px] font-semibold hover:bg-[#2E2C28] whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {t('excl.openChat')}
+              {t('excl.openChat', { name: lockedProfile.firstName })}
             </button>
           )}
         </div>

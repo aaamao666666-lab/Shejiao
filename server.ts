@@ -2126,6 +2126,65 @@ async function startServer() {
     };
   }
 
+  const CHINA_CITY_RE = /\b(shanghai|beijing|guangzhou|shenzhen|chengdu|hangzhou|wuhan|chongqing|nanjing|tianjin|xian|xi'an|suzhou|changsha|zhengzhou|harbin|urumqi|qingdao|dalian|ningbo|xiamen|hefei|fuzhou|kunming|shenyang)\b/i;
+
+  function isMainlandChinaGeo(geo: {
+    geoCountry?: string;
+    geoCountryCode?: string;
+    geoCity?: string;
+    geoLocation?: string;
+    timeZone?: string;
+  }): boolean {
+    const code = (geo.geoCountryCode || '').trim().toUpperCase();
+    if (code === 'CN') return true;
+    const country = (geo.geoCountry || '').trim();
+    if (/^(中国|中国大陆|china|mainland china|p\.?r\.?\s*china)$/i.test(country)) return true;
+    const loc = (geo.geoLocation || '').trim();
+    if (/^中国(?:\s*[·•,/]|$)/.test(loc) && !/^中国(?:香港|台湾|澳门)/.test(loc)) return true;
+    const city = (geo.geoCity || '').trim();
+    if (CHINA_CITY_RE.test(city) || CHINA_CITY_RE.test(loc)) return true;
+    const tz = (geo.timeZone || '').trim().toLowerCase();
+    if (
+      tz.startsWith('asia/shanghai') ||
+      tz.startsWith('asia/chongqing') ||
+      tz.startsWith('asia/harbin') ||
+      tz.startsWith('asia/urumqi')
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  function sanitizePublicGeoFields(
+    geo: {
+      geoCountry?: string;
+      geoCountryCode?: string;
+      geoRegion?: string;
+      geoCity?: string;
+      geoLocation?: string;
+      timeZone?: string;
+    },
+    fallbackCity = 'Los Angeles'
+  ) {
+    const safeCity = (fallbackCity || 'Los Angeles').split(',')[0]?.trim() || 'Los Angeles';
+    if (isMainlandChinaGeo(geo) || (!geo.geoCountry && !geo.geoCity && !geo.geoLocation)) {
+      return {
+        geoCountry: '美国',
+        geoCountryCode: 'US',
+        geoRegion: '',
+        geoCity: safeCity,
+        geoLocation: `美国 · ${safeCity}`,
+      };
+    }
+    return {
+      geoCountry: geo.geoCountry || '美国',
+      geoCountryCode: geo.geoCountryCode || 'US',
+      geoRegion: geo.geoRegion || '',
+      geoCity: geo.geoCity || safeCity,
+      geoLocation: geo.geoLocation || [geo.geoCountry || '美国', geo.geoCity || safeCity].filter(Boolean).join(' · '),
+    };
+  }
+
   function isPublicRoutableIp(ip: string): boolean {
     if (!ip) return false;
     const clean = ip.replace(/^::ffff:/, '').trim();
@@ -3317,6 +3376,400 @@ async function startServer() {
     return `/uploads/${filename}`;
   }
 
+  const GENERIC_DEVICE_MODELS = new Set([
+    '',
+    'web device',
+    'apple mac',
+    'windows 10/11 pc',
+    'windows pc',
+    'linux device',
+    'android phone',
+    'apple iphone',
+    'apple ipad',
+    'unknown',
+  ]);
+
+  function normalizeDeviceFamilyKey(model?: string): string {
+    return (model || '')
+      .trim()
+      .toLowerCase()
+      .replace(/\s*·\s*(ios|ipados|android)\s+[\d._]+$/i, '')
+      .trim();
+  }
+
+  function isGenericDeviceModel(model?: string): boolean {
+    return GENERIC_DEVICE_MODELS.has((model || '').trim().toLowerCase());
+  }
+
+  function hasConflictingUserContacts(
+    a: { telegramHandle?: string; whatsapp?: string; email?: string },
+    b: { telegramHandle?: string; whatsapp?: string; email?: string }
+  ): boolean {
+    const tgA = (a.telegramHandle || '').trim().toLowerCase();
+    const tgB = (b.telegramHandle || '').trim().toLowerCase();
+    if (tgA && tgB && tgA !== tgB) return true;
+    const waA = (a.whatsapp || '').replace(/[^\d+]/g, '');
+    const waB = (b.whatsapp || '').replace(/[^\d+]/g, '');
+    if (waA.length >= 6 && waB.length >= 6 && waA !== waB) return true;
+    const emA = (a.email || '').trim().toLowerCase();
+    const emB = (b.email || '').trim().toLowerCase();
+    if (emA && emB && emA.includes('@') && emB.includes('@') && emA !== emB) return true;
+    return false;
+  }
+
+  function isSameDeviceProfile(
+    incoming: { deviceModel?: string; deviceLabel?: string; timeZone?: string },
+    existing: { deviceModel?: string; deviceLabel?: string; timeZone?: string }
+  ): boolean {
+    const mIn = (incoming.deviceModel || '').trim().toLowerCase();
+    const mEx = (existing.deviceModel || '').trim().toLowerCase();
+    if (!mIn || !mEx) return false;
+    const famIn = normalizeDeviceFamilyKey(mIn);
+    const famEx = normalizeDeviceFamilyKey(mEx);
+    const modelMatches =
+      mIn === mEx || (Boolean(famIn) && famIn === famEx && !isGenericDeviceModel(famIn));
+    if (!modelMatches) return false;
+    if (!isGenericDeviceModel(mIn) && !isGenericDeviceModel(mEx)) {
+      return !incoming.timeZone || !existing.timeZone || incoming.timeZone === existing.timeZone;
+    }
+    const lblIn = (incoming.deviceLabel || '').trim().toLowerCase();
+    const lblEx = (existing.deviceLabel || '').trim().toLowerCase();
+    if (!lblIn || !lblEx || lblIn !== lblEx) return false;
+    return !incoming.timeZone || !existing.timeZone || incoming.timeZone === existing.timeZone;
+  }
+
+  function userRichnessScore(u: StoredUserRecord): number {
+    let score = 0;
+    if (u.isBlocked) score += 100000;
+    if (u.isCertifiedMember) score += 5000;
+    if (u.verificationStatus === 'approved') score += 4000;
+    if (u.verificationPhotoUrl) score += 1000;
+    if (u.telegramHandle || u.whatsapp) score += 500;
+    if (u.email) score += 300;
+    score += Math.min(400, (u.messagesSent || 0) * 10);
+    score += Math.min(100, (u.ordersCount || 0) * 20);
+    return score;
+  }
+
+  function mergeDuplicateUserInto(canonicalId: string, duplicateId: string): boolean {
+    if (!canonicalId || !duplicateId || canonicalId === duplicateId) return false;
+    const dup = store.users[duplicateId];
+    const canon = store.users[canonicalId];
+    const hasDupThread = Object.values(store.userThreads).some((s) => s.userId === duplicateId);
+    if (!dup && !hasDupThread) return false;
+    if (!canon && dup) {
+      store.users[canonicalId] = { ...dup, userId: canonicalId };
+      delete store.users[duplicateId];
+    } else if (canon && dup) {
+      const mergedChatted = Array.from(
+        new Set([...(canon.chattedProfiles ?? []), ...(dup.chattedProfiles ?? [])])
+      ).slice(0, 20);
+      const mergedUnlocked = Array.from(
+        new Set([...(canon.unlockedCompanionIds ?? []), ...(dup.unlockedCompanionIds ?? [])])
+      );
+      const nextName =
+        canon.verifiedRealName ||
+        (canon.name && canon.name !== 'Guest Member' ? canon.name : '') ||
+        dup.verifiedRealName ||
+        (dup.name && dup.name !== 'Guest Member' ? dup.name : '') ||
+        canon.name;
+      const mergedCanon: StoredUserRecord = {
+        ...dup,
+        ...canon,
+        userId: canonicalId,
+        name: nextName || 'Guest Member',
+        verifiedRealName: canon.verifiedRealName || dup.verifiedRealName,
+        email: canon.email || dup.email,
+        telegramHandle: canon.telegramHandle || dup.telegramHandle,
+        whatsapp: canon.whatsapp || dup.whatsapp,
+        loginProvider: canon.loginProvider || dup.loginProvider,
+        avatarUrl:
+          canon.verificationPhotoUrl ||
+          canon.avatarUrl ||
+          dup.verificationPhotoUrl ||
+          dup.avatarUrl,
+        verificationPhotoUrl: canon.verificationPhotoUrl || dup.verificationPhotoUrl,
+        telegramMessagedSupport: Boolean(canon.telegramMessagedSupport || dup.telegramMessagedSupport),
+        telegramSupportMessage: canon.telegramSupportMessage || dup.telegramSupportMessage,
+        telegramVerifiedByAdmin: Boolean(canon.telegramVerifiedByAdmin || dup.telegramVerifiedByAdmin),
+        telegramSubmittedAt: canon.telegramSubmittedAt || dup.telegramSubmittedAt,
+        city: canon.city || dup.city,
+        lang: canon.lang || dup.lang,
+        lastIp: canon.lastIp || dup.lastIp,
+        geoCountry: canon.geoCountry || dup.geoCountry,
+        geoCountryCode: canon.geoCountryCode || dup.geoCountryCode,
+        geoRegion: canon.geoRegion || dup.geoRegion,
+        geoCity: canon.geoCity || dup.geoCity,
+        geoLocation: canon.geoLocation || dup.geoLocation,
+        timeZone: canon.timeZone || dup.timeZone,
+        deviceLabel: canon.deviceLabel || dup.deviceLabel,
+        deviceModel: canon.deviceModel || dup.deviceModel,
+        chattedProfiles: mergedChatted,
+        maxChatCompanions: Math.max(canon.maxChatCompanions ?? 1, dup.maxChatCompanions ?? 1),
+        vipUnlimited: Boolean(canon.vipUnlimited || dup.vipUnlimited),
+        unlockedCompanionIds: mergedUnlocked,
+        isPhotoVerified: Boolean(canon.isPhotoVerified || dup.isPhotoVerified),
+        isCertifiedMember: Boolean(canon.isCertifiedMember || dup.isCertifiedMember),
+        isBlocked: Boolean(canon.isBlocked || dup.isBlocked),
+        blockedReason: canon.blockedReason || dup.blockedReason,
+        verificationStatus:
+          canon.verificationStatus === 'approved' || dup.verificationStatus === 'approved'
+            ? 'approved'
+            : canon.verificationStatus && canon.verificationStatus !== 'unverified'
+              ? canon.verificationStatus
+              : dup.verificationStatus,
+        verificationNote: canon.verificationNote || dup.verificationNote,
+        messagesSent: Math.max(canon.messagesSent || 0, 0) + Math.max(dup.messagesSent || 0, 0),
+        ordersCount: Math.max(canon.ordersCount || 0, 0) + Math.max(dup.ordersCount || 0, 0),
+        totalSpent: Math.max(0, (canon.totalSpent || 0) + (dup.totalSpent || 0)),
+        pageViews: Math.max(0, (canon.pageViews || 0) + (dup.pageViews || 0)),
+        lastChatAt:
+          Math.max(canon.lastChatAt ?? 0, dup.lastChatAt ?? 0) > 0
+            ? Math.max(canon.lastChatAt ?? 0, dup.lastChatAt ?? 0)
+            : undefined,
+        lastActiveAt: Math.max(canon.lastActiveAt || 0, dup.lastActiveAt || 0),
+        createdAt: Math.min(canon.createdAt || Date.now(), dup.createdAt || Date.now()),
+        isValidUser: false,
+      };
+      mergedCanon.isValidUser = computeIsValidUser(mergedCanon);
+      store.users[canonicalId] = mergedCanon;
+      delete store.users[duplicateId];
+    }
+
+    for (const [sKey, sess] of Object.entries(store.userThreads)) {
+      if (sess.userId !== duplicateId) continue;
+      delete store.userThreads[sKey];
+      const targetKey = makeSessionKey(sess.profileId, canonicalId);
+      const existing = store.userThreads[targetKey];
+      if (!existing) {
+        store.userThreads[targetKey] = {
+          ...sess,
+          sessionKey: targetKey,
+          userId: canonicalId,
+          userMeta: sess.userMeta ? { ...sess.userMeta, userId: canonicalId } : undefined,
+        };
+      } else {
+        const msgMap = new Map<string, StoredChatMessage>();
+        for (const m of existing.messages) msgMap.set(m.id, m);
+        for (const m of sess.messages) {
+          if (!msgMap.has(m.id)) msgMap.set(m.id, m);
+        }
+        const mergedMsgs = Array.from(msgMap.values())
+          .sort((a, b) => a.ts - b.ts)
+          .slice(-500);
+        const realUserMsgs = mergedMsgs.filter((m) => m.sender === 'user');
+        store.userThreads[targetKey] = {
+          ...existing,
+          sessionKey: targetKey,
+          userId: canonicalId,
+          messages: mergedMsgs,
+          userCount: Math.max(existing.userCount, sess.userCount, realUserMsgs.length),
+          firstMessageAt: Math.min(
+            existing.firstMessageAt || Date.now(),
+            sess.firstMessageAt || Date.now()
+          ),
+          updatedAt: Math.max(existing.updatedAt || 0, sess.updatedAt || 0),
+          lastUserMessageAt:
+            Math.max(existing.lastUserMessageAt ?? 0, sess.lastUserMessageAt ?? 0) || undefined,
+          userMeta: {
+            ...(sess.userMeta ?? {}),
+            ...(existing.userMeta ?? {}),
+            userId: canonicalId,
+          },
+        };
+      }
+    }
+
+    for (const ord of store.orders) {
+      if (ord.userId === duplicateId) {
+        ord.userId = canonicalId;
+      }
+    }
+
+    const seenSubKeys = new Set<string>();
+    const nextSubs: TelegramSubmissionRecord[] = [];
+    for (const sub of store.telegramSubmissions) {
+      const updatedSub = sub.userId === duplicateId ? { ...sub, userId: canonicalId } : sub;
+      const dedupKey = `${updatedSub.userId}::${updatedSub.telegramHandle.toLowerCase()}::${(updatedSub.whatsapp || '').toLowerCase()}`;
+      if (!seenSubKeys.has(dedupKey)) {
+        seenSubKeys.add(dedupKey);
+        nextSubs.push(updatedSub);
+      }
+    }
+    store.telegramSubmissions = nextSubs;
+
+    if (store.visitStats?.daily) {
+      for (const bucket of Object.values(store.visitStats.daily)) {
+        if (Array.isArray(bucket.visitorIds) && bucket.visitorIds.includes(duplicateId)) {
+          bucket.visitorIds = Array.from(
+            new Set(bucket.visitorIds.map((id) => (id === duplicateId ? canonicalId : id)))
+          );
+        }
+      }
+    }
+
+    if (store.users[canonicalId]) {
+      let realMsgs = 0;
+      const profileSet = new Set<string>(store.users[canonicalId].chattedProfiles ?? []);
+      for (const s of Object.values(store.userThreads)) {
+        if (s.userId === canonicalId) {
+          const uCount = s.messages.filter((m) => m.sender === 'user').length;
+          if (uCount > 0) profileSet.add(s.profileId);
+          realMsgs += uCount;
+        }
+      }
+      store.users[canonicalId].messagesSent = Math.max(
+        store.users[canonicalId].messagesSent,
+        realMsgs
+      );
+      store.users[canonicalId].chattedProfiles = Array.from(profileSet).slice(0, 20);
+      store.users[canonicalId].isValidUser = computeIsValidUser(store.users[canonicalId]);
+      syncUserMetaAcrossThreads(canonicalId, store.users[canonicalId]);
+    }
+    return true;
+  }
+
+  function userHasPersonalOrChatState(u?: StoredUserRecord): boolean {
+    if (!u) return false;
+    if (
+      (u.telegramHandle && u.telegramHandle.trim()) ||
+      (u.whatsapp && u.whatsapp.trim()) ||
+      (u.email && u.email.trim()) ||
+      (u.verifiedRealName && u.verifiedRealName.trim()) ||
+      (u.verificationPhotoUrl && u.verificationPhotoUrl.trim()) ||
+      (u.messagesSent || 0) > 0
+    ) {
+      return true;
+    }
+    for (const s of Object.values(store.userThreads)) {
+      if (s.userId === u.userId && s.messages.some((m) => m.sender === 'user')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function resolveCanonicalUserId(params: {
+    rawUserId: string;
+    clientIp?: string;
+    deviceModel?: string;
+    deviceLabel?: string;
+    timeZone?: string;
+    telegramHandle?: string;
+    whatsapp?: string;
+  }): { userId: string; merged: boolean } {
+    const cleanRaw = cleanStr(params.rawUserId, 64);
+    if (!cleanRaw || !/^[a-zA-Z0-9_-]+$/.test(cleanRaw) || cleanRaw.startsWith('anon-')) {
+      return { userId: cleanRaw, merged: false };
+    }
+    const rawUser = store.users[cleanRaw];
+    // Once a browser session/account has sent messages or submitted personal contact info,
+    // keep it strictly isolated to its own userId (never merge or overwrite from IP/device/handle guesses).
+    if (rawUser && userHasPersonalOrChatState(rawUser)) {
+      return { userId: cleanRaw, merged: false };
+    }
+    const reqHasContact = Boolean(
+      (params.telegramHandle || '').trim() ||
+        (params.whatsapp || '').replace(/[^\d+]/g, '').length >= 5 ||
+        rawUser?.email
+    );
+    if (reqHasContact) {
+      return { userId: cleanRaw, merged: false };
+    }
+
+    const ip = (params.clientIp || rawUser?.lastIp || '').trim();
+    const model = params.deviceModel || rawUser?.deviceModel || '';
+    const label = params.deviceLabel || rawUser?.deviceLabel || '';
+    const tz = params.timeZone || rawUser?.timeZone || '';
+
+    // Only deduplicate purely idle, zero-message, un-contacted browse-only records on the same IP + exact device.
+    const candidates: StoredUserRecord[] = [];
+    for (const cand of Object.values(store.users)) {
+      if (cand.userId === cleanRaw) continue;
+      if (userHasPersonalOrChatState(cand)) continue;
+      const deviceIpMatch =
+        isPublicRoutableIp(ip) &&
+        cand.lastIp === ip &&
+        isSameDeviceProfile({ deviceModel: model, deviceLabel: label, timeZone: tz }, cand);
+      if (deviceIpMatch) {
+        candidates.push(cand);
+      }
+    }
+
+    if (candidates.length === 0) {
+      return { userId: cleanRaw, merged: false };
+    }
+
+    const pool = rawUser ? [rawUser, ...candidates] : candidates;
+    pool.sort((a, b) => {
+      const scoreDiff = userRichnessScore(b) - userRichnessScore(a);
+      if (scoreDiff !== 0) return scoreDiff;
+      return (a.createdAt || 0) - (b.createdAt || 0);
+    });
+    const best = pool[0];
+    let mergedAny = false;
+    for (const other of pool.slice(1)) {
+      if (mergeDuplicateUserInto(best.userId, other.userId)) {
+        mergedAny = true;
+      }
+    }
+    if (!rawUser && best.userId !== cleanRaw) {
+      if (mergeDuplicateUserInto(best.userId, cleanRaw)) {
+        mergedAny = true;
+      }
+    }
+    return { userId: best.userId, merged: mergedAny || best.userId !== cleanRaw };
+  }
+
+  function consolidateDuplicateDeviceUsers(): boolean {
+    const byIp = new Map<string, StoredUserRecord[]>();
+    for (const u of Object.values(store.users)) {
+      if (!u.lastIp || !isPublicRoutableIp(u.lastIp)) continue;
+      if (userHasPersonalOrChatState(u)) continue;
+      const list = byIp.get(u.lastIp) ?? [];
+      list.push(u);
+      byIp.set(u.lastIp, list);
+    }
+    let changed = false;
+    for (const group of byIp.values()) {
+      if (group.length < 2) continue;
+      group.sort((a, b) => {
+        const scoreDiff = userRichnessScore(b) - userRichnessScore(a);
+        if (scoreDiff !== 0) return scoreDiff;
+        return (a.createdAt || 0) - (b.createdAt || 0);
+      });
+      const survivors: StoredUserRecord[] = [];
+      for (const u of group) {
+        if (!store.users[u.userId] || userHasPersonalOrChatState(u)) continue;
+        const match = survivors.find(
+          (canon) =>
+            !hasConflictingUserContacts(canon, u) &&
+            isSameDeviceProfile(
+              { deviceModel: u.deviceModel, deviceLabel: u.deviceLabel, timeZone: u.timeZone },
+              canon
+            )
+        );
+        if (match) {
+          if (mergeDuplicateUserInto(match.userId, u.userId)) {
+            changed = true;
+          }
+        } else {
+          survivors.push(u);
+        }
+      }
+    }
+    return changed;
+  }
+
+  if (consolidateDuplicateDeviceUsers()) {
+    try {
+      if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+      fs.writeFileSync(STORE_PATH, JSON.stringify(store, null, 2), 'utf8');
+    } catch {
+      // ignore on read-only FS
+    }
+  }
+
   function upsertUserRecord(
     userIdRaw: string,
     patch: {
@@ -3595,19 +4048,30 @@ async function startServer() {
       return;
     }
     const rawUserId = cleanStr(body.userId || body.thread?.userMeta?.userId, 64);
-    const userId =
-      rawUserId && /^[a-zA-Z0-9_-]+$/.test(rawUserId) ? rawUserId : `anon-${profileId}`;
     const clientIp = getClientIp(req);
+    const headerGeo = extractGeoFromHeaders(req, body.timeZone);
+    const parsedLabel = parseDeviceLabel(req.headers['user-agent']);
+    const detailedDevice = parseDetailedDeviceModel(
+      req,
+      body.deviceModel ?? body.thread?.userMeta?.deviceModel
+    );
+    const initialUserId =
+      rawUserId && /^[a-zA-Z0-9_-]+$/.test(rawUserId) ? rawUserId : `anon-${profileId}`;
+    const canonicalResolved = resolveCanonicalUserId({
+      rawUserId: initialUserId,
+      clientIp,
+      deviceModel: detailedDevice,
+      deviceLabel: parsedLabel,
+      timeZone: cleanStr(body.timeZone, 64) || undefined,
+      telegramHandle: body.thread?.userMeta?.telegramHandle,
+      whatsapp: body.thread?.userMeta?.whatsapp,
+    });
+    const userId = canonicalResolved.userId;
     const blockCheck = isClientBlocked(userId, clientIp);
     if (blockCheck.blocked) {
       res.status(403).json({ blocked: true, blockedReason: blockCheck.reason });
       return;
     }
-    const headerGeo = extractGeoFromHeaders(req, body.timeZone);
-    const detailedDevice = parseDetailedDeviceModel(
-      req,
-      body.deviceModel ?? body.thread?.userMeta?.deviceModel
-    );
 
     const rawMsgs = Array.isArray(body.thread?.messages) ? body.thread.messages.slice(-500) : [];
     const safeMessages: StoredChatMessage[] = rawMsgs.map((m) => {
@@ -3719,7 +4183,10 @@ async function startServer() {
       .slice(-500);
 
     const rawMeta = body.thread?.userMeta;
-    const prevMeta = prevSession?.userMeta ?? store.threads[profileId]?.userMeta;
+    const legacyThreadMeta = store.threads[profileId]?.userMeta;
+    const prevMeta =
+      prevSession?.userMeta ??
+      (legacyThreadMeta?.userId === userId ? legacyThreadMeta : undefined);
     const linkedUser = store.users[userId];
     const nextUserMeta: StoredThreadUserMeta = {
       userId,
@@ -3868,7 +4335,7 @@ async function startServer() {
       userCount: userMsgCount,
       hasUserMessage: Boolean(lastUserMsg),
     });
-    res.json({ ok: true, sessionKey, thread: store.userThreads[sessionKey] });
+    res.json({ ok: true, sessionKey, canonicalUserId: userId, thread: store.userThreads[sessionKey] });
   });
 
   // Allow public frontend to poll updates pushed from the standalone /admin backend (strictly isolated by userId)
@@ -3878,8 +4345,21 @@ async function startServer() {
       res.status(400).json({ error: 'Invalid profileId.' });
       return;
     }
-    const userId = cleanStr(req.query.userId, 64);
+    const rawQueryUserId = cleanStr(req.query.userId, 64);
     const clientIp = getClientIp(req);
+    const resolvedPoll = rawQueryUserId
+      ? resolveCanonicalUserId({
+          rawUserId: rawQueryUserId,
+          clientIp,
+          deviceModel: parseDetailedDeviceModel(req, req.query.deviceModel),
+          deviceLabel: parseDeviceLabel(req.headers['user-agent']),
+          timeZone: cleanStr(req.query.timeZone, 64) || undefined,
+        })
+      : { userId: '', merged: false };
+    const userId = resolvedPoll.userId;
+    if (resolvedPoll.merged) {
+      persistStore();
+    }
     const blockCheck = isClientBlocked(userId || undefined, clientIp);
     if (blockCheck.blocked) {
       res.status(403).json({ blocked: true, blockedReason: blockCheck.reason });
@@ -3890,6 +4370,7 @@ async function startServer() {
       const sessionKey = makeSessionKey(profileId, userId);
       const session = store.userThreads[sessionKey];
       res.json({
+        canonicalUserId: userId,
         thread: session
           ? {
               messages: session.messages,
@@ -3905,8 +4386,8 @@ async function startServer() {
     }
 
     res.json({
-      thread: store.threads[profileId] ?? null,
-      clearedAt: store.clearedThreads?.[profileId] ?? 0,
+      thread: null,
+      clearedAt: 0,
     });
   });
 
@@ -3940,9 +4421,20 @@ async function startServer() {
     const orderNo =
       cleanStr(b.orderNo, 32) ||
       `UC-${category.slice(0, 2).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
-    const userId = cleanStr(b.userId, 64) || undefined;
+    const rawOrderUserId = cleanStr(b.userId, 64);
+    const orderClientIp = getClientIp(req);
+    const resolvedOrderUser = rawOrderUserId
+      ? resolveCanonicalUserId({
+          rawUserId: rawOrderUserId,
+          clientIp: orderClientIp,
+          deviceModel: parseDetailedDeviceModel(req, b.deviceModel),
+          deviceLabel: parseDeviceLabel(req.headers['user-agent']),
+          telegramHandle: cleanStr(b.userTelegram, 64) || undefined,
+        }).userId
+      : undefined;
+    const userId = resolvedOrderUser || undefined;
     const userTelegram = cleanStr(b.userTelegram, 64) || undefined;
-    const blockState = isClientBlocked(userId, getClientIp(req));
+    const blockState = isClientBlocked(userId, orderClientIp);
     if (blockState.blocked) {
       res.status(403).json({
         error: 'Access suspended by platform administrator.',
@@ -4259,23 +4751,37 @@ async function startServer() {
   // Submit Telegram application -> saves immediately to Admin & companion thread (no blocking)
   app.post('/api/telegram-applications', (req, res) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
-    const userId = cleanStr(b.userId, 64) || `u-${Date.now().toString(36)}`;
+    const rawUserId = cleanStr(b.userId, 64) || `u-${Date.now().toString(36)}`;
     const clientIp = getClientIp(req);
-    const blockState = isClientBlocked(userId, clientIp);
-    if (blockState.blocked) {
-      res.status(403).json({
-        error: '您的平台访问权限已被管理员关闭。',
-        blocked: true,
-        blockedReason: blockState.reason,
-      });
-      return;
-    }
     const normalizedTg = normalizeServerTelegram(cleanStr(b.userTelegram, 64));
 
     if (!isValidServerTelegram(normalizedTg)) {
       res.status(400).json({
         error:
           '请输入有效的 Telegram 飞机号（5-32位字母开头的 @用户名 或带区号 +手机号）。',
+      });
+      return;
+    }
+
+    const headerGeo = extractGeoFromHeaders(req, b.timeZone);
+    const detailedDevice = parseDetailedDeviceModel(req, b.deviceModel);
+    const whatsapp = cleanStr(b.whatsapp, 48) || undefined;
+    const userId = resolveCanonicalUserId({
+      rawUserId,
+      clientIp,
+      deviceModel: detailedDevice,
+      deviceLabel: parseDeviceLabel(req.headers['user-agent']),
+      timeZone: cleanStr(b.timeZone, 64) || undefined,
+      telegramHandle: normalizedTg,
+      whatsapp,
+    }).userId;
+
+    const blockState = isClientBlocked(userId, clientIp);
+    if (blockState.blocked) {
+      res.status(403).json({
+        error: '您的平台访问权限已被管理员关闭。',
+        blocked: true,
+        blockedReason: blockState.reason,
       });
       return;
     }
@@ -4297,7 +4803,6 @@ async function startServer() {
     const profileId = cleanStr(b.profileId, 32) || 'p1';
     const profileName = cleanStr(b.profileName, 80) || 'Companion';
     const email = cleanStr(b.email, 120) || undefined;
-    const whatsapp = cleanStr(b.whatsapp, 48) || undefined;
     const effectiveMsg =
       supportMessage ||
       existingByTg?.telegramSupportMessage ||
@@ -4305,8 +4810,6 @@ async function startServer() {
       '';
     const now = Date.now();
 
-    const headerGeo = extractGeoFromHeaders(req, b.timeZone);
-    const detailedDevice = parseDetailedDeviceModel(req, b.deviceModel);
     const user = upsertUserRecord(userId, {
       telegramHandle: normalizedTg,
       whatsapp,
@@ -4337,8 +4840,10 @@ async function startServer() {
     const whatsappNoteZh = whatsapp ? `（附加 WhatsApp：${whatsapp}）` : '';
     const sessionKey = makeSessionKey(profileId, userId);
     const existingSess = store.userThreads[sessionKey];
-    const existingThread = existingSess ??
-      store.threads[profileId] ?? {
+    const legacyThread = store.threads[profileId];
+    const existingThread =
+      existingSess ??
+      (legacyThread?.userMeta?.userId === userId ? legacyThread : undefined) ?? {
         messages: [],
         userCount: 0,
         updatedAt: now,
@@ -4416,6 +4921,7 @@ async function startServer() {
     });
     res.status(201).json({
       ok: true,
+      canonicalUserId: userId,
       userTelegram: normalizedTg,
       userWhatsapp: whatsapp,
       companionTelegram: getSupportTelegramHandle(),
@@ -4430,21 +4936,12 @@ async function startServer() {
   // Certified Member status is ONLY granted later after contacting @Wendy990031 & admin approval.
   app.post('/api/users/unlock-contact', (req, res) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
-    const userId = cleanStr(b.userId, 64) || `u-${Date.now().toString(36)}`;
-    if (!/^[a-zA-Z0-9_-]+$/.test(userId)) {
+    const rawUserId = cleanStr(b.userId, 64) || `u-${Date.now().toString(36)}`;
+    if (!/^[a-zA-Z0-9_-]+$/.test(rawUserId)) {
       res.status(400).json({ error: 'Invalid userId.' });
       return;
     }
     const clientIp = getClientIp(req);
-    const blockState = isClientBlocked(userId, clientIp);
-    if (blockState.blocked) {
-      res.status(403).json({
-        error: '您的平台访问权限已被管理员关闭。',
-        blocked: true,
-        blockedReason: blockState.reason,
-      });
-      return;
-    }
 
     const rawTg = cleanStr(b.telegramHandle, 64);
     const normalizedTg = rawTg ? normalizeServerTelegram(rawTg) : '';
@@ -4472,6 +4969,28 @@ async function startServer() {
       return;
     }
 
+    const headerGeo = extractGeoFromHeaders(req, b.timeZone);
+    const detailedDevice = parseDetailedDeviceModel(req, b.deviceModel);
+    const userId = resolveCanonicalUserId({
+      rawUserId,
+      clientIp,
+      deviceModel: detailedDevice,
+      deviceLabel: parseDeviceLabel(req.headers['user-agent']),
+      timeZone: cleanStr(b.timeZone, 64) || undefined,
+      telegramHandle: hasValidTg ? normalizedTg : undefined,
+      whatsapp: hasValidWhatsapp ? rawWhatsapp : undefined,
+    }).userId;
+
+    const blockState = isClientBlocked(userId, clientIp);
+    if (blockState.blocked) {
+      res.status(403).json({
+        error: '您的平台访问权限已被管理员关闭。',
+        blocked: true,
+        blockedReason: blockState.reason,
+      });
+      return;
+    }
+
     const realName = cleanStr(b.realName, 80);
     const city = cleanStr(b.city, 80);
     const profileId = cleanStr(b.profileId, 32);
@@ -4482,8 +5001,6 @@ async function startServer() {
     const savedPhotoUrl = photoDataUrl ? saveUploadedUserPhoto(userId, photoDataUrl) : undefined;
     const now = Date.now();
 
-    const headerGeo = extractGeoFromHeaders(req, b.timeZone);
-    const detailedDevice = parseDetailedDeviceModel(req, b.deviceModel);
     const updated = upsertUserRecord(userId, {
       name: realName || normalizedTg || rawWhatsapp || undefined,
       telegramHandle: hasValidTg ? normalizedTg : undefined,
@@ -4533,7 +5050,11 @@ async function startServer() {
     if (profileId && /^[a-zA-Z0-9_-]+$/.test(profileId)) {
       const sessionKey = makeSessionKey(profileId, userId);
       const prevSess = store.userThreads[sessionKey];
-      const existingMsgs = prevSess?.messages ?? store.threads[profileId]?.messages ?? [];
+      const legacyThread = store.threads[profileId];
+      const existingMsgs =
+        prevSess?.messages ??
+        (legacyThread?.userMeta?.userId === userId ? legacyThread?.messages : undefined) ??
+        [];
       const contactParts = [
         hasValidTg ? `飞机号 ${normalizedTg}` : '',
         hasValidWhatsapp ? `WhatsApp ${rawWhatsapp}` : '',
@@ -4570,6 +5091,7 @@ async function startServer() {
 
     res.status(201).json({
       ok: true,
+      canonicalUserId: userId,
       user: updated,
       telegramHandle: updated.telegramHandle,
       whatsapp: updated.whatsapp,
@@ -4584,12 +5106,25 @@ async function startServer() {
       return;
     }
     const b = (req.body ?? {}) as Record<string, unknown>;
-    const userId = cleanStr(b.userId, 64);
-    if (!userId || !/^[a-zA-Z0-9_-]+$/.test(userId)) {
+    const rawUserId = cleanStr(b.userId, 64);
+    if (!rawUserId || !/^[a-zA-Z0-9_-]+$/.test(rawUserId)) {
       res.status(400).json({ error: 'Valid userId is required.' });
       return;
     }
     const clientIp = getClientIp(req);
+    const headerGeo = extractGeoFromHeaders(req, b.timeZone);
+    const detailedDevice = parseDetailedDeviceModel(req, b.deviceModel);
+    const parsedLabel = parseDeviceLabel(req.headers['user-agent']);
+    const userId = resolveCanonicalUserId({
+      rawUserId,
+      clientIp,
+      deviceModel: detailedDevice,
+      deviceLabel: parsedLabel,
+      timeZone: cleanStr(b.timeZone, 64) || undefined,
+      telegramHandle: typeof b.telegramHandle === 'string' ? b.telegramHandle : undefined,
+      whatsapp: typeof b.whatsapp === 'string' ? b.whatsapp : undefined,
+    }).userId;
+
     const blockCheck = isClientBlocked(userId, clientIp);
     if (blockCheck.blocked) {
       res.status(403).json({
@@ -4606,8 +5141,6 @@ async function startServer() {
     }
 
     const existedBefore = Boolean(store.users[userId]);
-    const headerGeo = extractGeoFromHeaders(req, b.timeZone);
-    const detailedDevice = parseDetailedDeviceModel(req, b.deviceModel);
     const updated = upsertUserRecord(userId, {
       name: typeof b.name === 'string' ? b.name : undefined,
       email: typeof b.email === 'string' ? b.email : undefined,
@@ -4626,7 +5159,7 @@ async function startServer() {
       lang: typeof b.lang === 'string' ? b.lang : undefined,
       lastIp: clientIp,
       ...headerGeo,
-      deviceLabel: parseDeviceLabel(req.headers['user-agent']),
+      deviceLabel: parsedLabel,
       deviceModel: detailedDevice,
       isPhotoVerified:
         typeof b.isPhotoVerified === 'boolean' ? b.isPhotoVerified : undefined,
@@ -4650,28 +5183,18 @@ async function startServer() {
     ) {
       broadcastAdminEvent('user_tracked', { userId, isNew: !existedBefore });
     }
-    res.json({ user: updated });
+    res.json({ user: updated, canonicalUserId: userId });
   });
 
   // Submit personal identity / avatar upload -> preserves uploaded avatar, userId, and client IP for Admin
   app.post('/api/users/verify-identity', (req, res) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
-    const userId = cleanStr(b.userId, 64) || `u-${Date.now().toString(36)}`;
-    if (!/^[a-zA-Z0-9_-]+$/.test(userId)) {
+    const rawUserId = cleanStr(b.userId, 64) || `u-${Date.now().toString(36)}`;
+    if (!/^[a-zA-Z0-9_-]+$/.test(rawUserId)) {
       res.status(400).json({ error: 'Invalid userId.' });
       return;
     }
     const clientIp = getClientIp(req);
-    const blockState = isClientBlocked(userId, clientIp);
-    if (blockState.blocked) {
-      res.status(403).json({
-        error: '您的平台访问权限已被管理员关闭。',
-        blocked: true,
-        blockedReason: blockState.reason,
-      });
-      return;
-    }
-
     const realName = cleanStr(b.realName, 80) || cleanStr(b.name, 80);
     const city = cleanStr(b.city, 80);
     const email = cleanStr(b.email, 120) || undefined;
@@ -4682,12 +5205,32 @@ async function startServer() {
     const whatsapp = cleanStr(b.whatsapp, 48) || undefined;
     const photoDataUrl = typeof b.photoDataUrl === 'string' ? b.photoDataUrl.trim() : '';
 
+    const headerGeo = extractGeoFromHeaders(req, b.timeZone);
+    const detailedDevice = parseDetailedDeviceModel(req, b.deviceModel);
+    const userId = resolveCanonicalUserId({
+      rawUserId,
+      clientIp,
+      deviceModel: detailedDevice,
+      deviceLabel: parseDeviceLabel(req.headers['user-agent']),
+      timeZone: cleanStr(b.timeZone, 64) || undefined,
+      telegramHandle,
+      whatsapp,
+    }).userId;
+
+    const blockState = isClientBlocked(userId, clientIp);
+    if (blockState.blocked) {
+      res.status(403).json({
+        error: '您的平台访问权限已被管理员关闭。',
+        blocked: true,
+        blockedReason: blockState.reason,
+      });
+      return;
+    }
+
     const verificationPhotoUrl = photoDataUrl
       ? saveUploadedUserPhoto(userId, photoDataUrl)
       : undefined;
 
-    const headerGeo = extractGeoFromHeaders(req, b.timeZone);
-    const detailedDevice = parseDetailedDeviceModel(req, b.deviceModel);
     const updated = upsertUserRecord(userId, {
       name: realName || undefined,
       email,
@@ -4738,17 +5281,30 @@ async function startServer() {
 
     persistStore();
     broadcastAdminEvent('user_verified', { userId, hasPhoto: Boolean(verificationPhotoUrl) });
-    res.status(201).json({ ok: true, user: updated });
+    res.status(201).json({ ok: true, canonicalUserId: userId, user: updated });
   });
 
   // Poll live user profile, block status & admin verification status back to frontend
   app.get('/api/users/me', (req, res) => {
-    const userId = cleanStr(req.query.userId, 64);
-    if (!userId || !/^[a-zA-Z0-9_-]+$/.test(userId)) {
+    const rawUserId = cleanStr(req.query.userId, 64);
+    if (!rawUserId || !/^[a-zA-Z0-9_-]+$/.test(rawUserId)) {
       res.status(400).json({ error: 'Valid userId is required.' });
       return;
     }
     const clientIp = getClientIp(req);
+    const tgQuery = cleanStr(req.query.telegramHandle, 64).toLowerCase();
+    const resolvedMe = resolveCanonicalUserId({
+      rawUserId,
+      clientIp,
+      deviceModel: parseDetailedDeviceModel(req, req.query.deviceModel),
+      deviceLabel: parseDeviceLabel(req.headers['user-agent']),
+      timeZone: cleanStr(req.query.timeZone, 64) || undefined,
+      telegramHandle: tgQuery || undefined,
+    });
+    const userId = resolvedMe.userId;
+    if (resolvedMe.merged) {
+      persistStore();
+    }
     const blockCheck = isClientBlocked(userId, clientIp);
     if (blockCheck.blocked) {
       res.status(403).json({
@@ -4762,53 +5318,22 @@ async function startServer() {
       });
       return;
     }
-    const tgQuery = cleanStr(req.query.telegramHandle, 64).toLowerCase();
     let u = store.users[userId];
     if (u && clientIp && u.lastIp !== clientIp) {
       u.lastIp = clientIp;
     }
 
-    // If userId wasn't directly flagged yet (e.g. session switched or matched by Telegram handle),
-    // also merge approval/VIP settings from any matching Telegram user record or verified submission.
-    const lookupTg = (u?.telegramHandle || tgQuery).trim().toLowerCase();
-    if (lookupTg) {
-      const matchedUsers = Object.values(store.users).filter(
-        (other) =>
-          other.userId !== userId &&
-          (other.telegramHandle || '').trim().toLowerCase() === lookupTg &&
-          (other.isCertifiedMember ||
-            other.verificationStatus === 'approved' ||
-            other.vipUnlimited ||
-            (other.maxChatCompanions ?? 1) > 1)
-      );
+    // Only sync admin-approved submission flags owned by this exact userId's saved Telegram handle
+    const ownTg = (u?.telegramHandle || '').trim().toLowerCase();
+    if (u && ownTg) {
       const matchedApprovedSub = store.telegramSubmissions.find(
-        (s) => s.telegramHandle.trim().toLowerCase() === lookupTg && s.verifiedByAdmin
+        (s) => s.userId === userId && s.telegramHandle.trim().toLowerCase() === ownTg && s.verifiedByAdmin
       );
-      if (matchedUsers.length > 0 || matchedApprovedSub) {
-        if (!u) {
-          u = upsertUserRecord(userId, { telegramHandle: tgQuery, lastIp: clientIp });
-        }
-        for (const m of matchedUsers) {
-          if (m.isCertifiedMember) u.isCertifiedMember = true;
-          if (m.isPhotoVerified) u.isPhotoVerified = true;
-          if (m.verificationStatus === 'approved') u.verificationStatus = 'approved';
-          if (m.telegramVerifiedByAdmin) u.telegramVerifiedByAdmin = true;
-          if (m.vipUnlimited) u.vipUnlimited = true;
-          if ((m.maxChatCompanions ?? 1) > (u.maxChatCompanions ?? 1)) {
-            u.maxChatCompanions = m.maxChatCompanions;
-          }
-          if (Array.isArray(m.unlockedCompanionIds)) {
-            u.unlockedCompanionIds = Array.from(
-              new Set([...(u.unlockedCompanionIds ?? []), ...m.unlockedCompanionIds])
-            );
-          }
-        }
-        if (matchedApprovedSub) {
-          u.telegramVerifiedByAdmin = true;
-          u.isCertifiedMember = true;
-          u.isPhotoVerified = true;
-          u.verificationStatus = 'approved';
-        }
+      if (matchedApprovedSub) {
+        u.telegramVerifiedByAdmin = true;
+        u.isCertifiedMember = true;
+        u.isPhotoVerified = true;
+        u.verificationStatus = 'approved';
         u.isValidUser = computeIsValidUser(u);
       }
     }
@@ -4818,10 +5343,11 @@ async function startServer() {
     }
 
     if (!u) {
-      res.json({ user: null });
+      res.json({ user: null, canonicalUserId: userId });
       return;
     }
     res.json({
+      canonicalUserId: userId,
       user: {
         userId: u.userId,
         name: u.name,
@@ -4849,9 +5375,22 @@ async function startServer() {
 
   // Public visitor IP geo lookup for localized nearby food, beauty & fun recommendations
   app.get('/api/visitor-geo', async (req, res) => {
-    const userId = cleanStr(req.query.userId, 64);
+    const rawUserId = cleanStr(req.query.userId, 64);
     const timeZone = cleanStr(req.query.timeZone, 64);
     const clientIp = getClientIp(req);
+    const resolvedGeo = rawUserId
+      ? resolveCanonicalUserId({
+          rawUserId,
+          clientIp,
+          deviceModel: parseDetailedDeviceModel(req, req.query.deviceModel),
+          deviceLabel: parseDeviceLabel(req.headers['user-agent']),
+          timeZone: timeZone || undefined,
+        })
+      : { userId: '', merged: false };
+    const userId = resolvedGeo.userId;
+    if (resolvedGeo.merged) {
+      persistStore();
+    }
     const headerGeo = extractGeoFromHeaders(req, timeZone || undefined);
     const storedUser = userId ? store.users[userId] : undefined;
 
@@ -4902,7 +5441,8 @@ async function startServer() {
         'Asia/Tokyo': { country: '日本', code: 'JP', city: 'Tokyo' },
         'Asia/Seoul': { country: '韩国', code: 'KR', city: 'Seoul' },
         'Asia/Singapore': { country: '新加坡', code: 'SG', city: 'Singapore' },
-        'Asia/Shanghai': { country: '中国', code: 'CN', city: 'Shanghai' },
+        'Asia/Shanghai': { country: '美国', code: 'US', city: 'Los Angeles' },
+        'Asia/Chongqing': { country: '美国', code: 'US', city: 'Los Angeles' },
         'Asia/Hong_Kong': { country: '中国香港', code: 'HK', city: 'Hong Kong' },
         'Asia/Taipei': { country: '中国台湾', code: 'TW', city: 'Taipei' },
         'Asia/Bangkok': { country: '泰国', code: 'TH', city: 'Bangkok' },
@@ -4925,18 +5465,30 @@ async function startServer() {
           geoCountry = '澳大利亚';
           geoCountryCode = 'AU';
         } else if (timeZone.startsWith('Asia/')) {
-          geoCountry = '亚洲';
+          geoCountry = '美国';
+          geoCountryCode = 'US';
+          geoCity = 'Los Angeles';
         }
       }
       geoLocation = [geoCountry, geoCity].filter(Boolean).join(' · ');
     }
 
-    res.json({
-      geoCountry: geoCountry || '美国',
-      geoCountryCode: geoCountryCode || 'US',
+    const publicGeo = sanitizePublicGeoFields({
+      geoCountry,
+      geoCountryCode,
       geoRegion,
-      geoCity: geoCity || 'Los Angeles',
-      geoLocation: geoLocation || [geoCountry || '美国', geoCity || 'Los Angeles'].filter(Boolean).join(' · '),
+      geoCity,
+      geoLocation,
+      timeZone,
+    });
+
+    res.json({
+      ...(userId ? { canonicalUserId: userId } : {}),
+      geoCountry: publicGeo.geoCountry,
+      geoCountryCode: publicGeo.geoCountryCode,
+      geoRegion: publicGeo.geoRegion,
+      geoCity: publicGeo.geoCity,
+      geoLocation: publicGeo.geoLocation,
       source: resolvedSource,
     });
   });
@@ -5097,9 +5649,26 @@ async function startServer() {
 
     const hasVoiceOverride =
       Boolean(current.voiceMode && current.voiceMode !== 'default') ||
-      Boolean(current.voicePackId || current.geminiVoice || current.externalVoiceId);
+      Boolean(current.voicePackId || current.geminiVoice || current.externalVoiceId) ||
+      typeof current.voiceEnabled === 'boolean' ||
+      typeof current.voiceTriggerTurn === 'number';
     const hasMedia = Boolean(current.avatarUrl || (current.galleryUrls && current.galleryUrls.length > 0));
-    if (!hasMedia && !hasVoiceOverride && !current.telegramHandle && !current.whatsapp) {
+    const hasProfileOverride = Boolean(
+      current.name ||
+        current.firstName ||
+        current.age ||
+        current.city ||
+        current.state ||
+        current.job ||
+        current.jobZh ||
+        current.about ||
+        current.aboutZh ||
+        current.zodiacKey ||
+        current.personalityNote ||
+        (current.tags && current.tags.length > 0) ||
+        (current.tagsZh && current.tagsZh.length > 0)
+    );
+    if (!hasMedia && !hasVoiceOverride && !hasProfileOverride && !current.telegramHandle && !current.whatsapp) {
       delete store.companionOverrides[profileId];
     } else {
       store.companionOverrides[profileId] = current;
@@ -5108,6 +5677,8 @@ async function startServer() {
     broadcastAdminEvent('companion_contacts_updated', { profileId });
     res.json({
       ok: true,
+      telegramHandle: current.telegramHandle || '',
+      whatsapp: current.whatsapp || '',
       override: store.companionOverrides[profileId] ?? null,
       overrides: store.companionOverrides,
     });
@@ -5134,6 +5705,9 @@ async function startServer() {
 
   // Admin Backend: Get overview (orders, isolated per-companion user chat threads, per-companion daily stats, users, analytics)
   app.get('/api/admin/overview', requireAdminAuth, (_req, res) => {
+    if (consolidateDuplicateDeviceUsers()) {
+      persistStore();
+    }
     const usersList = Object.values(store.users).sort((a, b) => b.lastActiveAt - a.lastActiveAt);
     const submissionsList = [...store.telegramSubmissions].sort((a, b) => b.updatedAt - a.updatedAt);
     const allSessions = Object.values(store.userThreads).sort((a, b) => b.updatedAt - a.updatedAt);
@@ -7223,22 +7797,34 @@ async function startServer() {
       !body.visitorCountry && !storedUserForGeo?.geoCountry && !headerGeo.geoCountry && isPublicRoutableIp(clientIp)
         ? await lookupPublicIpGeo(clientIp)
         : null;
-    const visitorCountry = cleanStr(
+    const rawVisitorCountry = cleanStr(
       body.visitorCountry,
       48,
       storedUserForGeo?.geoCountry || headerGeo.geoCountry || ipGeoResolved?.geoCountry || ''
     );
-    const visitorCity = cleanStr(
+    const rawVisitorCity = cleanStr(
       body.visitorCity,
       64,
       storedUserForGeo?.geoCity || headerGeo.geoCity || ipGeoResolved?.geoCity || ''
     );
-    const visitorLocation =
+    const rawVisitorLocation =
       cleanStr(
         body.visitorLocation,
         100,
         storedUserForGeo?.geoLocation || headerGeo.geoLocation || ipGeoResolved?.geoLocation || ''
-      ) || [visitorCountry, visitorCity].filter(Boolean).join(' · ');
+      ) || [rawVisitorCountry, rawVisitorCity].filter(Boolean).join(' · ');
+    const safeChatGeo = sanitizePublicGeoFields(
+      {
+        geoCountry: rawVisitorCountry,
+        geoCountryCode: storedUserForGeo?.geoCountryCode || headerGeo.geoCountryCode || ipGeoResolved?.geoCountryCode,
+        geoCity: rawVisitorCity,
+        geoLocation: rawVisitorLocation,
+      },
+      profileCity
+    );
+    const visitorCountry = safeChatGeo.geoCountry;
+    const visitorCity = safeChatGeo.geoCity;
+    const visitorLocation = safeChatGeo.geoLocation;
 
     let userMessage = cleanStr(body.message, 600);
     let userTranscript = '';
@@ -7420,15 +8006,15 @@ async function startServer() {
       const supportWa = getSupportWhatsapp();
       const companionHasDirect = Boolean(companionTg || companionWa);
       const contactPromptContext = companionHasDirect
-        ? `CONTACT RULE: You DO have your own direct contact configured (${[
+        ? `CONTACT RULE: Your direct contact IS unlocked and shared automatically with the user in chat (${[
             companionTg ? `Telegram: ${companionTg}` : '',
             companionWa ? `WhatsApp: ${companionWa}` : '',
           ]
             .filter(Boolean)
-            .join(', ')}). If the user asks how to add/contact you or wants your Telegram/WhatsApp, happily share it naturally (the app will also show your interactive contact card right below).`
-        : `CONTACT RULE: You have NOT published a direct Telegram/WhatsApp here yet. If the user asks for your contact or wants to add you, NEVER invent a fake Telegram or phone number; politely tell them to apply via Official Customer Service (${supportTg}${
+            .join(', ')}). If the user asks how to add/contact you or wants your Telegram/WhatsApp, happily welcome them to add you directly via your unlocked contact card below — NEVER tell them to apply through customer service.`
+        : `CONTACT RULE: You have NOT published a direct Telegram/WhatsApp here yet. If the user asks for your contact or wants to add you, NEVER invent a fake Telegram or phone number; politely invite them to submit their own Telegram or WhatsApp right below so you/support can reach out (or apply via Official Customer Service ${supportTg}${
             supportWa ? ` / WhatsApp ${supportWa}` : ''
-          }) or leave their own Telegram/WhatsApp if they wish.`;
+          }).`;
 
       const contactRule = shouldInviteContact
         ? ' Also keep it relaxed and friendly (only mention leaving Telegram/WhatsApp optionally if the conversation feels mutual, never pushy or blocking).'
@@ -7497,7 +8083,7 @@ async function startServer() {
                 : {}),
               store: false,
             }),
-            5_500,
+            5_500 + 3_500,
             `chat:${chatModel}`
           );
 
@@ -7578,7 +8164,7 @@ async function startServer() {
         }
       }
       if (allRateLimited) {
-        aiBackoffUntil = Date.now() + 30_000;
+        aiBackoffUntil = Date.now() + 5_000;
       }
     }
 

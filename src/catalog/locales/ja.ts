@@ -31,6 +31,7 @@ export const ja: Record<string, string> = {
   'excl.badge': '1対1 専属保護',
   'excl.title': '専属チャットロック中',
   'excl.desc': '管理者による初回認証承認までは、1名のコンパニオンとのみチャットできます。',
+  'excl.openChat': '{name}とチャットを再開',
   'msg.title': 'メッセージ・予約',
   'travel.title': 'トラベル＆ライフスタイルスタジオ',
   'book.title': 'プライベート予約',
