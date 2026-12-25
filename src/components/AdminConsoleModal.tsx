@@ -405,6 +405,11 @@ export function AdminConsoleModal({
     maxDelaySec: 12,
     maxRepliesPerMinute: 6,
     maxRepliesPerSession: 24,
+    voiceChatEnabled: true,
+    voiceFirstTurn: 2,
+    voiceMinPerFive: 2,
+    voiceMaxPerFive: 3,
+    replyVoiceOnUserVoice: true,
     updatedAt: 0,
   });
   const [loadingData, setLoadingData] = useState(false);
@@ -495,7 +500,7 @@ export function AdminConsoleModal({
     greetingZh: '',
     zodiacKey: 'aries' as ZodiacSignKey,
     personalityNote: '',
-    voiceEnabled: false,
+    voiceEnabled: true,
     voiceTriggerTurn: 2,
     featured: true,
   });
@@ -2732,14 +2737,14 @@ export function AdminConsoleModal({
                   </p>
                   <p className="mt-1 text-[11px] text-[#4D4943] font-mono-tabular">
                     {isZh
-                      ? `独立访客 ${analytics.totalUsers} 人 · 今日活跃 ${analytics.todayUniqueVisitors ?? analytics.activeTodayUsers} · 5分钟在线 ${analytics.onlineUsers ?? 0}`
-                      : `${analytics.totalUsers} unique · ${analytics.todayUniqueVisitors ?? analytics.activeTodayUsers} active today · ${analytics.onlineUsers ?? 0} online`}
+                      ? `总用户数 ${analytics.totalUsers} 人 · 今日活跃 ${analytics.todayUniqueVisitors ?? analytics.activeTodayUsers} · 5分钟在线 ${analytics.onlineUsers ?? 0}`
+                      : `${analytics.totalUsers} total users · ${analytics.todayUniqueVisitors ?? analytics.activeTodayUsers} active today · ${analytics.onlineUsers ?? 0} online`}
                   </p>
                 </div>
 
                 <div className="p-4 rounded-2xl bg-white border border-[#8A7452]/40">
                   <p className="text-[11.5px] font-medium text-[#6B655D]">
-                    {isZh ? '实际使用聊天人数 (累计 / 今日)' : 'Active Chatters (Total / Today)'}
+                    {isZh ? '已聊天用户 (累计 / 今日)' : 'Chatted Users (Total / Today)'}
                   </p>
                   <p className="mt-1 font-mono-tabular text-[26px] font-bold text-[#171614]">
                     {analytics.totalChatUsers ?? 0}
@@ -2752,8 +2757,8 @@ export function AdminConsoleModal({
                   </p>
                   <p className="mt-1 text-[11px] text-[#059669] font-medium font-mono-tabular">
                     {isZh
-                      ? `仅开窗未发言 ${Math.max(0, (analytics.openedChatUsers ?? 0) - (analytics.totalChatUsers ?? 0))} 人 · 访客消息 ${analytics.totalUserMessages ?? 0} 条（今日 ${analytics.todayUserMessages ?? 0}）`
-                      : `${Math.max(0, (analytics.openedChatUsers ?? 0) - (analytics.totalChatUsers ?? 0))} opened only · ${analytics.totalUserMessages ?? 0} visitor msgs (${analytics.todayUserMessages ?? 0} today)`}
+                      ? `进窗浏览 ${Math.max(0, (analytics.openedChatUsers ?? 0) - (analytics.totalChatUsers ?? 0))} 人 · 用户消息 ${analytics.totalUserMessages ?? 0} 条（今日 ${analytics.todayUserMessages ?? 0}）`
+                      : `${Math.max(0, (analytics.openedChatUsers ?? 0) - (analytics.totalChatUsers ?? 0))} browsing chat · ${analytics.totalUserMessages ?? 0} user msgs (${analytics.todayUserMessages ?? 0} today)`}
                   </p>
                 </div>
 
@@ -2777,7 +2782,7 @@ export function AdminConsoleModal({
                 <div className="p-4 rounded-2xl bg-white border border-[#E6E1D8]">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-[11.5px] font-medium text-[#5C564E]">
-                      {isZh ? '全部访客 / 聊天会话留存' : 'Total Visitors / Chat Sessions'}
+                      {isZh ? '全部用户 / 聊天会话留存' : 'All Users / Chat Sessions'}
                     </p>
                     {(analytics.blockedUsersCount ?? 0) > 0 && (
                       <button
@@ -2786,7 +2791,7 @@ export function AdminConsoleModal({
                         onClick={() => void handleBatchUserAction('unblock_all')}
                         className="h-6 px-2 rounded-md bg-[#ECFDF5] border border-[#A7F3D0] text-[10.5px] font-semibold text-[#065F46] hover:bg-[#D1FAE5] cursor-pointer"
                       >
-                        {isZh ? `一键解封 (${analytics.blockedUsersCount})` : `Unblock (${analytics.blockedUsersCount})`}
+                        {isZh ? `一键恢复 (${analytics.blockedUsersCount})` : `Restore (${analytics.blockedUsersCount})`}
                       </button>
                     )}
                   </div>
@@ -2798,8 +2803,8 @@ export function AdminConsoleModal({
                   </p>
                   <p className="mt-1 text-[11px] text-[#059669] font-medium">
                     {isZh
-                      ? `全量保留不自动屏蔽 · 今日新增访客 ${analytics.todayNewUsers ?? 0} 人`
-                      : `Auto-blocking disabled · ${analytics.todayNewUsers ?? 0} new today`}
+                      ? `全量保留不自动屏蔽 · 今日新增用户 ${analytics.todayNewUsers ?? 0} 人`
+                      : `Auto-blocking disabled · ${analytics.todayNewUsers ?? 0} new users today`}
                   </p>
                 </div>
               </div>
@@ -3316,21 +3321,19 @@ export function AdminConsoleModal({
                         {
                           id: 'valid',
                           label: isZh
-                            ? `有效客户 (${analytics.validUsers})`
-                            : `Valid (${analytics.validUsers})`,
+                            ? `已发消息/留号 (${analytics.validUsers})`
+                            : `Engaged (${analytics.validUsers})`,
                         },
-                        {
-                          id: 'useless',
-                          label: isZh
-                            ? `手动标低意向 (${analytics.uselessUsersCount ?? 0})`
-                            : `Tagged (${analytics.uselessUsersCount ?? 0})`,
-                        },
-                        {
-                          id: 'blocked',
-                          label: isZh
-                            ? `手动限制访问 (${analytics.blockedUsersCount ?? 0})`
-                            : `Restricted (${analytics.blockedUsersCount ?? 0})`,
-                        },
+                        ...((analytics.blockedUsersCount ?? 0) > 0
+                          ? [
+                              {
+                                id: 'blocked' as const,
+                                label: isZh
+                                  ? `手动限制访问 (${analytics.blockedUsersCount ?? 0})`
+                                  : `Restricted (${analytics.blockedUsersCount ?? 0})`,
+                              },
+                            ]
+                          : []),
                       ] as const
                     ).map((f) => (
                       <button
@@ -3368,9 +3371,9 @@ export function AdminConsoleModal({
                     {batchNotice ? (
                       <span className="text-[#059669] font-semibold">{batchNotice}</span>
                     ) : isZh ? (
-                      '已关闭自动屏蔽与批量清理：所有进站访客记录与每个人物的聊天数据均全量保留、实时可见。'
+                      '已彻底关闭自动屏蔽与无用分类：每位进站用户及发送过任意消息的用户记录、各人物聊天数据均完整保留并实时显示。'
                     ) : (
-                      'Auto-blocking & batch pruning are disabled: every visitor record and companion chat thread is preserved.'
+                      'Auto-blocking & auto-filtering are off: every user and every companion chat message is preserved in full.'
                     )}
                   </p>
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -6118,7 +6121,7 @@ export function AdminConsoleModal({
                               }
                               className="w-3.5 h-3.5 accent-[#171614]"
                             />
-                            <span>{newCompForm.voiceEnabled ? (isZh ? '发1句语音' : '1 Voice') : isZh ? '纯文字' : 'Text Only'}</span>
+                            <span>{newCompForm.voiceEnabled ? (isZh ? '开启语音聊天' : 'Voice On') : isZh ? '纯文字' : 'Text Only'}</span>
                           </label>
                           {newCompForm.voiceEnabled && (
                             <select
@@ -6260,8 +6263,8 @@ export function AdminConsoleModal({
                                 {z.symbol} {isZh ? `${z.nameZh} (${z.shortTagZh})` : z.nameEn} ·{' '}
                                 {vp.voiceEnabled
                                   ? isZh
-                                    ? `第 ${vp.voiceTriggerTurn} 句发 1 句语音`
-                                    : `1 Voice on Turn ${vp.voiceTriggerTurn}`
+                                    ? `语音聊天 · 第 ${vp.voiceTriggerTurn} 句起`
+                                    : `Voice Chat · Turn ${vp.voiceTriggerTurn}+`
                                   : isZh
                                     ? '纯文字聊天'
                                     : 'Text Only'}

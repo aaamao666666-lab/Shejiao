@@ -94,7 +94,7 @@ export const zh: Record<string, string> = {
   'chat.exclusiveTag': '1对1 专属中',
   'chat.flameLabel': '热度',
   'chat.interestsBtn': '兴趣',
-  'chat.inputPh': '输入文字，或点击右侧麦克风发语音...',
+  'chat.inputPh': '发消息，或点左侧麦克风发语音...',
   'chat.send': '发送',
   'chat.remaining': '还可以试聊 {n} 条，提交飞机号或 WhatsApp 即可继续聊',
   'chat.shareCardFlight': '机票行程卡',

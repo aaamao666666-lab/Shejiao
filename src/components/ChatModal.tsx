@@ -158,7 +158,25 @@ interface ChatModalProps {
 const CONTACT_UNLOCK_TURNS = 4;
 const CHAT_LOCK_TURNS = 10;
 const VOICE_WINDOW_SIZE = 5;
-const VOICE_WINDOW_MAX = 2;
+const DEFAULT_VOICE_FIRST_TURN = 2;
+const DEFAULT_VOICE_MIN_PER_FIVE = 2;
+const DEFAULT_VOICE_MAX_PER_FIVE = 3;
+
+interface LiveVoiceChatConfig {
+  voiceChatEnabled: boolean;
+  voiceFirstTurn: number;
+  voiceMinPerFive: number;
+  voiceMaxPerFive: number;
+  replyVoiceOnUserVoice: boolean;
+}
+
+const DEFAULT_LIVE_VOICE_CONFIG: LiveVoiceChatConfig = {
+  voiceChatEnabled: true,
+  voiceFirstTurn: DEFAULT_VOICE_FIRST_TURN,
+  voiceMinPerFive: DEFAULT_VOICE_MIN_PER_FIVE,
+  voiceMaxPerFive: DEFAULT_VOICE_MAX_PER_FIVE,
+  replyVoiceOnUserVoice: true,
+};
 
 function getConversationalBotMessages(msgs: ChatMessage[]): ChatMessage[] {
   return msgs.filter((m) => m.sender === 'bot' && !m.contactCard);
@@ -183,28 +201,52 @@ function pickReplyIsVoiceForProfile(
   overrides: Record<string, CompanionPhotoOverride>,
   msgs: ChatMessage[],
   voiceReplyEnabled: boolean,
-  preferVoice = false
+  preferVoice = false,
+  voiceCfg: LiveVoiceChatConfig = DEFAULT_LIVE_VOICE_CONFIG
 ): boolean {
   const plan = resolveCompanionVoicePlan(profile.id, overrides);
-  if (!voiceReplyEnabled || !plan.voiceEnabled) {
+  if (
+    !voiceReplyEnabled ||
+    !voiceCfg.voiceChatEnabled ||
+    !plan.voiceEnabled ||
+    voiceCfg.voiceMaxPerFive <= 0
+  ) {
     return false;
   }
-  const conv = getConversationalBotMessages(msgs);
-  const posInBlock = conv.length % VOICE_WINDOW_SIZE;
-  const voicesInBlock = countBotVoicesInCurrentWindow(msgs);
-  // Hard cap: max 2 voice messages in every 5-message block
-  if (voicesInBlock >= VOICE_WINDOW_MAX) {
-    return false;
-  }
-  // Guarantee at least 1 voice message in every 5-message block
-  if (voicesInBlock === 0 && posInBlock === VOICE_WINDOW_SIZE - 1) {
+  // When user sends a voice message, companion replies with voice directly if enabled
+  if (preferVoice && voiceCfg.replyVoiceOnUserVoice) {
     return true;
   }
-  if (voicesInBlock === 0) {
-    return Math.random() < (preferVoice ? 0.52 : 0.36);
+  const conv = getConversationalBotMessages(msgs);
+  const totalVoicesSoFar = conv.filter((m) => Boolean(m.voice)).length;
+  const effectiveFirstTurn = Math.max(
+    1,
+    Math.min(5, Math.min(plan.voiceTriggerTurn || DEFAULT_VOICE_FIRST_TURN, voiceCfg.voiceFirstTurn))
+  );
+  // Guarantee voice appears by the configured first voice turn (default: 2nd reply)
+  if (totalVoicesSoFar === 0 && conv.length >= effectiveFirstTurn - 1) {
+    return true;
   }
-  // Already sent 1 voice in this 5-message block: randomly allow a 2nd voice
-  return Math.random() < (preferVoice ? 0.32 : 0.24);
+
+  const posInBlock = conv.length % VOICE_WINDOW_SIZE;
+  const voicesInBlock = countBotVoicesInCurrentWindow(msgs);
+  const minTarget = Math.max(0, Math.min(VOICE_WINDOW_SIZE, voiceCfg.voiceMinPerFive));
+  const maxTarget = Math.max(minTarget, Math.min(VOICE_WINDOW_SIZE, voiceCfg.voiceMaxPerFive));
+
+  // Hard cap for this 5-message block
+  if (voicesInBlock >= maxTarget) {
+    return false;
+  }
+  // Guarantee at least minTarget voices within each 5-message block
+  const remainingSlotsIncludingNow = VOICE_WINDOW_SIZE - posInBlock;
+  if (remainingSlotsIncludingNow <= minTarget - voicesInBlock) {
+    return true;
+  }
+  if (voicesInBlock < minTarget) {
+    return Math.random() < (preferVoice ? 0.78 : 0.62);
+  }
+  // Already reached minTarget; naturally sprinkle up to maxTarget (e.g. 2–3 out of 5)
+  return Math.random() < (preferVoice ? 0.55 : 0.36);
 }
 
 function getUsCityLocalHour(cityOrState: string): number {
@@ -262,18 +304,18 @@ function getQuickReplySuggestions(
       id: 'greet-hello',
       category: 'greeting',
       label: pickLang(lang, {
-        en: `${zodiac.symbol} Say Hi`,
-        zh: `${zodiac.symbol} 打招呼 · ${zodiac.nameZh}`,
-        ko: `${zodiac.symbol} 반갑습니다`,
-        ja: `${zodiac.symbol} はじめまして`,
-        fr: `${zodiac.symbol} Bonjour`,
+        en: 'Say Hi',
+        zh: '打个招呼',
+        ko: '인사하기',
+        ja: 'あいさつ',
+        fr: 'Dire bonjour',
       }),
       text: pickLang(lang, {
-        en: `Hi ${profile.firstName}! I noticed you're a ${zodiac.nameEn}. What kind of local spots do you love most?`,
-        zh: `你好 ${profile.firstName}，看你是${zodiac.nameZh}性格，平时休假喜欢去哪里吃好吃的？`,
-        ko: `안녕하세요 ${profile.firstName}님! 보통 주말에 어디서 맛있는 거 드시나요?`,
-        ja: `${profile.firstName}さん、こんにちは！普段はどんなカフェやお店に行かれますか？`,
-        fr: `Bonjour ${profile.firstName} ! Quels endroits locaux aimez-vous le plus ?`,
+        en: `Hey ${profile.firstName}, how's your day going?`,
+        zh: `你好呀，最近忙不忙？`,
+        ko: `안녕하세요 ${profile.firstName}님, 오늘 하루 어떠세요?`,
+        ja: `${profile.firstName}さん、こんにちは！最近どうですか？`,
+        fr: `Salut ${profile.firstName}, comment se passe ta journée ?`,
       }),
     },
     {
@@ -366,8 +408,23 @@ function generateLocalReply(
   const safeGeoCountry =
     replyLang === 'zh' || !/[\u4e00-\u9fa5]/.test(rawGeoCountry) ? rawGeoCountry : '';
   const visitorArea =
-    safeGeo?.geoCity || safeGeoCountry || profile.city || (replyLang === 'zh' ? '你那边' : 'your area');
-  const visitorCountry = safeGeoCountry;
+    safeGeo?.geoCity || safeGeoCountry || profile.city || (replyLang === 'zh' ? '这边' : 'around here');
+  const shortZodiacZh = zodiac.nameZh.split('·')[0].trim();
+
+  // If user asks how the companion knows their city/area — NEVER say "系统后台" or "IP"!
+  if (
+    has('从哪里看到') ||
+    has('怎么知道我') ||
+    has('哪里看到我') ||
+    has('怎么看到我') ||
+    has('怎么查到') ||
+    has('how do you know') ||
+    has('where did you see')
+  ) {
+    return replyLang === 'zh'
+      ? `上面看你资料显示离得挺近的呀，你也在${visitorArea}这边吗？`
+      : `I saw on your profile that you're nearby — are you in ${visitorArea} too?`;
+  }
 
   if (
     has('美食') ||
@@ -385,8 +442,8 @@ function generateLocalReply(
     has('coffee')
   ) {
     return replyLang === 'zh'
-      ? `${visitorArea}这边其实蛮多隐藏好吃的小店！像我这种${zodiac.nameZh}性格，最看重食材和氛围，${zodiac.foodTipZh}`
-      : `${visitorArea} actually has some wonderful hidden food gems! As a ${zodiac.nameEn}, I love cozy places with great flavor and zero fuss — what cuisine are you craving?`;
+      ? `我平时也挺爱找好吃的小店，你比较喜欢吃中餐还是日料、甜品这类呀？`
+      : `I'm always hunting for good food too — are you more into Asian food, cozy cafés, or dessert spots?`;
   }
 
   if (
@@ -403,8 +460,8 @@ function generateLocalReply(
     has('hair')
   ) {
     return replyLang === 'zh'
-      ? `${visitorCountry || visitorArea}这边的护肤节奏我刚好也有留意，我自己平时去美容护理最在意安静卫生，${zodiac.beautyTipZh}`
-      : `For beauty and spa care around ${visitorArea}, I really value clean quiet studios with gentle facial or scalp treatments — do you prefer facials or a relaxing head spa?`;
+      ? `我周末偶尔也会去做个头疗或者护理放松一下，你平时工作累了都怎么放松呀？`
+      : `I love unwinding with a good head spa or facial on weekends too — how do you usually relax after work?`;
   }
 
   if (
@@ -423,8 +480,8 @@ function generateLocalReply(
     has('visit')
   ) {
     return replyLang === 'zh'
-      ? `说到哪里好玩，我觉得不用去太挤的景点，${zodiac.funTipZh} 你在${visitorArea}平时喜欢逛热闹夜市还是安静河边？`
-      : `Honestly the best hangouts in ${visitorArea} aren't tourist traps — evening riverside walks, night markets, or a relaxed acoustic café always win.`;
+      ? `我平时不太喜欢人挤人的地方，更喜欢傍晚随便走走或者找家安静的店坐坐，你呢？`
+      : `I'm not big on crowded tourist spots either, usually just an evening walk or a chill café — what about you?`;
   }
 
   if (
@@ -434,8 +491,8 @@ function generateLocalReply(
     has('personality')
   ) {
     return replyLang === 'zh'
-      ? `哈哈我挺典型${zodiac.nameZh}的，平时聊天就是${zodiac.chatStyleZh}。那你是什么星座呀？`
-      : `Haha I'm very much a ${zodiac.nameEn} — easygoing and pretty real in chat. What's your sign?`;
+      ? `哈哈我是${shortZodiacZh}，平时聊得来话就挺多的，你是什么星座呀？`
+      : `Haha I'm a ${zodiac.nameEn}, pretty easygoing once we click. What's your sign?`;
   }
 
   if (
@@ -444,30 +501,42 @@ function generateLocalReply(
     has('嗨') ||
     has('晚上好') ||
     has('早上好') ||
+    has('在吗') ||
     has('hello') ||
     has('hi') ||
     has('hey')
   ) {
     return replyLang === 'zh'
-      ? `你好呀，我是 ${profile.firstName}（${zodiac.nameZh}）。看你好像在${visitorArea}附近，那边最近天气和美食怎么样？`
-      : `Hey! I'm ${profile.firstName} (${zodiac.nameEn}). Looks like you're near ${visitorArea} — any good food or chill spots there lately?`;
+      ? `嗨，刚看到你消息，你也在${visitorArea}这边吗？`
+      : `Hey! Just saw your message — are you around ${visitorArea} too?`;
   }
 
   if (has('name') || has('who') || has('名字') || has('你是')) {
     return replyLang === 'zh'
-      ? `叫我 ${profile.firstName} 就好，${zodiac.nameZh}，平时在 ${profile.city} 工作，最爱聊各地好吃的和好逛的地方。`
-      : `Just call me ${profile.firstName} — I'm a ${zodiac.nameEn} based in ${profile.city}, always down to swap favorite local eats and spots.`;
+      ? `叫我 ${profile.firstName} 就好啦，你平时怎么称呼呀？`
+      : `You can just call me ${profile.firstName} — what should I call you?`;
   }
 
-  if (has('job') || has('work') || has('工作') || has('职业')) {
+  if (has('job') || has('work') || has('工作') || has('职业') || has('忙')) {
     return replyLang === 'zh'
-      ? `我在 ${profile.city} 做${profileJob(profile, 'zh')}，下班就喜欢探店吃美食或者做做头疗放松。`
-      : `I work as a ${profileJob(profile, 'en')} in ${profile.city}, and spend off-hours checking out good food and cozy spas.`;
+      ? `今天还好，不算太忙，刚好有空刷一下消息，你最近工作忙吗？`
+      : `Not too busy today, just taking a quick break — how has work been for you lately?`;
   }
 
-  return replyLang === 'zh'
-    ? `有道理，顺便问一句你在${visitorArea}那边最常去的餐厅或者放松好去处是哪里呀？`
-    : `Totally fair! By the way, what is your go-to food spot or weekend hangout near ${visitorArea}?`;
+  const naturalFallbacksZh = [
+    `哈哈是呀，你现在在忙还是刚闲下来？`,
+    `刚看到你发的消息，你今天过得怎么样？`,
+    `听起来不错呀，你平时在${visitorArea}这边住得习惯吗？`,
+    `哈哈我也这么觉得，你晚点有什么安排吗？`,
+  ];
+  const naturalFallbacksEn = [
+    `Haha totally, are you busy right now or just taking a breather?`,
+    `Just saw your message — how has your day been going?`,
+    `Sounds nice! Do you spend a lot of time around ${visitorArea}?`,
+    `I feel the same way, any plans for later today?`,
+  ];
+  const idx = Math.abs(text.length + profile.firstName.length) % naturalFallbacksZh.length;
+  return replyLang === 'zh' ? naturalFallbacksZh[idx] : naturalFallbacksEn[idx];
 }
 
 function generateOrderShareReply(
@@ -834,18 +903,27 @@ export function ChatModal({
   const replySessionRef = useRef<number>(0);
   const synthesizedVoiceUrlsRef = useRef<Map<string, string>>(new Map());
   const voiceQuotaPausedMapRef = useRef<Record<string, number>>({});
+  const [liveVoiceSettings, setLiveVoiceSettings] = useState<LiveVoiceChatConfig>(
+    DEFAULT_LIVE_VOICE_CONFIG
+  );
   const autoReplySettingsRef = useRef<{
     autoReplyEnabled: boolean;
     minDelaySec: number;
     maxDelaySec: number;
     maxRepliesPerMinute: number;
     maxRepliesPerSession: number;
+    voiceChatEnabled: boolean;
+    voiceFirstTurn: number;
+    voiceMinPerFive: number;
+    voiceMaxPerFive: number;
+    replyVoiceOnUserVoice: boolean;
   }>({
     autoReplyEnabled: true,
     minDelaySec: 8,
     maxDelaySec: 12,
     maxRepliesPerMinute: 6,
     maxRepliesPerSession: 24,
+    ...DEFAULT_LIVE_VOICE_CONFIG,
   });
   const recentAutoReplyTsRef = useRef<Record<string, number[]>>({});
   const pendingWaitOriginRef = useRef<Record<string, number>>({});
@@ -865,17 +943,44 @@ export function ChatModal({
         maxDelaySec?: number;
         maxRepliesPerMinute?: number;
         maxRepliesPerSession?: number;
+        voiceChatEnabled?: boolean;
+        voiceFirstTurn?: number;
+        voiceMinPerFive?: number;
+        voiceMaxPerFive?: number;
+        replyVoiceOnUserVoice?: boolean;
       };
       const minD = Math.max(5, Math.min(600, Math.round(Number(d.minDelaySec) || 8)));
       const maxD = Math.max(minD, Math.min(900, Math.round(Number(d.maxDelaySec) || 12)));
+      const voiceFirstTurn = Number.isFinite(Number(d.voiceFirstTurn))
+        ? Math.max(1, Math.min(5, Math.round(Number(d.voiceFirstTurn))))
+        : DEFAULT_VOICE_FIRST_TURN;
+      const voiceMinPerFive = Number.isFinite(Number(d.voiceMinPerFive))
+        ? Math.max(0, Math.min(5, Math.round(Number(d.voiceMinPerFive))))
+        : DEFAULT_VOICE_MIN_PER_FIVE;
+      const voiceMaxPerFive = Number.isFinite(Number(d.voiceMaxPerFive))
+        ? Math.max(voiceMinPerFive, Math.min(5, Math.round(Number(d.voiceMaxPerFive))))
+        : Math.max(voiceMinPerFive, DEFAULT_VOICE_MAX_PER_FIVE);
       const next = {
         autoReplyEnabled: typeof d.autoReplyEnabled === 'boolean' ? d.autoReplyEnabled : true,
         minDelaySec: minD,
         maxDelaySec: maxD,
         maxRepliesPerMinute: Math.max(1, Math.min(30, Math.round(Number(d.maxRepliesPerMinute) || 6))),
         maxRepliesPerSession: Math.max(0, Math.min(200, Math.round(Number(d.maxRepliesPerSession) || 0))),
+        voiceChatEnabled: typeof d.voiceChatEnabled === 'boolean' ? d.voiceChatEnabled : true,
+        voiceFirstTurn,
+        voiceMinPerFive,
+        voiceMaxPerFive,
+        replyVoiceOnUserVoice:
+          typeof d.replyVoiceOnUserVoice === 'boolean' ? d.replyVoiceOnUserVoice : true,
       };
       autoReplySettingsRef.current = next;
+      setLiveVoiceSettings({
+        voiceChatEnabled: next.voiceChatEnabled,
+        voiceFirstTurn: next.voiceFirstTurn,
+        voiceMinPerFive: next.voiceMinPerFive,
+        voiceMaxPerFive: next.voiceMaxPerFive,
+        replyVoiceOnUserVoice: next.replyVoiceOnUserVoice,
+      });
       return next;
     } catch {
       return autoReplySettingsRef.current;
@@ -910,19 +1015,10 @@ export function ChatModal({
     pendingWaitOriginRef.current = {};
     if (!profile) return;
     if (!thread) {
-      const z = resolveCompanionZodiac(profile.id, companionOverrides);
-      const vp = resolveCompanionVoicePlan(profile.id, companionOverrides);
-      const geo = sanitizePublicVisitorGeo(getCachedVisitorGeo(), profile.city);
-      const areaNote = geo?.geoLocation
-        ? `（当前位置 ${geo.geoLocation}，将优先分享附近美食、美容与好玩去处）`
-        : '';
-      const voiceNoteZh = vp.voiceEnabled
-        ? '每 5 句对话随机发送 1–2 句真人语音，其余文字交流'
-        : '纯文字陪伴性格';
       const systemGuide =
         lang === 'zh'
-          ? `免注册直接聊天 · 已为你连接 ${profile.firstName}（${z.symbol} ${z.nameZh} · ${z.shortTagZh} · ${voiceNoteZh}）${areaNote}。大家可以轻松聊当地好吃餐厅、美容头疗和周末好去处，纯分享聊天无需买单。`
-          : `No registration required · Connected with ${profile.firstName} (${z.symbol} ${z.nameEn} · ${z.shortTagEn}). Chat naturally about nearby food, beauty spas, and fun spots with zero payments.`;
+          ? `已接通 ${profile.firstName}，可以直接打字或发语音聊天。`
+          : `Connected with ${profile.firstName}. Feel free to send a text or voice message.`;
       onUpdateThread(profile.id, {
         messages: [
           {
@@ -994,8 +1090,13 @@ export function ChatModal({
   );
   const companionVoicePlan = resolveCompanionVoicePlan(profile?.id || 'p1', companionOverrides);
   const voicesInCurrentWindow = countBotVoicesInCurrentWindow(messages);
+  const effectiveVoiceMaxPerFive = Math.max(0, liveVoiceSettings.voiceMaxPerFive);
   const canUseCompanionVoice =
-    voiceReplyEnabled && companionVoicePlan.voiceEnabled && voicesInCurrentWindow < VOICE_WINDOW_MAX;
+    voiceReplyEnabled &&
+    liveVoiceSettings.voiceChatEnabled &&
+    companionVoicePlan.voiceEnabled &&
+    effectiveVoiceMaxPerFive > 0 &&
+    voicesInCurrentWindow < effectiveVoiceMaxPerFive;
 
   // Automatically catch up if a recent user message went unanswered (e.g. backgrounded iPhone Safari tab, modal close, or server restart)
   useEffect(() => {
@@ -1181,7 +1282,8 @@ export function ChatModal({
   };
 
   const pauseVoiceForProfile = (pid: string) => {
-    voiceQuotaPausedMapRef.current[pid] = Date.now() + 10 * 60 * 1000;
+    // Brief cooldown on real quota/billing errors (45s) so voice auto-recovers quickly
+    voiceQuotaPausedMapRef.current[pid] = Date.now() + 45_000;
   };
 
   const synthesizeCompanionVoiceAudio = async (
@@ -1195,55 +1297,63 @@ export function ChatModal({
       (m) => m.sender === 'user'
     ).length;
     const familiarity: 'new' | 'warm' = currentUserTurns >= 3 ? 'warm' : 'new';
-    const ctrl = new AbortController();
-    const abortTimer = window.setTimeout(() => ctrl.abort(), 16_000);
-    try {
-      const res = await fetch('/api/companion-tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: ctrl.signal,
-        body: JSON.stringify({
-          userId: getOrCreateClientId(),
-          text,
-          lang,
-          profileId: profile.id,
-          profileName: profile.firstName,
-          profileJob: profileJob(profile, lang),
-          profileCity: profile.city,
-          profileBio: profileAbout(profile, lang),
-          mood: vocalMeta?.mood,
-          mouthCue: vocalMeta?.mouthCue,
-          familiarity,
-        }),
-      });
-      if (!res.ok) {
-        if (res.status === 402 || res.status === 403 || res.status === 429) {
-          pauseVoiceForProfile(profile.id);
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const ctrl = new AbortController();
+      const abortTimer = window.setTimeout(() => ctrl.abort(), 22_000);
+      try {
+        const res = await fetch('/api/companion-tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: ctrl.signal,
+          body: JSON.stringify({
+            userId: getOrCreateClientId(),
+            text,
+            lang,
+            profileId: profile.id,
+            profileName: profile.firstName,
+            profileJob: profileJob(profile, lang),
+            profileCity: profile.city,
+            profileBio: profileAbout(profile, lang),
+            mood: vocalMeta?.mood,
+            mouthCue: vocalMeta?.mouthCue,
+            familiarity,
+          }),
+        });
+        if (!res.ok) {
+          if (res.status === 402 || res.status === 429) {
+            pauseVoiceForProfile(profile.id);
+            return { voiceDisabled: true };
+          }
+          if (attempt === 0) continue;
+          return { voiceDisabled: true };
         }
-        return { voiceDisabled: true };
-      }
-      const data = (await res.json()) as {
-        audioBase64?: string;
-        mimeType?: string;
-        durationSec?: number;
-        voiceDisabled?: boolean;
-      };
-      if (data.voiceDisabled || !data.audioBase64) {
-        if (data.voiceDisabled) {
-          pauseVoiceForProfile(profile.id);
+        const data = (await res.json()) as {
+          audioBase64?: string;
+          mimeType?: string;
+          durationSec?: number;
+          voiceDisabled?: boolean;
+        };
+        if (data.voiceDisabled || !data.audioBase64) {
+          if (attempt === 0 && !data.voiceDisabled) continue;
+          if (data.voiceDisabled) {
+            pauseVoiceForProfile(profile.id);
+          }
+          return { voiceDisabled: true };
         }
+        const audioUrl = base64ToAudioBlobUrl(data.audioBase64, data.mimeType || 'audio/wav');
+        return {
+          audioUrl,
+          durationSec: data.durationSec,
+        };
+      } catch {
+        if (attempt === 0) continue;
         return { voiceDisabled: true };
+      } finally {
+        window.clearTimeout(abortTimer);
       }
-      const audioUrl = base64ToAudioBlobUrl(data.audioBase64, data.mimeType || 'audio/wav');
-      return {
-        audioUrl,
-        durationSec: data.durationSec,
-      };
-    } catch {
-      return { voiceDisabled: true };
-    } finally {
-      window.clearTimeout(abortTimer);
     }
+    return { voiceDisabled: true };
   };
 
   // Realistic human response pacing controlled by Admin settings (default 30s–55s, never instant).
@@ -1732,19 +1842,29 @@ export function ChatModal({
       rateDelayStartAt = Math.max(rateDelayStartAt ?? nowTs, nextWindowAt);
     }
 
+    const liveVoiceCfg: LiveVoiceChatConfig = {
+      voiceChatEnabled: liveCfg.voiceChatEnabled,
+      voiceFirstTurn: liveCfg.voiceFirstTurn,
+      voiceMinPerFive: liveCfg.voiceMinPerFive,
+      voiceMaxPerFive: liveCfg.voiceMaxPerFive,
+      replyVoiceOnUserVoice: liveCfg.replyVoiceOnUserVoice,
+    };
     const voiceAvailable =
       voiceReplyEnabled &&
+      liveVoiceCfg.voiceChatEnabled &&
       companionVoicePlan.voiceEnabled &&
       !isVoicePausedForProfile(profile.id);
     const voicesInWindow = countBotVoicesInCurrentWindow(baseMessages);
+    const isFromUserVoice = Boolean(opts?.audioBase64 || opts?.userVoiceMsgId);
     const shouldSpeakVoice = opts?.forceVoice
-      ? voiceAvailable && voicesInWindow < VOICE_WINDOW_MAX
+      ? voiceAvailable && voicesInWindow < Math.max(1, liveVoiceCfg.voiceMaxPerFive)
       : pickReplyIsVoiceForProfile(
           profile,
           companionOverrides,
           baseMessages,
           voiceAvailable,
-          Boolean(opts?.audioBase64 || opts?.userVoiceMsgId)
+          isFromUserVoice,
+          liveVoiceCfg
         );
     const isFinalVoice = false;
     const shouldInviteContact = !telegramAccount && currentBotCount === 5;
@@ -2006,8 +2126,9 @@ export function ChatModal({
     }
     if (
       typing ||
+      !liveVoiceSettings.voiceChatEnabled ||
       !companionVoicePlan.voiceEnabled ||
-      voicesInCurrentWindow >= VOICE_WINDOW_MAX
+      voicesInCurrentWindow >= Math.max(1, liveVoiceSettings.voiceMaxPerFive)
     ) {
       return;
     }
@@ -2137,13 +2258,6 @@ export function ChatModal({
     const nextMessages = [...messages, userMsg];
     const nextCount = userCount + 1;
     const currentBotCount = countBotMessages(nextMessages);
-    const shouldReplyWithVoice = pickReplyIsVoiceForProfile(
-      profile,
-      companionOverrides,
-      nextMessages,
-      voiceReplyEnabled && !isVoicePausedForProfile(profile.id),
-      false
-    );
     const isFinalVoice = false;
     const shouldInviteContact = !telegramAccount && currentBotCount === 5;
 
@@ -2156,13 +2270,27 @@ export function ChatModal({
     });
     setInput('');
 
-    // Honor admin Rest-Mode switch & per-minute / per-session auto-reply limits
+    // Honor admin Rest-Mode switch, live voice chat ratio & per-minute / per-session auto-reply limits
     const liveCfg = await fetchLiveChatSettings();
     if (replySessionRef.current !== sessionId) return;
     if (!liveCfg.autoReplyEnabled) return;
     if (liveCfg.maxRepliesPerSession > 0 && currentBotCount >= liveCfg.maxRepliesPerSession) {
       return;
     }
+    const shouldReplyWithVoice = pickReplyIsVoiceForProfile(
+      profile,
+      companionOverrides,
+      nextMessages,
+      voiceReplyEnabled && !isVoicePausedForProfile(profile.id),
+      false,
+      {
+        voiceChatEnabled: liveCfg.voiceChatEnabled,
+        voiceFirstTurn: liveCfg.voiceFirstTurn,
+        voiceMinPerFive: liveCfg.voiceMinPerFive,
+        voiceMaxPerFive: liveCfg.voiceMaxPerFive,
+        replyVoiceOnUserVoice: liveCfg.replyVoiceOnUserVoice,
+      }
+    );
     const nowTs = Date.now();
     const recentList = (recentAutoReplyTsRef.current[profile.id] ?? []).filter(
       (ts) => nowTs - ts < 60_000
@@ -2397,12 +2525,21 @@ export function ChatModal({
     });
 
     const sessionId = ++replySessionRef.current;
+    const liveCfg = await fetchLiveChatSettings();
+    if (replySessionRef.current !== sessionId) return;
     const shouldReplyWithVoice = pickReplyIsVoiceForProfile(
       profile,
       companionOverrides,
       nextMessages,
       voiceReplyEnabled && !isVoicePausedForProfile(profile.id),
-      false
+      false,
+      {
+        voiceChatEnabled: liveCfg.voiceChatEnabled,
+        voiceFirstTurn: liveCfg.voiceFirstTurn,
+        voiceMinPerFive: liveCfg.voiceMinPerFive,
+        voiceMaxPerFive: liveCfg.voiceMaxPerFive,
+        replyVoiceOnUserVoice: liveCfg.replyVoiceOnUserVoice,
+      }
     );
 
     const replyText =
@@ -2628,7 +2765,7 @@ export function ChatModal({
                       </span>
                       <span>
                         {companionZodiac.symbol}{' '}
-                        {lang === 'zh' ? companionZodiac.nameZh : companionZodiac.nameEn} · {profileJob(profile, lang)} · {profile.city}
+                        {lang === 'zh' ? companionZodiac.nameZh.split('·')[0].trim() : companionZodiac.nameEn} · {profileJob(profile, lang)} · {profile.city}
                       </span>
                     </>
                   )}
@@ -3782,19 +3919,25 @@ export function ChatModal({
               </button>
               <button
                 type="button"
-                disabled={typing || isTenTurnLocked || !companionVoicePlan.voiceEnabled || voicesInCurrentWindow >= VOICE_WINDOW_MAX}
+                disabled={
+                  typing ||
+                  isTenTurnLocked ||
+                  !liveVoiceSettings.voiceChatEnabled ||
+                  !companionVoicePlan.voiceEnabled ||
+                  voicesInCurrentWindow >= Math.max(1, liveVoiceSettings.voiceMaxPerFive)
+                }
                 onClick={handleTriggerCompanionVoice}
                 className="h-8 px-2.5 rounded-lg bg-[#EDF9F3] border border-[#BDE5D2] hover:border-[#00A884] hover:bg-[#E1F6EC] text-[12px] font-medium text-[#075E54] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-55 cursor-pointer"
               >
                 <Volume2 className="w-3.5 h-3.5 text-[#008069]" />
                 <span>
-                  {!companionVoicePlan.voiceEnabled
+                  {!liveVoiceSettings.voiceChatEnabled || !companionVoicePlan.voiceEnabled
                     ? lang === 'zh'
-                      ? '纯文字性格'
-                      : 'Text Persona'
+                      ? '语音已关闭'
+                      : 'Voice Off'
                     : lang === 'zh'
-                      ? `每5句随机1-2句语音 (${voicesInCurrentWindow}/2)`
-                      : `1–2 Voices / 5 Msgs (${voicesInCurrentWindow}/2)`}
+                      ? `语音聊天 (${voicesInCurrentWindow}/${liveVoiceSettings.voiceMaxPerFive})`
+                      : `Voice Chat (${voicesInCurrentWindow}/${liveVoiceSettings.voiceMaxPerFive})`}
                 </span>
               </button>
             </div>
@@ -4031,25 +4174,17 @@ export function ChatModal({
                     type="button"
                     disabled={typing}
                     onClick={() => void startVoiceRecording()}
-                    className="flex-1 h-10 px-4 rounded-full bg-white hover:bg-[#E7F8F0] border border-[#CFE4D9] text-[#075E54] text-[13px] font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-45 cursor-pointer"
+                    className="flex-1 h-10 px-4 rounded-full bg-white hover:bg-[#E7F8F0] border border-[#CFE4D9] text-[#075E54] text-[13.5px] font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-45 cursor-pointer"
                   >
                     <Mic className="w-4 h-4 text-[#00A884]" />
                     <span className="truncate">
-                      {canUseCompanionVoice
-                        ? pickLang(lang, {
-                            en: 'Tap to Record Voice · Voice Note Ready',
-                            zh: '点击录制语音条 · 聊天发送语音消息',
-                            ko: '눌러서 음성 녹음',
-                            ja: 'タップしてボイス録音',
-                            fr: 'Appuyez pour enregistrer un vocal',
-                          })
-                        : pickLang(lang, {
-                            en: 'Tap to Record Voice · Text Chat Mode',
-                            zh: '点击录制语音条 · 对方将用文字陪你聊',
-                            ko: '눌러서 음성 녹음 · 텍스트 답장',
-                            ja: 'タップしてボイス録音・テキストで返信',
-                            fr: 'Enregistrer un vocal · Réponse par écrit',
-                          })}
+                      {pickLang(lang, {
+                        en: 'Send Voice',
+                        zh: '发语音',
+                        ko: '음성 보내기',
+                        ja: '音声を送る',
+                        fr: 'Envoyer un vocal',
+                      })}
                     </span>
                   </button>
                   )}

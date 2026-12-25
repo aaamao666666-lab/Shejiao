@@ -1823,6 +1823,11 @@ async function startServer() {
     maxRepliesPerMinute: number;
     maxRepliesPerSession: number;
     restModeNote?: string;
+    voiceChatEnabled: boolean;
+    voiceFirstTurn: number;
+    voiceMinPerFive: number;
+    voiceMaxPerFive: number;
+    replyVoiceOnUserVoice: boolean;
     updatedAt: number;
   }
 
@@ -2502,6 +2507,11 @@ async function startServer() {
       maxRepliesPerMinute: 6,
       maxRepliesPerSession: 24,
       restModeNote: '休息时间暂停自动回复，上线后将由人工逐一回复。',
+      voiceChatEnabled: true,
+      voiceFirstTurn: 2,
+      voiceMinPerFive: 2,
+      voiceMaxPerFive: 3,
+      replyVoiceOnUserVoice: true,
       updatedAt: Date.now(),
     };
   }
@@ -2534,6 +2544,37 @@ async function startServer() {
       typeof raw?.restModeNote === 'string'
         ? raw.restModeNote.trim().slice(0, 160)
         : fallback.restModeNote;
+    const voiceChatEnabled =
+      typeof raw?.voiceChatEnabled === 'boolean'
+        ? raw.voiceChatEnabled
+        : typeof fallback.voiceChatEnabled === 'boolean'
+          ? fallback.voiceChatEnabled
+          : true;
+    const rawVoiceFirstTurn = Number(raw?.voiceFirstTurn);
+    const voiceFirstTurn = Number.isFinite(rawVoiceFirstTurn)
+      ? Math.max(1, Math.min(5, Math.round(rawVoiceFirstTurn)))
+      : typeof fallback.voiceFirstTurn === 'number'
+        ? fallback.voiceFirstTurn
+        : 2;
+    const rawVoiceMinPerFive = Number(raw?.voiceMinPerFive);
+    const voiceMinPerFive = Number.isFinite(rawVoiceMinPerFive)
+      ? Math.max(0, Math.min(5, Math.round(rawVoiceMinPerFive)))
+      : typeof fallback.voiceMinPerFive === 'number'
+        ? fallback.voiceMinPerFive
+        : 2;
+    const rawVoiceMaxPerFive = Number(raw?.voiceMaxPerFive);
+    const voiceMaxPerFive = Number.isFinite(rawVoiceMaxPerFive)
+      ? Math.max(voiceMinPerFive, Math.min(5, Math.round(rawVoiceMaxPerFive)))
+      : Math.max(
+          voiceMinPerFive,
+          typeof fallback.voiceMaxPerFive === 'number' ? fallback.voiceMaxPerFive : 3
+        );
+    const replyVoiceOnUserVoice =
+      typeof raw?.replyVoiceOnUserVoice === 'boolean'
+        ? raw.replyVoiceOnUserVoice
+        : typeof fallback.replyVoiceOnUserVoice === 'boolean'
+          ? fallback.replyVoiceOnUserVoice
+          : true;
     return {
       autoReplyEnabled,
       minDelaySec,
@@ -2541,6 +2582,11 @@ async function startServer() {
       maxRepliesPerMinute,
       maxRepliesPerSession,
       restModeNote,
+      voiceChatEnabled,
+      voiceFirstTurn,
+      voiceMinPerFive,
+      voiceMaxPerFive,
+      replyVoiceOnUserVoice,
       updatedAt: typeof raw?.updatedAt === 'number' ? raw.updatedAt : Date.now(),
     };
   }
@@ -6001,7 +6047,10 @@ async function startServer() {
       orders: store.orders,
       threads: store.threads,
       userThreads: hydratedSessions,
-      users: usersList,
+      users: usersList.map((u) => ({
+        ...u,
+        isValidUser: computeIsValidUser(u),
+      })),
       telegramSubmissions: submissionsList,
       companionOverrides: store.companionOverrides,
       customCompanions: getSortedCustomCompanions(),
@@ -6046,9 +6095,9 @@ async function startServer() {
     });
   });
 
-  // Public read-only chat pacing & rest-mode switch so frontend honors admin settings live
+  // Public read-only chat pacing, voice chat ratio & rest-mode switch so frontend honors admin settings live
   app.get('/api/chat-settings', (_req, res) => {
-    const s = store.autoReplySettings ?? defaultAutoReplySettings();
+    const s = sanitizeAutoReplySettings(store.autoReplySettings, defaultAutoReplySettings());
     res.json({
       autoReplyEnabled: s.autoReplyEnabled,
       minDelaySec: s.minDelaySec,
@@ -6056,6 +6105,11 @@ async function startServer() {
       maxRepliesPerMinute: s.maxRepliesPerMinute,
       maxRepliesPerSession: s.maxRepliesPerSession,
       restModeNote: s.restModeNote || '',
+      voiceChatEnabled: s.voiceChatEnabled,
+      voiceFirstTurn: s.voiceFirstTurn,
+      voiceMinPerFive: s.voiceMinPerFive,
+      voiceMaxPerFive: s.voiceMaxPerFive,
+      replyVoiceOnUserVoice: s.replyVoiceOnUserVoice,
       updatedAt: s.updatedAt,
     });
   });
@@ -7884,6 +7938,8 @@ async function startServer() {
     const sanitizeChatTextOutput = (raw: string, replyLang: string): string => {
       let s = (raw || '').trim().replace(/^["“]|["”]$/g, '');
       if (!s) return '';
+      // Strip robotic parenthetical zodiac tags like "（双鱼座·浪漫文艺微醺系）"
+      s = s.replace(/[（(]\s*[白羊金牛双子巨蟹狮子处女天秤天蝎射手摩羯水瓶双鱼]座[^)）]{0,24}[)）]/g, '');
       // Remove messy ellipses / trailing dots ("……", "...", "..", "…")
       s = s
         .replace(/[…]+/g, '，')
@@ -7891,6 +7947,20 @@ async function startServer() {
         .replace(/([，,。.!?！？])\s*[，,]+/g, '$1')
         .replace(/^[，,\s]+|[，,\s]+$/g, '')
         .trim();
+      // Hard safety filter: NEVER leak "系统后台", "后台", "IP", "定位系统", "服务器", "管理员", "AI"
+      const backendLeakPattern =
+        /(系统后台|管理后台|平台后台|后台显示|后台看到|后台记录|后台数据|后台查|系统显示|定位系统|IP定位|IP地址|IP显示|根据IP|服务器|管理员|人工智能|AI助手|机器人|backend|admin panel|system log|ip address|ip location)/i;
+      if (backendLeakPattern.test(s)) {
+        const areaLabel = (visitorCity || visitorLocation || '').trim();
+        if (replyLang === 'zh') {
+          return areaLabel
+            ? `上面看你资料显示离得挺近的呀，你也在${areaLabel}这边吗？`
+            : '上面看你资料显示离得挺近的呀，你平时也在附近这边吗？';
+        }
+        return areaLabel
+          ? `I saw on your profile that you are nearby, are you in ${areaLabel} too?`
+          : 'I saw on your profile that you are nearby, do you live around here too?';
+      }
       return s;
     };
 
@@ -8020,12 +8090,16 @@ async function startServer() {
         .join(' ');
 
       const localTopicsContext = visitorLocation
-        ? `VISITOR IP LOCATION & LOCAL TOPICS (IMPORTANT): The visitor is located in "${visitorLocation}" (country: ${visitorCountry || 'current country'}, city: ${visitorCity || 'their city'}). When talking about where to eat, relax, or hang out, naturally relate to "${visitorLocation}" — share delicious nearby restaurants/food ("附近美食"), nearby beauty/skincare/head-spa salons tailored to ${visitorCountry || visitorLocation} ("附近美容"), or fun local hangouts ("哪里好玩"). ZERO PAYMENT RULE: Never mention buying orders, discounts, prices, checkout, bills, or splitting payments — sharing spots is purely casual conversation.`
-        : `LOCAL TOPICS (IMPORTANT): Focus naturally on casual lifestyle sharing — great nearby restaurants/food ("附近美食"), cozy beauty/skincare/head-spa spots ("附近美容"), and fun places to explore around ${profileCity} ("哪里好玩"). ZERO PAYMENT RULE: Never mention buying orders, discounts, prices, bills, checkout, or splitting payments.`;
+        ? `NEARBY CITY CONTEXT (STRICT NATURALNESS RULE): The user's profile area is "${visitorLocation}" (city: ${visitorCity || visitorLocation}). When chatting, you may casually relate to their city just like a real person on a social app (for example: "你也在${visitorCity || visitorLocation}这边吗？" or "好巧，平时常在这一带逛吗？"). STRICTLY FORBIDDEN: NEVER EVER say "系统后台", "后台", "后台显示", "系统显示", "IP", "定位", "服务器", or anything technical! If the user asks how you knew where they are (e.g. "你从哪里看到我在..." / "你怎么知道我在..."), reply naturally and casually like "看你主页资料显示离得挺近的呀，你也在${visitorCity || visitorLocation}这边吗？" — NEVER mention any system or backend. ZERO PAYMENT RULE: Never mention buying orders, discounts, prices, checkout, bills, or splitting payments.`
+        : `LOCAL TOPICS (IMPORTANT): Focus naturally on casual real-life chatting — good places to eat, coffee/dessert spots, skincare/relaxation, or fun places to hang out around ${profileCity}. ZERO PAYMENT RULE: Never mention buying orders, discounts, prices, bills, checkout, or splitting payments.`;
+
+      const antiRoboticRule =
+        'REAL HUMAN VIBE (CRITICAL): Chat like a genuine woman texting on WeChat/WhatsApp — warm, spontaneous, natural, and specific to what the user just said. NEVER give stiff self-introductions like "你好呀，我是 Grace（双鱼座·浪漫文艺微醺系）", NEVER put your zodiac label in parentheses, NEVER use robotic canned openers like "有道理，顺便问一句..." or "看你好像在XX附近，那边最近天气和美食怎么样？". NEVER mention "系统后台", "后台", "IP", "定位系统", "管理员", "AI", or "机器人".';
 
       const systemInstruction = [
         `You are ${profileName}, a ${profileAge}-year-old (${persona.ageLabel}) woman working as ${profileJobTitle} based in ${profileCity}.`,
         'STRICT FIRST-PERSON RULE (CRITICAL): You are chatting directly 1-on-1 as YOURSELF. ALWAYS speak strictly in the FIRST PERSON ("I", "me", "my" / "我"). NEVER refer to yourself in the third person.',
+        antiRoboticRule,
         `Voice/Vibe baseline: ${personaDesc}`,
         zodiacPromptContext,
         localTopicsContext,

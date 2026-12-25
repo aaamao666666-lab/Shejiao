@@ -299,19 +299,19 @@ export interface CompanionVoicePlan {
   voiceTriggerTurn: number;
 }
 
-// Not every companion speaks voice — some stay pure text; voice-enabled companions speak just 1 brief voice note at a specific turn.
+// Every companion supports real voice replies by default starting on turn 2 (admin can customize per companion or globally).
 export const DEFAULT_COMPANION_VOICE_PLAN: Record<string, CompanionVoicePlan> = {
-  p1: { voiceEnabled: false, voiceTriggerTurn: 3 },
+  p1: { voiceEnabled: true, voiceTriggerTurn: 2 },
   p2: { voiceEnabled: true, voiceTriggerTurn: 2 },
-  p3: { voiceEnabled: false, voiceTriggerTurn: 3 },
-  p4: { voiceEnabled: true, voiceTriggerTurn: 3 },
-  p5: { voiceEnabled: false, voiceTriggerTurn: 4 },
+  p3: { voiceEnabled: true, voiceTriggerTurn: 2 },
+  p4: { voiceEnabled: true, voiceTriggerTurn: 2 },
+  p5: { voiceEnabled: true, voiceTriggerTurn: 2 },
   p6: { voiceEnabled: true, voiceTriggerTurn: 2 },
-  p7: { voiceEnabled: false, voiceTriggerTurn: 3 },
-  p8: { voiceEnabled: true, voiceTriggerTurn: 4 },
-  p9: { voiceEnabled: false, voiceTriggerTurn: 3 },
-  p10: { voiceEnabled: true, voiceTriggerTurn: 3 },
-  p11: { voiceEnabled: false, voiceTriggerTurn: 3 },
+  p7: { voiceEnabled: true, voiceTriggerTurn: 2 },
+  p8: { voiceEnabled: true, voiceTriggerTurn: 2 },
+  p9: { voiceEnabled: true, voiceTriggerTurn: 2 },
+  p10: { voiceEnabled: true, voiceTriggerTurn: 2 },
+  p11: { voiceEnabled: true, voiceTriggerTurn: 2 },
 };
 
 export function isValidZodiacKey(val: unknown): val is ZodiacSignKey {
@@ -340,12 +340,5 @@ export function getDefaultVoicePlanForProfile(profileId: string): CompanionVoice
   if (DEFAULT_COMPANION_VOICE_PLAN[profileId]) {
     return DEFAULT_COMPANION_VOICE_PLAN[profileId];
   }
-  let hash = 0;
-  for (let i = 0; i < profileId.length; i += 1) {
-    hash = (hash * 33 + profileId.charCodeAt(i)) >>> 0;
-  }
-  // Roughly half of custom companions send 1 voice message on turn 2/3/4; the others stay text-only
-  const voiceEnabled = hash % 2 === 1;
-  const voiceTriggerTurn = 2 + (hash % 3); // 2, 3, or 4
-  return { voiceEnabled, voiceTriggerTurn };
+  return { voiceEnabled: true, voiceTriggerTurn: 2 };
 }

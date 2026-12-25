@@ -245,6 +245,11 @@ export interface AutoReplySettings {
   maxDelaySec: number;
   maxRepliesPerMinute: number;
   maxRepliesPerSession: number;
+  voiceChatEnabled?: boolean;
+  voiceFirstTurn?: number;
+  voiceMinPerFive?: number;
+  voiceMaxPerFive?: number;
+  replyVoiceOnUserVoice?: boolean;
   restModeNote?: string;
   updatedAt: number;
 }
